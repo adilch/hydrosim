@@ -154,6 +154,9 @@ def test_rename_refuses_bad_names(name):
     ("rain", "Name 'rain' is already used by another element"),
     ("max", "Name 'max' has its own meaning in formulas and cannot be used"),
     ("lambda", "Name 'lambda' has its own meaning in formulas and cannot be used"),
+    ("__Wet", "Name must not start with two underscores"),
+    ("_Wet", ""),
+    ("Wet__soil", ""),
     ("Wet", ""),
 ])
 def test_name_problem_for_a_new_element(name, problem):
@@ -161,11 +164,12 @@ def test_name_problem_for_a_new_element(name, problem):
     assert editing.name_problem(g, name) == problem
 
 
-def test_present_name_is_always_fine():
+@pytest.mark.parametrize("name", ["max", "__Wet"])
+def test_present_name_is_always_fine(name):
     g = ModelGraph()
-    old = Constant(name="max", value=1.0)
+    old = Constant(name=name, value=1.0)
     g.add_element(old)
-    assert editing.name_problem(g, "max", old.id) == ""
+    assert editing.name_problem(g, name, old.id) == ""
 
 
 # ── Formulas and links ────────────────────────────────────────────────────────

@@ -231,19 +231,26 @@ class ExpressionDialog(BaseElementDialog):
 
         formula = self._formula()
         problem = (editing.formula_problem(self.graph, self.element.id, formula)
-                   or self._unknown_elements(formula))
+                   or self._unknown_names(formula))
         self._show_error(self._formula_err, problem)
         # A formula that is left alone is no reason to refuse the other changes
         if problem and formula != self._old_formula:
             errors.append(problem)
         return errors
 
-    def _unknown_elements(self, formula: str) -> str:
-        """Return error string naming what no element is called, or ''."""
+    def _unknown_names(self, formula: str) -> str:
+        """Return error string naming what is no element, or no output of one, or ''."""
         refs    = ExpressionParser.extract_references(formula)
         names   = dict.fromkeys(ref.split(".")[0] for ref in refs)
         unknown = [n for n in names if self.graph.get_element_by_name(n) is None]
-        return f"Unknown element(s): {', '.join(unknown)}" if unknown else ""
+        if unknown:
+            return f"Unknown element(s): {', '.join(unknown)}"
+        for ref in refs:
+            element, output = editing.named_output(self.graph, ref)
+            if output is None:
+                port = ref.partition(".")[2]
+                return f"'{element.name}' has no output" + (f" '{port}'" if port else "")
+        return ""
 
     def apply_changes(self) -> None:
         # The formula first, because _validate() checked it under the old name.

@@ -36,6 +36,8 @@ def name_problem(graph: ModelGraph, name: str, element_id: str | None = None) ->
     if not _NAME_RE.fullmatch(name):
         return ("Name must start with a letter/underscore and contain only "
                 "letters, digits, underscores")
+    if name.startswith("__"):   # refused in formulas
+        return "Name must not start with two underscores"
     if keyword.iskeyword(name) or name in _RESERVED:
         return f"Name '{name}' has its own meaning in formulas and cannot be used"
     existing = graph.get_element_by_name(name)
@@ -122,11 +124,28 @@ def main_output(element: ElementBase) -> str | None:
     return next(iter(element.output_ports), None)
 
 
+def named_output(
+    graph: ModelGraph, reference: str
+) -> tuple[ElementBase | None, str | None]:
+    """
+    The element and the output that a formula means by "Rain" or "S.overflow",
+    in any spelling of their case. None for what does not exist.
+    """
+    name, _, port = reference.partition(".")
+    element = graph.get_element_by_name(name)
+    if element is None:
+        return None, None
+    if not port:
+        return element, main_output(element)
+    outputs = {output.lower(): output for output in element.output_ports}
+    return element, outputs.get(port.lower())
+
+
 def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
     """
     Why `formula` cannot be given to an Expression, or "" if it can.
-    A name that no element has is no reason: its input stays unlinked, and the
-    model check reports it.
+    An element or output that does not exist is no reason: its input stays unlinked,
+    and the model check reports it.
     """
     syntax_errors = ExpressionParser.validate_syntax(formula)
     if syntax_errors:
@@ -139,7 +158,7 @@ def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
 
     kept = _links_to_keep(graph, element_id, references)
     for reference in references:
-        source, output = _named_output(graph, reference)
+        source, output = named_output(graph, reference)
         if reference in kept or output is None:
             continue
         if graph.would_loop(source.id, element_id):
@@ -215,23 +234,6 @@ def _expressions(graph: ModelGraph) -> list[Expression]:
     return [el for el in graph.elements.values() if isinstance(el, Expression)]
 
 
-def _named_output(
-    graph: ModelGraph, reference: str
-) -> tuple[ElementBase | None, str | None]:
-    """
-    The element and the output that a formula means by "Rain" or "S.overflow",
-    in any spelling of their case. None for what does not exist.
-    """
-    name, _, port = reference.partition(".")
-    element = graph.get_element_by_name(name)
-    if element is None:
-        return None, None
-    if not port:
-        return element, main_output(element)
-    outputs = {output.lower(): output for output in element.output_ports}
-    return element, outputs.get(port.lower())
-
-
 def _links_to_keep(
     graph: ModelGraph, element_id: str, references: list[str]
 ) -> dict[str, Connection]:
@@ -257,7 +259,7 @@ def _link_by_name(
     """
     linked = {c.to_port_name for c in graph.get_connections_to(expression.id)}
     for reference in expression.input_ports:
-        source, output = _named_output(graph, reference)
+        source, output = named_output(graph, reference)
         if reference in linked or output is None:
             continue
         if only is not None and source is not only:

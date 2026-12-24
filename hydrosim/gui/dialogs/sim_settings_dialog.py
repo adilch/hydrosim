@@ -7,10 +7,11 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QDateEdit, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QHBoxLayout, QLabel, QRadioButton,
+    QHBoxLayout, QLabel, QRadioButton,
     QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
 from hydrosim.model.base import SimulationSettings
 
@@ -18,7 +19,7 @@ from hydrosim.model.base import SimulationSettings
 class SimulationSettingsDialog(QDialog):
     """
     Dialog for start time, end time, timestep, and time mode.
-    Computes n_steps live; warns if > 100 000 steps.
+    Computes n_steps live; warns if > 100 000 steps, and refuses a run without any.
     """
 
     def __init__(self, settings: SimulationSettings, parent=None):
@@ -29,7 +30,6 @@ class SimulationSettingsDialog(QDialog):
         self.setStyleSheet(f"QDialog {{ background: {PANEL_BG}; }}")
         self._settings = settings
         self._build_ui()
-        self._update_computed()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -111,6 +111,7 @@ class SimulationSettingsDialog(QDialog):
         )
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
+        self._ok_btn = btns.button(QDialogButtonBox.StandardButton.Ok)
         root.addWidget(btns)
 
         # Wiring
@@ -126,19 +127,20 @@ class SimulationSettingsDialog(QDialog):
         self._start_date_lbl.setVisible(calendar)
         self._start_date_edit.setVisible(calendar)
         self._start_spin.setEnabled(not calendar)
+        self._update_computed()   # a calendar run starts at 0
 
     def _update_computed(self) -> None:
-        try:
-            n = max(1, round((self._end_spin.value() - self._start_spin.value())
-                             / self._dt_spin.value()))
-            self._computed_lbl.setText(f"Computed: {n:,} timesteps")
-            if n > 100_000:
-                self._warn_lbl.setText(f"⚠ {n:,} timesteps may be slow. Consider a larger Δt.")
-                self._warn_lbl.setVisible(True)
-            else:
-                self._warn_lbl.setVisible(False)
-        except ZeroDivisionError:
-            self._computed_lbl.setText("Invalid timestep")
+        n = max(0, self.get_settings().n_steps)
+        self._computed_lbl.setText(f"Computed: {n:,} timesteps")
+        self._ok_btn.setEnabled(n > 0)
+        warning = ""
+        if n == 0:
+            warning = ("A run needs at least 1 timestep. "
+                       "Enter a later end time or a smaller timestep.")
+        elif n > 100_000:
+            warning = f"⚠ {n:,} timesteps may be slow. Consider a larger Δt."
+        self._warn_lbl.setText(warning)
+        self._warn_lbl.setVisible(bool(warning))
 
     @staticmethod
     def _label(text: str) -> QLabel:
@@ -148,11 +150,8 @@ class SimulationSettingsDialog(QDialog):
         return lbl
 
     @staticmethod
-    def _make_spin(value: float, lo: float, hi: float, decimals: int = 4) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(lo, hi)
-        s.setDecimals(decimals)
-        s.setValue(value)
+    def _make_spin(value: float, lo: float, hi: float, decimals: int = 4) -> NumberBox:
+        s = NumberBox(value, decimals, lo, hi)
         s.setFont(QFont(FONT_MONO, 12))
         return s
 
@@ -163,14 +162,16 @@ class SimulationSettingsDialog(QDialog):
         if time_mode == "calendar":
             qd = self._start_date_edit.date()
             start_date = date(qd.year(), qd.month(), qd.day())
-            start_time = 0.0
+            # One in the file is kept, because the box cannot be changed here
+            was_calendar = self._settings.time_mode == "calendar"
+            start_time = self._settings.start_time if was_calendar else 0.0
         else:
-            start_time = self._start_spin.value()
+            start_time = self._start_spin.number()
 
         return SimulationSettings(
             start_time=start_time,
-            end_time=self._end_spin.value(),
-            dt=self._dt_spin.value(),
+            end_time=self._end_spin.number(),
+            dt=self._dt_spin.number(),
             time_mode=time_mode,
             start_date=start_date,
         )

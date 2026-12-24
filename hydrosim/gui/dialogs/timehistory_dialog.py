@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel,
+    QCheckBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
 from hydrosim.model import editing
 from hydrosim.model.elements.timehistory import TimeHistoryResult
@@ -39,6 +39,8 @@ class TimeHistoryDialog(BaseElementDialog):
         row1 = QHBoxLayout(); row1.setSpacing(12)
         tc = QVBoxLayout(); tc.addWidget(self._field_label("Chart Title"))
         self._title_field = QLineEdit(self.element.title or self.element.name)
+        # Until it is edited, a title that is the name follows the name
+        self._title_is_name = self._title_field.text() == self.element.name
         tc.addWidget(self._title_field); row1.addLayout(tc)
         yc = QVBoxLayout(); yc.addWidget(self._field_label("Y-axis Label"))
         self._ylabel_field = QLineEdit(self.element.y_axis_label)
@@ -111,7 +113,8 @@ class TimeHistoryDialog(BaseElementDialog):
         lay.addStretch()
 
         # Wiring
-        self._name_field.textChanged.connect(self._run_validation)
+        self._name_field.textChanged.connect(self._on_name_change)
+        self._title_field.textEdited.connect(self._on_title_edited)
         self._ymin_auto.toggled.connect(lambda v: self._ymin_spin.setEnabled(not v))
         self._ymax_auto.toggled.connect(lambda v: self._ymax_spin.setEnabled(not v))
         self._ymin_auto.toggled.connect(self._run_validation)
@@ -121,13 +124,18 @@ class TimeHistoryDialog(BaseElementDialog):
         return w
 
     @staticmethod
-    def _make_spin(value: float) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(-1e9, 1e9)
-        s.setDecimals(2)
-        s.setValue(value)
+    def _make_spin(value: float) -> NumberBox:
+        s = NumberBox(value, 2, -1e9, 1e9)
         s.setFont(QFont(FONT_MONO, 12))
         return s
+
+    def _on_title_edited(self) -> None:
+        self._title_is_name = False
+
+    def _on_name_change(self, name: str) -> None:
+        if self._title_is_name:
+            self._title_field.setText(name)
+        self._run_validation()
 
     def _validate(self) -> list[str]:
         errors = []
@@ -140,7 +148,7 @@ class TimeHistoryDialog(BaseElementDialog):
             self._show_error(self._name_err, "")
 
         if not self._ymin_auto.isChecked() and not self._ymax_auto.isChecked():
-            if self._ymin_spin.value() >= self._ymax_spin.value():
+            if self._ymin_spin.number() >= self._ymax_spin.number():
                 msg = "Y-axis minimum must be less than maximum"
                 errors.append(msg); self._show_error(self._bounds_err, msg)
                 return errors
@@ -158,5 +166,5 @@ class TimeHistoryDialog(BaseElementDialog):
         self.element.y_axis_label = self._ylabel_field.text().strip()
         self.element.y_axis_units = self._yunits_field.text().strip() or "-"
         self.element.show_grid    = self._grid_cb.isChecked()
-        self.element.y_min        = None if self._ymin_auto.isChecked() else self._ymin_spin.value()
-        self.element.y_max        = None if self._ymax_auto.isChecked() else self._ymax_spin.value()
+        self.element.y_min = None if self._ymin_auto.isChecked() else self._ymin_spin.number()
+        self.element.y_max = None if self._ymax_auto.isChecked() else self._ymax_spin.number()

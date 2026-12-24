@@ -4,11 +4,11 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QBrush, QPen
 from PyQt6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel,
+    QCheckBox, QHBoxLayout, QLabel,
     QLineEdit, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
+from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
 from hydrosim.model import editing
 from hydrosim.model.elements.waterstore import WaterStore
@@ -147,11 +147,8 @@ class WaterStoreDialog(BaseElementDialog):
         return w
 
     @staticmethod
-    def _make_spin(value: float) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(-1e9, 1e9)
-        s.setDecimals(4)
-        s.setValue(value)
+    def _make_spin(value: float) -> NumberBox:
+        s = NumberBox(value, 4, -1e9, 1e9)
         s.setFont(QFont(FONT_MONO, 12))
         return s
 
@@ -167,9 +164,9 @@ class WaterStoreDialog(BaseElementDialog):
     def _update_bar(self) -> None:
         if not hasattr(self, "_bar"):
             return
-        lo  = self._lower_spin.value()
-        hi  = None if self._unbounded_cb.isChecked() else self._upper_spin.value()
-        val = self._initial_spin.value()
+        lo  = self._lower_spin.number()
+        hi  = None if self._unbounded_cb.isChecked() else self._upper_spin.number()
+        val = self._initial_spin.number()
         self._bar.update_values(lo, hi, val)
 
     def _validate(self) -> list[str]:
@@ -182,10 +179,10 @@ class WaterStoreDialog(BaseElementDialog):
         else:
             self._show_error(self._name_err, "")
 
-        lo  = self._lower_spin.value()
-        val = self._initial_spin.value()
+        lo  = self._lower_spin.number()
+        val = self._initial_spin.number()
         unbounded = self._unbounded_cb.isChecked()
-        hi  = None if unbounded else self._upper_spin.value()
+        hi  = None if unbounded else self._upper_spin.number()
 
         if hi is not None and hi <= lo:
             msg = "Upper bound must be greater than lower bound"
@@ -207,10 +204,10 @@ class WaterStoreDialog(BaseElementDialog):
         editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description     = self._desc_field.text().strip()
         self.element.units           = self._units_field.text().strip() or "m3"
-        self.element.initial_storage = self._initial_spin.value()
-        self.element.lower_bound     = self._lower_spin.value()
+        self.element.initial_storage = self._initial_spin.number()
+        self.element.lower_bound     = self._lower_spin.number()
         self.element.upper_bound     = (
             None if self._unbounded_cb.isChecked()
-            else self._upper_spin.value()
+            else self._upper_spin.number()
         )
         self.element._define_ports()   # ports repeat the units

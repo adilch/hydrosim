@@ -1,0 +1,356 @@
+"""The property dialogs on their own: what OK takes over, and what it refuses."""
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QMessageBox
+
+from hydrosim.gui.dialogs import NumberBox
+from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
+from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
+from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
+from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
+from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
+from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
+from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
+from hydrosim.model import editing
+from hydrosim.model.base import SimulationSettings
+from hydrosim.model.elements import (
+    Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
+)
+from hydrosim.model.graph import ModelGraph
+
+DIALOGS = {
+    Constant: ConstantDialog, TimeSeries: TimeSeriesDialog, WaterStore: WaterStoreDialog,
+    Reservoir: ReservoirDialog, Expression: ExpressionDialog,
+    TimeHistoryResult: TimeHistoryDialog,
+}
+
+
+@pytest.fixture
+def dialog_of(qtbot):
+    """Make the dialog of an element, which is in a model with the other elements."""
+    def make(element, *others):
+        graph = ModelGraph()
+        for one in (*others, element):
+            editing.add(graph, one)
+        dialog = DIALOGS[type(element)](element, graph)
+        qtbot.addWidget(dialog)
+        dialog.show()
+        return dialog
+    return make
+
+
+@pytest.fixture
+def settings_dialog(qtbot):
+    def make(*values):
+        dialog = SimulationSettingsDialog(SimulationSettings(*values))
+        qtbot.addWidget(dialog)
+        dialog.show()
+        return dialog
+    return make
+
+
+def type_into(qtbot, box, text):
+    """Replace the text of a box with the keyboard."""
+    box.selectAll()
+    qtbot.keyClicks(box, text)
+
+
+def fill(dialog, *rows):
+    """Put texts into the table in place of its rows, as typed."""
+    dialog._clear_all()
+    for r, row in enumerate(rows):
+        dialog._add_empty_row()
+        for c, text in enumerate(row):
+            dialog._table.item(r, c).setText(text)
+
+
+# ── Numbers ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("element", [
+    Constant("A", 1.234e-7),
+    Constant("A", 5e15),
+    WaterStore("A", initial_storage=1 / 3, lower_bound=-2e9, upper_bound=3e9),
+    WaterStore("A", initial_storage=2e9),
+    Reservoir("A", initial_volume=1 / 3, min_volume=-5.0, max_volume=5e12),
+    TimeHistoryResult("A", y_min=0.125, y_max=0.126),
+    TimeHistoryResult("A", y_max=1e-3),
+], ids=lambda element: type(element).__name__)
+def test_ok_keeps_the_numbers_that_were_not_changed(dialog_of, element):
+    before = element.to_dict()
+    dialog = dialog_of(element)
+    dialog._desc_field.setText("new")
+    assert dialog._errors == []
+    dialog._ok_btn.click()
+    assert element.to_dict() == {**before, "description": "new"}
+
+
+def test_ok_changes_only_the_number_that_was_changed(dialog_of, qtbot):
+    store = WaterStore("A", initial_storage=1 / 3, upper_bound=3e9)
+    dialog = dialog_of(store)
+    type_into(qtbot, dialog._initial_spin, "0.5")
+    dialog._ok_btn.click()
+    assert (store.initial_storage, store.lower_bound, store.upper_bound) == (0.5, 0.0, 3e9)
+
+
+def test_settings_keep_the_numbers_that_were_not_changed(settings_dialog, qtbot):
+    dialog = settings_dialog(1 / 3, 2e6, 1 / 24, "elapsed", None)
+    assert dialog.get_settings() == SimulationSettings(1 / 3, 2e6, 1 / 24, "elapsed", None)
+    type_into(qtbot, dialog._end_spin, "10")
+    assert dialog.get_settings() == SimulationSettings(1 / 3, 10.0, 1 / 24, "elapsed", None)
+    dialog._calendar_rb.setChecked(True)
+    assert dialog.get_settings().start_time == 0.0
+
+
+def test_calendar_settings_keep_their_start_time(settings_dialog):
+    from datetime import date
+    dialog = settings_dialog(10.0, 20.0, 1.0, "calendar", date(2020, 5, 1))
+    assert dialog.get_settings() == SimulationSettings(
+        10.0, 20.0, 1.0, "calendar", date(2020, 5, 1))
+    assert "10 timesteps" in dialog._computed_lbl.text()
+
+
+@pytest.fixture
+def number_box(qtbot):
+    def make(number):
+        box = NumberBox(number, decimals=2, lowest=0, highest=100)
+        qtbot.addWidget(box)
+        box.show()
+        seen = []
+        box.valueChanged.connect(lambda _: seen.append(box.number()))
+        return box, seen
+    return make
+
+
+def test_number_box_keeps_the_number_until_it_is_changed(number_box, qtbot):
+    for number, shown in ((0.001, 0.0), (500, 100.0), (-3.5, 0.0), (1 / 3, 0.33), (7, 7.0)):
+        box, seen = number_box(number)
+        box.setFocus()
+        qtbot.keyClick(box, Qt.Key.Key_Tab)
+        assert box.value() == shown and box.number() == number
+        assert seen == []
+
+
+@pytest.mark.parametrize("number, change, result", [
+    (0.001, lambda box, bot: type_into(bot, box, "0"), 0.0),       # what it shows already
+    (0.001, lambda box, bot: type_into(bot, box, "0.5"), 0.5),
+    (500, lambda box, bot: type_into(bot, box, "100"), 100.0),
+    (1 / 3, lambda box, bot: box.stepUp(), 1.33),
+    (1 / 3, lambda box, bot: box.setValue(2), 2.0),
+])
+def test_number_box_takes_what_the_user_enters(number_box, qtbot, number, change, result):
+    box, seen = number_box(number)
+    change(box, qtbot)
+    assert box.number() == result
+    assert seen[-1] == result   # a slot of valueChanged gets the new number
+
+
+# ── Run settings ──────────────────────────────────────────────────────────────
+
+def test_settings_without_a_step_are_refused(settings_dialog, qtbot):
+    dialog = settings_dialog(0.0, 365.0, 1.0, "elapsed", None)
+    assert dialog._computed_lbl.text() == "Computed: 365 timesteps"
+
+    for box, text, count in ((dialog._end_spin, "0.001", "0"), (dialog._end_spin, "1", "1"),
+                             (dialog._start_spin, "5", "0"), (dialog._end_spin, "7", "2"),
+                             (dialog._dt_spin, "9", "0"), (dialog._dt_spin, "0.5", "4")):
+        type_into(qtbot, box, text)
+        assert dialog._computed_lbl.text() == f"Computed: {count} timesteps"
+        assert dialog._ok_btn.isEnabled() == (count != "0")
+        assert dialog._warn_lbl.isVisible() == (count == "0")
+    assert dialog.get_settings().n_steps == 4
+
+
+def test_settings_count_follows_the_time_mode(settings_dialog):
+    """A calendar run starts at 0, whatever the start time is."""
+    dialog = settings_dialog(300.0, 365.0, 1.0, "elapsed", None)
+    dialog._calendar_rb.setChecked(True)
+    assert dialog._computed_lbl.text() == "Computed: 365 timesteps"
+
+
+# ── Tables ────────────────────────────────────────────────────────────────────
+
+def series_dialog(dialog_of):
+    return dialog_of(TimeSeries("A", data=[[0, 1], [1, 2]]))
+
+
+def lake_dialog(dialog_of):
+    return dialog_of(Reservoir("A", bathymetry=[[0, 0, 1], [1, 5, 2]]))
+
+
+@pytest.mark.parametrize("make, rows, problem", [
+    (series_dialog, [("0", "1"), ("1", "12,5"), ("2", "abc")], "Row 2: '12,5' is not a number"),
+    (series_dialog, [("0", "1"), ("", ""), ("x", "3")], "Row 3: 'x' is not a number"),
+    (series_dialog, [("0", "1"), ("1", " ")], "Row 2: a number is missing"),
+    (series_dialog, [("0", "1"), ("1", "nan")], "Row 2: 'nan' is not a number"),
+    (lake_dialog, [("0", "0"), ("1", "abc"), ("2", "9")], "Row 2: 'abc' is not a number"),
+    (lake_dialog, [("0", "0"), ("1", "5", "1 000"), ("2", "9")], "Row 2: '1 000' is not a number"),
+    (lake_dialog, [("0", "0"), ("", "5"), ("2", "9")], "Row 2: a number is missing"),
+])
+def test_a_row_that_cannot_be_read_is_an_error(dialog_of, make, rows, problem):
+    dialog = make(dialog_of)
+    fill(dialog, *rows)
+    assert dialog._errors == [problem]
+    assert dialog._reason.text() == problem
+    assert not dialog._ok_btn.isEnabled()
+
+
+def test_row_numbers_are_those_of_the_table(dialog_of):
+    dialog = series_dialog(dialog_of)
+    fill(dialog, ("0", "1"), ("", ""), ("", ""), ("5", "1"), ("4", "1"))
+    assert dialog._errors == ["Time values must be strictly increasing (row 5)"]
+    assert dialog._table.verticalHeaderItem(4) is None   # so the table shows 5
+
+
+def test_empty_rows_and_cells_are_no_error(dialog_of):
+    dialog = series_dialog(dialog_of)
+    fill(dialog, ("", ""), ("0", "1"), (" ", ""), (" 1 ", "2e3"))
+    assert dialog._errors == []
+    dialog._ok_btn.click()
+    assert dialog.element.data == [[0.0, 1.0], [1.0, 2000.0]]
+
+    dialog = lake_dialog(dialog_of)
+    fill(dialog, ("2", "9", ""), ("", "", ""), ("0", "0", "4"))
+    assert dialog._errors == []
+    dialog._ok_btn.click()
+    assert dialog.element.bathymetry == [[0.0, 0.0, 4.0], [2.0, 9.0]]
+
+
+def test_a_new_row_is_no_error(dialog_of):
+    for make in (series_dialog, lake_dialog):
+        dialog = make(dialog_of)
+        dialog._add_empty_row()
+        assert dialog._errors == []
+
+
+def test_preview_needs_a_readable_table(dialog_of, boxes):
+    dialog = lake_dialog(dialog_of)
+    fill(dialog, ("0", "0"), ("1", "abc"), ("2", "9"))
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    dialog._preview_curves()
+    assert boxes.shown == [("No Preview", "Row 2: 'abc' is not a number")]
+
+
+def test_a_curve_with_gaps_opens(dialog_of):
+    dialog = dialog_of(Reservoir("A", bathymetry=[[0, 0, None], [1, 5, None], [2, 9]]))
+    assert dialog._errors == []
+    dialog._ok_btn.click()
+    assert dialog.element.bathymetry == [[0, 0], [1, 5], [2, 9]]
+
+
+def test_a_series_with_a_third_column_opens(dialog_of):
+    dialog = dialog_of(TimeSeries("A", data=[[0, 1, "dry"], [1, 2, "wet"]]))
+    assert dialog._errors == []
+
+
+# ── CSV files ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def import_text(tmp_path, boxes):
+    """Import a CSV file with this text in a dialog, and return the boxes after it."""
+    def run(dialog, text, *replies):
+        path = tmp_path / "data.csv"
+        path.write_text(text, encoding="utf-8")
+        boxes.shown.clear()
+        boxes.replies = [path, *replies]
+        dialog._import_csv()
+        assert boxes.replies == []
+        return boxes.shown[1:]
+    return run
+
+
+def table(dialog):
+    return [[dialog._table.item(r, c).text() for c in range(dialog._table.columnCount())]
+            for r in range(dialog._table.rowCount())]
+
+
+@pytest.mark.parametrize("header", [
+    "", "Time,Value\n", '"Time (d)","Rain, mm"\n', "Day,\n", "\ufeffTime,Value\n"])
+def test_import_series(dialog_of, import_text, header):
+    dialog = series_dialog(dialog_of)
+    assert import_text(dialog, header + "2,0.1\n0,12.5\n\n1, 7\n,\n") == []
+    assert table(dialog) == [["0", "12.5"], ["1", "7"], ["2", "0.1"]]
+    assert dialog._errors == []
+
+
+@pytest.mark.parametrize("header", ["", "Elevation,Volume,Area\n"])
+def test_import_curve(dialog_of, import_text, header):
+    dialog = lake_dialog(dialog_of)
+    assert import_text(dialog, header + "0,0,\n5,100,20.5\n,,\n") == []
+    assert table(dialog) == [["0", "0", ""], ["5", "100", "20.5"]]
+    assert import_text(dialog, "0,0\n5,100\n") == []
+    assert table(dialog) == [["0", "0", ""], ["5", "100", ""]]
+    assert dialog._errors == []
+
+
+@pytest.mark.parametrize("make, text, rows, message", [
+    (series_dialog, "Time,Value\n0,1\n1,\n2,x\n3,4\n", 2,
+     "2 rows were left out, because a number in them is missing or cannot be read."),
+    (series_dialog, 'Time,Value\n0,1\n1,"12,5"\n', 1,
+     "1 row was left out, because a number in it is missing or cannot be read."),
+    (series_dialog, "0,x\n1,2\n", 1,   # has a number, so it is no header
+     "1 row was left out, because a number in it is missing or cannot be read."),
+    (lake_dialog, "Elevation,Volume,Area\n0,0,1\n1,?,2\n2,9,?\n3,12,4\n", 2,
+     "2 rows were left out, because a number in them is missing or cannot be read."),
+])
+def test_import_tells_what_was_left_out(dialog_of, import_text, make, text, rows, message):
+    dialog = make(dialog_of)
+    assert import_text(dialog, text, QMessageBox.StandardButton.Ok) == [
+        ("Rows Left Out", message)]
+    assert dialog._table.rowCount() == rows
+    assert dialog._errors == []
+
+
+@pytest.mark.parametrize("make", [series_dialog, lake_dialog])
+@pytest.mark.parametrize("text, message", [
+    ("a;b\n1;2\n", "Expected at least 2 columns, got 1."),
+    ("Time,Value\nx,y\n", "No row of the file has the numbers that are needed."),
+])
+def test_import_without_numbers_changes_nothing(dialog_of, import_text, make, text, message):
+    dialog = make(dialog_of)
+    before = table(dialog)
+    assert import_text(dialog, text, QMessageBox.StandardButton.Ok) == [("Import Error", message)]
+    assert table(dialog) == before
+
+
+# ── Names and formulas ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("title", ["", "Result_1"])
+def test_a_title_that_was_not_edited_follows_the_name(dialog_of, qtbot, title):
+    chart = TimeHistoryResult("Result_1", title=title)
+    dialog = dialog_of(chart)
+    type_into(qtbot, dialog._name_field, "Flows")
+    assert dialog._title_field.text() == "Flows"
+    dialog._ok_btn.click()
+    assert (chart.name, chart.title) == ("Flows", "Flows")
+
+
+@pytest.mark.parametrize("old, typed, result", [
+    ("Soil water", None, "Soil water"), ("", "My flows", "My flows"), ("", "Result_1", "Result_1")])
+def test_a_title_of_its_own_stays(dialog_of, qtbot, old, typed, result):
+    chart = TimeHistoryResult("Result_1", title=old)
+    dialog = dialog_of(chart)
+    if typed:
+        type_into(qtbot, dialog._title_field, typed)
+    type_into(qtbot, dialog._name_field, "Flows")
+    dialog._ok_btn.click()
+    assert (chart.name, chart.title) == ("Flows", result)
+
+
+@pytest.mark.parametrize("formula, problem", [
+    ("Soil.nope * 2", "'Soil' has no output 'nope'"),
+    ("Soil + Plot", "'Plot' has no output"),
+    ("Nope.nope", "Unknown element(s): Nope"),
+    ("SOIL.Storage + soil + Rain.value", ""),
+])
+def test_an_unknown_output_is_a_reason(dialog_of, formula, problem):
+    others = WaterStore("Soil"), TimeHistoryResult("Plot"), Constant("Rain")
+    dialog = dialog_of(Expression("A", formula="1"), *others)
+    dialog._formula_edit.setPlainText(formula)
+    assert dialog._errors == ([problem] if problem else [])
+    assert dialog._ok_btn.isEnabled() == (not problem)
+
+
+def test_an_unknown_output_in_an_old_formula_is_only_shown(dialog_of):
+    dialog = dialog_of(Expression("A", formula="Soil.nope"), WaterStore("Soil"))
+    assert dialog._reason.text() == "'Soil' has no output 'nope'"
+    assert dialog._ok_btn.isEnabled()

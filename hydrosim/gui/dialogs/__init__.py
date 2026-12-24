@@ -6,7 +6,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+    QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
 )
 
@@ -27,6 +27,38 @@ def number_text(value) -> str:
     an undo turns the one into the other.
     """
     return str(value).removesuffix(".0")
+
+
+class NumberBox(QDoubleSpinBox):
+    """
+    A box for a number of the model. It shows the number rounded to its decimals and
+    limited to its range, but gives back exactly the old one until the user changes it.
+
+    Use number(), not value(), for every check of the input and to store it. It is the
+    old number, untouched, as long as the user has not changed the box, and what the
+    box shows as soon as the user did, also if they entered what it showed already.
+    valueChanged comes with every change of number().
+    """
+
+    def __init__(self, number: float, decimals: int, lowest: float, highest: float):
+        super().__init__()
+        self.setDecimals(decimals)
+        self.setRange(lowest, highest)
+        self.setValue(number)
+        self._old_number: float | None = number   # None once the box was changed
+        self.valueChanged.connect(self._forget_old_number)
+        self.lineEdit().textEdited.connect(self._on_typed)
+
+    def number(self) -> float:
+        return self.value() if self._old_number is None else self._old_number
+
+    def _forget_old_number(self) -> None:
+        self._old_number = None
+
+    def _on_typed(self) -> None:
+        # Qt sends no valueChanged if the text that was typed has the value shown before
+        if self._old_number is not None:
+            self.valueChanged.emit(self.value())
 
 
 def _make_icon_px(type_name: str, size: int, cat: str) -> QPixmap | None:

@@ -1,15 +1,16 @@
 """Property dialog for Reservoir elements."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QCheckBox, QComboBox, QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, number_text
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox, number_text
+from hydrosim.gui.dialogs.number_table import import_csv, read_table
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
@@ -254,20 +255,18 @@ class ReservoirDialog(BaseElementDialog):
         return cb
 
     @staticmethod
-    def _spin(value: float, lo: float = 0.0, hi: float = 1e12) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(lo, hi)
-        s.setDecimals(4)
-        s.setValue(float(value))
+    def _spin(value: float) -> NumberBox:
+        s = NumberBox(value, 4, 0.0, 1e12)
         s.setFont(QFont(FONT_MONO, 11))
-        s.setMinimumWidth(150)   # with room for hi, three in a row would be too wide
+        s.setMinimumWidth(150)   # with room for 1e12, three in a row would be too wide
         return s
 
     def _add_table_row(self, elev="", vol="", area="") -> None:
         r = self._table.rowCount()
         self._table.insertRow(r)
         for c, val in enumerate([elev, vol, area]):
-            self._table.setItem(r, c, QTableWidgetItem(number_text(val)))
+            text = "" if val is None else number_text(val)
+            self._table.setItem(r, c, QTableWidgetItem(text))
 
     def _add_empty_row(self) -> None:
         self._add_table_row()
@@ -283,29 +282,22 @@ class ReservoirDialog(BaseElementDialog):
         self._run_validation()
 
     def _import_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import Bathymetry CSV", "", "CSV files (*.csv);;All files (*)"
-        )
-        if not path:
-            return
-        try:
-            import pandas as pd
-            df = pd.read_csv(path, header=None)
-            if df.shape[1] < 2:
-                raise ValueError(f"Expected ≥2 columns (Elevation, Volume [, Area]), got {df.shape[1]}")
+        import_csv(self, "Import Bathymetry CSV", 3, 2, self._show_rows)
+
+    def _show_rows(self, rows: list[list[float]]) -> None:
+        """Put rows of [elevation, volume, area?] into the table in place of its own."""
+        with QSignalBlocker(self._table):   # or each cell would check the whole table
             self._table.setRowCount(0)
-            for _, row in df.iterrows():
-                elev = row.iloc[0]
-                vol  = row.iloc[1]
-                area = row.iloc[2] if df.shape[1] > 2 else ""
-                self._add_table_row(elev, vol, "" if (area == "" or str(area).strip() == "") else area)
-            self._run_validation()
-        except Exception as exc:
-            QMessageBox.warning(self, "Import Error", str(exc))
+            for row in rows:
+                self._add_table_row(*row)
+        self._run_validation()
 
     def _preview_curves(self) -> None:
-        data = self._get_bathymetry()
-        if len([r for r in data if len(r) >= 2]) < 2:
+        data, problem = self._get_bathymetry()
+        if problem:
+            QMessageBox.information(self, "No Preview", problem)
+            return
+        if len(data) < 2:
             QMessageBox.information(
                 self, "No Data",
                 "Enter at least 2 rows with Elevation and Volume values first."
@@ -315,30 +307,10 @@ class ReservoirDialog(BaseElementDialog):
         dlg = _CurvePreviewDialog(data, vol_units, parent=self)
         dlg.exec()
 
-    def _get_bathymetry(self) -> list[list]:
-        """Parse table rows into [[elev, vol, area?], ...], sorted by elevation."""
-        rows = []
-        for r in range(self._table.rowCount()):
-            try:
-                e_item = self._table.item(r, 0)
-                v_item = self._table.item(r, 1)
-                a_item = self._table.item(r, 2)
-                if e_item is None or v_item is None:
-                    continue
-                e_str = e_item.text().strip()
-                v_str = v_item.text().strip()
-                a_str = a_item.text().strip() if a_item else ""
-                if not e_str or not v_str:
-                    continue
-                elev = float(e_str)
-                vol  = float(v_str)
-                if a_str:
-                    rows.append([elev, vol, float(a_str)])
-                else:
-                    rows.append([elev, vol])
-            except (ValueError, AttributeError):
-                continue
-        return sorted(rows, key=lambda x: x[0])
+    def _get_bathymetry(self) -> tuple[list[list], str]:
+        """The rows as [elev, vol, area?], sorted by elevation, and as read_table() the problem."""
+        rows, problem = read_table(self._table, required=2)
+        return sorted(rows.values(), key=lambda row: row[0]), problem
 
     # ── Validation ─────────────────────────────────────────────────────────────
 
@@ -355,10 +327,10 @@ class ReservoirDialog(BaseElementDialog):
             self._show_error(self._name_err, "")
 
         # Bounds
-        lo  = self._min_volume_spin.value()
-        ini = self._initial_volume_spin.value()
+        lo  = self._min_volume_spin.number()
+        ini = self._initial_volume_spin.number()
         unbounded = self._unbounded_cb.isChecked()
-        hi  = None if unbounded else self._max_volume_spin.value()
+        hi  = None if unbounded else self._max_volume_spin.number()
 
         if hi is not None and hi <= lo:
             msg = "Maximum volume must be greater than minimum"
@@ -375,7 +347,10 @@ class ReservoirDialog(BaseElementDialog):
         self._show_error(self._bounds_err, "")
 
         # Bathymetry
-        data = self._get_bathymetry()
+        data, problem = self._get_bathymetry()
+        if problem:
+            errors.append(problem); self._show_error(self._table_err, problem)
+            return errors
         if len(data) >= 2:
             elevs = [r[0] for r in data]
             vols  = [r[1] for r in data]
@@ -399,13 +374,13 @@ class ReservoirDialog(BaseElementDialog):
         self.element.description    = self._desc_field.text().strip()
         self.element.volume_units   = self._vol_units.currentText()
         self.element.flow_units     = self._flow_units.currentText()
-        self.element.initial_volume = self._initial_volume_spin.value()
-        self.element.min_volume     = self._min_volume_spin.value()
+        self.element.initial_volume = self._initial_volume_spin.number()
+        self.element.min_volume     = self._min_volume_spin.number()
         self.element.max_volume     = (
             None if self._unbounded_cb.isChecked()
-            else self._max_volume_spin.value()
+            else self._max_volume_spin.number()
         )
-        self.element.bathymetry = self._get_bathymetry()
+        self.element.bathymetry, _ = self._get_bathymetry()
         # Rebuild dynamic ports (level, area) based on new data
         self.element._define_ports()   # ports repeat the units
         self.element.rebuild_output_ports()
