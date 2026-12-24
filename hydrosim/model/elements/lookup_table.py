@@ -82,7 +82,8 @@ class LookupTable(FieldElement):
         """A run must not need a date that the calendar does not have."""
         if self.read_with not in _LAST:
             return []
-        last_step = max(settings.start_time, settings.runs_to - settings.dt)
+        length    = settings.runs_to - settings.start_time
+        last_step = settings.runs_to - length / max(1, settings.n_steps)
         try:
             RunInfo(settings, {}).date_at(last_step)
         except OverflowError:

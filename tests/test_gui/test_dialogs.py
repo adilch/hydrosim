@@ -224,11 +224,22 @@ def test_settings_without_a_step_are_refused(settings_dialog, qtbot):
     (100.0, 465.0, 30.0, "12 timesteps, up to day 460"), (0.0, 10.0, 0.3, "33 timesteps, up to day 9.9"),
     (0.0, 0.35, 0.1, "3 timesteps, up to day 0.3"),     # and not 0.30000000000000004
     (0.0, 36.5, 0.1, "365 timesteps"), (0.0, 365.0, 1 / 24, "8,760 timesteps"),
+    (0.0, 365.0, 0.04166666667, "8,760 timesteps"), (0.0, 365.0, 0.041667, "8,760 timesteps"),
+    (999999.0, 1000000.0, 0.33334, "3 timesteps"),      # up to day 1000000.00002
     (0.0, 5.0, 30.0, "0 timesteps"),
 ])
 def test_settings_say_up_to_when_the_run_goes(settings_dialog, start, end, dt, text):
     """If that is not the end time."""
     assert settings_dialog(start, end, dt, "elapsed", None)._computed_lbl.text() == f"Computed: {text}"
+
+
+@pytest.mark.parametrize("typed, dt, count", [("0.0416666667", 0.041666, "8,760"), ("0.333333333", 0.333333, "1,095")])
+def test_a_rounded_time_step_does_not_change_the_end_of_the_run(settings_dialog, qtbot, typed, dt, count):
+    """The box takes no more than six decimals."""
+    dialog = settings_dialog(0.0, 365.0, 1.0, "elapsed", None)
+    type_into(qtbot, dialog._dt_spin, typed)
+    assert dialog.get_settings().dt == dt
+    assert dialog._computed_lbl.text() == f"Computed: {count} timesteps"
 
 
 def test_settings_say_up_to_when_a_run_with_dates_goes(settings_dialog, qtbot):

@@ -64,13 +64,26 @@ def test_the_times_of_a_whole_number_of_steps(start, end, dt):
 
 @pytest.mark.parametrize("start, end, dt, count, runs_to", [
     (0, 365, 7, 52, 364), (0, 365, 30, 12, 360), (0, 11, 4, 3, 12), (100, 465, 30, 12, 460),
-    (0, 10, 0.3, 33, 9.9), (0, 365, 0.041667, 8760, 365.00292),
+    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022),
 ])
 def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     """Also if the end time is no whole number of steps away. The run then ends before or after it."""
     settings = SimulationSettings(start, end, dt, "elapsed", None)
     assert settings.timesteps == pytest.approx([start + i * dt for i in range(count)], rel=0, abs=1e-9)
     assert settings.n_steps == count and settings.runs_to == pytest.approx(runs_to, rel=0, abs=1e-9)
+
+
+@pytest.mark.parametrize("start, end, dt", [
+    (0, 365, 0.041666), (0, 365, 0.333333), (0, 365, 0.083333), (0, 365, 0.020833),
+    (0, 365, 0.041667), (0, 365, 0.166667), (0, 365, 0.04166666667), (100, 465, 0.041666),
+    (0, 36500, 0.333333), (0, 36500, 0.041666),
+])
+def test_a_time_step_with_six_decimals(start, end, dt):
+    """Only the time step is rounded, and not the run: it has the times that it always had."""
+    settings = SimulationSettings(start, end, dt, "elapsed", None)
+    before   = np.linspace(start, end, round((end - start) / dt), endpoint=False)
+    assert settings.timesteps.tobytes() == before.tobytes() and settings.runs_to == end
+    assert np.diff(settings.timesteps) == pytest.approx(dt, rel=0, abs=1e-6)
 
 
 def test_connection_auto_id():

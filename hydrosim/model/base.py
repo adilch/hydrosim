@@ -88,16 +88,20 @@ class SimulationSettings:
         """
         The end of the last step. It is the end time, unless that is no whole number of
         steps away: a run to day 365 in steps of 7 days ends on day 364.
+
+        Each step may miss by 1e-6 day, because the box for the time step takes six
+        decimals and cuts off the rest: 1/24 becomes 0.041666. Without this, the steps
+        would begin a little earlier every day, and read the data of the day before.
         """
         end = self.start_time + self.n_steps * self.dt
-        is_whole = math.isclose(end, self.end_time, rel_tol=1e-15, abs_tol=1e-9)
-        return self.end_time if is_whole else end
+        return self.end_time if abs(end - self.end_time) <= self.n_steps * 1e-6 else end
 
     @property
     def timesteps(self) -> np.ndarray:
         """
-        Array of time values at the start of each step. They are dt apart. (start + i * dt
-        has other last digits, with which a step can miss the point of data that it is on.)
+        Array of time values at the start of each step. They are dt apart, or up to 1e-6
+        day more or less (see runs_to). start + i * dt would have other last digits, with
+        which a step can miss the point of data that it is on.
         """
         return np.linspace(self.start_time, self.runs_to, self.n_steps, endpoint=False)
 

@@ -151,6 +151,7 @@ def test_a_run_beyond_the_last_year_is_refused(read_with):
 @pytest.mark.parametrize("end, dt, start, is_refused", [
     (11, 4, date(9999, 12, 23), False), (11, 4, date(9999, 12, 24), True),      # begins on day 0, 4 and 8
     (365, 30, date(9999, 2, 4), False), (365, 30, date(9999, 2, 5), True),      # the last one on day 330
+    (365, 1.000001, date(9999, 1, 1), False), (365, 1.000001, date(9999, 1, 2), True),      # on day 364
 ])
 def test_the_last_step_of_a_run_that_is_no_whole_number_of_steps(end, dt, start, is_refused):
     table = LookupTable("Pattern", read_with="month", points=[[1, 1]])

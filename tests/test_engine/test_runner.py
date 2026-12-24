@@ -1,6 +1,6 @@
 """Tests for SimulationRunner — includes the critical integration tests."""
 import threading
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 import numpy as np
@@ -9,7 +9,8 @@ from hydrosim.model.graph    import ModelGraph
 from hydrosim.model.base     import Connection, SimulationSettings, SimulationError, SimulationAborted
 from hydrosim.engine.runner  import SimulationRunner
 from hydrosim.model.elements import (
-    Constant, TimeSeries, WaterStore, Expression, LookupTable, RunningTotal, TimeHistoryResult)
+    Constant, TimeSeries, WaterStore, Expression, LookupTable, RunningTotal, Schedule,
+    TimeHistoryResult)
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 
 
@@ -322,3 +323,33 @@ def test_data_is_read_at_the_start_of_each_step():
     assert list(shown["time_days"]) == days and list(shown["Day.value"]) == pytest.approx(days)
     # 1 and 31 January, 2 March, 1 April, 1 and 31 May, 30 June, 30 July, 29 August ...
     assert list(shown["Month.value"]) == [1, 1, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11]
+
+
+# ── A time step that is rounded, since its box takes six decimals ─────────────
+
+@pytest.mark.parametrize("dt, a_day, start, days, first_date", [
+    (dt, a_day, start, 365, first_date)
+    for dt, a_day in ((0.041666, 24), (0.333333, 3), (0.083333, 12), (0.020833, 48))
+    for start, first_date in ((0, None), (100, None), (0, date(2023, 1, 1)))
+] + [(0.333333, 3, 0, 36500, date(1950, 1, 1))])
+def test_a_rounded_time_step_begins_every_day_on_time(dt, a_day, start, days, first_date):
+    """Step 24 at 0.041666 is on day 1, and not a hair before it, where the data of day 0 still hold."""
+    g = ModelGraph()
+    daily = TimeSeries(name="Daily", data=[[d, d] for d in range(start, start + days + 1)])
+    month = LookupTable("Month", read_with="month", points=[[m, m] for m in range(1, 13)])
+    gate  = Schedule("Gate", first_day=1, repeats=True, every=2)
+    chart = TimeHistoryResult(name="Plot")
+    for element in (daily, month, gate, chart): g.add_element(element)
+    ports = [(daily, "value"), (month, "value"), (gate, "value"), (gate, "on"), (gate, "count")]
+    for n, (element, port) in enumerate(ports, 1):
+        g.add_connection(_conn(element, port, chart, f"series_{n}"))
+    mode    = "calendar" if first_date else "elapsed"
+    results = SimulationRunner(g, SimulationSettings(start, start + days, dt, mode, first_date)).run()
+    shown   = [results.get_series(element.id, port) for element, port in ports]
+
+    day = start + np.arange(days * a_day) // a_day
+    dates = [(first_date or date(2001, 1, 1)) + timedelta(int(d if first_date else d % 365)) for d in day[::a_day]]
+    is_on = day % 2 == 1
+    for series, expected in zip(shown, (
+            day, np.repeat([d.month for d in dates], a_day), is_on, is_on, (day + 1) // 2)):
+        assert np.array_equal(series, expected)
