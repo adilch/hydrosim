@@ -61,6 +61,8 @@ class Field:
         if self.kind == "table":
             return self._table_problem(value, Field.wrong_kind)
         if self.kind in ("number", "integer"):
+            if isinstance(value, str) and not value.strip():
+                return f"{self.label} needs a number"      # left empty
             right = isinstance(value, (int, float)) and not isinstance(value, bool)
         elif self.kind == "yes_no":
             right = isinstance(value, bool)

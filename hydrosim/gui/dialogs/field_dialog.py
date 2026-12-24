@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 
-from PyQt6.QtCore import QEvent, QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel,
@@ -19,8 +19,8 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.styles.theme import (
-    FONT_MONO, FONT_UI, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS,
-    PANEL_BG, TEXT_SECONDARY,
+    FONT_UI, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
+    TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
@@ -99,18 +99,23 @@ class FieldForm(QWidget):
             return box
         if field.kind == "choice":
             box = _choice_box(field)
-            box.setCurrentIndex(box.findText(_as_text(field, value)))
-            box.currentIndexChanged.connect(lambda index: store(field.options[index][0]))
+            # The first one is there to begin with once the user wants one
+            box.setCurrentIndex(0 if value is None and field.optional
+                                else box.findText(_as_text(field, value)))
+            stored = {label: option for option, label in field.options}
+            read = lambda: stored.get(box.currentText(), "")
+            box.currentIndexChanged.connect(lambda: store(read()))
         elif field.kind in ("number", "integer"):
             box = _FieldNumberBox(field, value)
-            box.valueChanged.connect(lambda: store(box.number()))
+            read = box.number
+            box.valueChanged.connect(lambda: store(read()))
         else:
             return _text_line(field, value, store)
         box.setProperty("compact", True)
         box.setMinimumWidth(80)      # not that of the longest number or choice
         box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         box.installEventFilter(self)
-        return _with_no_limit(box, value, store) if field.optional else box
+        return _with_no_limit(box, value, read, store) if field.optional else box
 
     def eventFilter(self, box: QWidget, event: QEvent) -> bool:
         """The wheel scrolls the form, and changes a box only once it was clicked."""
@@ -128,7 +133,7 @@ class FieldDialog(BaseElementDialog):
     def __init__(self, element: FieldElement, graph, parent: QWidget | None = None):
         self._name        = element.name
         self._description = element.description
-        super().__init__(element, graph, parent, min_width=420)
+        super().__init__(element, graph, parent)
         self._name_field.setFocus()
 
     def _build_body(self) -> QWidget:
@@ -178,8 +183,11 @@ class FieldDialog(BaseElementDialog):
 class _FieldNumberBox(NumberBox):
     """
     A number of a field. The box takes any number, because the check of the element
-    says better than a box what is allowed. It is empty if the value is no number.
+    says better than a box what is allowed. It is empty if the value is no number, and
+    stays empty if the user leaves it so.
     """
+
+    _is_empty = False       # also if there is only a "-" so far
 
     def __init__(self, field: Field, value: object):
         whole = field.kind == "integer"
@@ -191,16 +199,39 @@ class _FieldNumberBox(NumberBox):
         super().__init__(value if is_number else start, 0 if whole else 10,
                          -sys.float_info.max, sys.float_info.max)
         if not is_number:
+            self._is_empty = True
             self.clear()
+
+    def number(self) -> object:
+        """As in NumberBox, but "" for an empty box, so that the check refuses it."""
+        return "" if self._is_empty else super().number()
+
+    def setValue(self, number: float) -> None:
+        self._is_empty = False
+        super().setValue(number)
+
+    def stepBy(self, steps: int) -> None:
+        self._is_empty = False
+        super().stepBy(steps)
+
+    def _on_typed(self) -> None:
+        # Qt keeps the last number while the text is none, and would show it again later
+        if self._is_empty == self.hasAcceptableInput():
+            self._is_empty = not self._is_empty
+            self.valueChanged.emit(self.value())
+        else:
+            super()._on_typed()
 
     def textFromValue(self, value: float) -> str:
         """2.5 and not 2.5000000000"""
+        if self._is_empty:
+            return ""
         text, point = super().textFromValue(value), self.locale().decimalPoint()
         return text.rstrip("0").rstrip(point) if point in text else text
 
 
-def _with_no_limit(box: NumberBox, value: object, store: Store) -> QWidget:
-    """A number box with a check box for having no number there."""
+def _with_no_limit(box: QWidget, value: object, read: Callable[[], object], store: Store) -> QWidget:
+    """A box with a check box for having no value there. read() gives the value of the box."""
     no_limit = QCheckBox("No limit")
     no_limit.setChecked(value is None)
     box.setObjectName("box")
@@ -208,7 +239,7 @@ def _with_no_limit(box: NumberBox, value: object, store: Store) -> QWidget:
 
     def on_toggled(checked: bool) -> None:
         box.setEnabled(not checked)
-        store(None if checked else box.number())
+        store(None if checked else read())
 
     no_limit.toggled.connect(on_toggled)
     both = QWidget()
@@ -237,8 +268,7 @@ def _text_line(field: Field, value: object, store: Store) -> QLineEdit:
         completer = QCompleter(COMMON_UNITS, line)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         line.setCompleter(completer)
-    if field.kind == "formula":
-        line.setFont(QFont(FONT_MONO, 9))
+    line.setProperty("formula", field.kind == "formula")     # its font is in the style sheet
     return line
 
 
@@ -299,27 +329,18 @@ class _TableEditor(QWidget):
         count = len(field.row_labels) or len(rows)
         self._rows = [self._whole(rows[r] if r < len(rows) else None) for r in range(count)]
 
-        table = self._table = QTableWidget(0, len(field.columns))
-        table.setProperty("compact", True)
-        table.setFont(QFont(FONT_UI, 9))
-        table.setMinimumWidth(80)
-        table.setAlternatingRowColors(True)
-        table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        for c, column in enumerate(field.columns):
-            heading = QTableWidgetItem(column.label)
-            heading.setToolTip(column.help or column.label)
-            table.setHorizontalHeaderItem(c, heading)
-        table.setItemDelegate(_CellDelegate(field.columns, table))
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        table.verticalHeader().setMinimumSectionSize(FORM_TABLE_ROW_H)
-        table.verticalHeader().setDefaultSectionSize(FORM_TABLE_ROW_H)
-        table.horizontalHeader().setFixedHeight(FORM_TABLE_ROW_H)
-        table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        # Row, column and old value of the cell that is being typed in
+        self._before: tuple[int, int, object] | None = None
+
+        table = self._table = _Table(field.columns)
+        delegate = _CellDelegate(field.columns, table)
+        delegate.typed.connect(self._on_cell_typed)
+        delegate.closed.connect(self._on_cell_closed)
+        table.setItemDelegate(delegate)
         table.itemChanged.connect(self._on_cell_changed)
 
         layout = _column(self, FORM_LABEL_GAP)
-        layout.addWidget(table)
+        layout.addWidget(table, alignment=Qt.AlignmentFlag.AlignTop)
         self._remove_button = None
         if not field.row_labels:
             buttons = QHBoxLayout()
@@ -343,6 +364,7 @@ class _TableEditor(QWidget):
         return [*cells, *[None] * columns][:columns]
 
     def _show_rows(self, current: int = -1) -> None:
+        self._before = None
         with QSignalBlocker(self._table):
             self._table.setRowCount(0)
             self._table.setRowCount(len(self._rows))
@@ -351,21 +373,38 @@ class _TableEditor(QWidget):
             for r, row in enumerate(self._rows):
                 for c, (column, cell) in enumerate(zip(self._field.columns, row)):
                     self._table.setItem(r, c, QTableWidgetItem(_as_text(column, cell)))
-            if current >= 0:
-                self._table.setCurrentCell(current, 0)
-        # The heading and as many rows as there are, within limits
-        shown = 1 + min(max(1, len(self._rows)), FORM_TABLE_ROWS)
-        self._table.setFixedHeight(FORM_TABLE_ROW_H * shown + 2 * self._table.frameWidth())
+        self._table.fit()
+        if current >= 0:
+            self._table.doItemsLayout()     # or it could not scroll to a row that is new
+            self._table.setCurrentCell(current, 0)
+            self._table.scrollToItem(self._table.item(current, 0))
         self._enable_remove()
 
     def _enable_remove(self, *_) -> None:
         if self._remove_button is not None:
             self._remove_button.setEnabled(self._table.currentRow() >= 0)
 
+    def _set_cell(self, row: int, column: int, value: object) -> None:
+        if repr(self._rows[row][column]) != repr(value):
+            self._rows[row][column] = value
+            self._store(self._rows)
+
     def _on_cell_changed(self, item: QTableWidgetItem) -> None:
-        column = self._field.columns[item.column()]
-        self._rows[item.row()][item.column()] = _from_text(column, item.text())
-        self._store(self._rows)
+        self._set_cell(item.row(), item.column(),
+                       _from_text(self._field.columns[item.column()], item.text()))
+
+    def _on_cell_typed(self, row: int, column: int, text: str) -> None:
+        """The text counts at once, though the table gets it only when the cell is left."""
+        if self._before is None:
+            self._before = (row, column, self._rows[row][column])
+        self._set_cell(row, column, _from_text(self._field.columns[column], text))
+
+    def _on_cell_closed(self) -> None:
+        """After Escape the table still has the old text, and so the cell its old value."""
+        if self._before is not None:
+            (row, column, value), self._before = self._before, None
+            if self._table.item(row, column).text() == _as_text(self._field.columns[column], value):
+                self._set_cell(row, column, value)
 
     def _add_row(self) -> None:
         self._rows.append([column.stored(column.default) for column in self._field.columns])
@@ -379,8 +418,70 @@ class _TableEditor(QWidget):
         self._store(self._rows)
 
 
+class _Table(QTableWidget):
+    """As high as its rows and headings. More than FORM_TABLE_ROWS rows scroll, and long headings wrap."""
+
+    HEADING = int(Qt.AlignmentFlag.AlignLeft.value | Qt.AlignmentFlag.AlignVCenter.value
+                  | Qt.TextFlag.TextWordWrap.value)
+    HEADING_MARGIN = 6      # left and right, as in the style sheet
+
+    def __init__(self, columns: tuple[Field, ...]):
+        super().__init__(0, len(columns))
+        self.setProperty("compact", True)
+        self.setFont(QFont(FONT_UI, 9))
+        self.setMinimumWidth(80)
+        self.setAlternatingRowColors(True)
+        self.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        for c, column in enumerate(columns):
+            heading = QTableWidgetItem(column.label)
+            heading.setToolTip(column.help or column.label)
+            heading.setTextAlignment(self.HEADING)
+            self.setHorizontalHeaderItem(c, heading)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.verticalHeader().setMinimumSectionSize(FORM_TABLE_ROW_H)
+        self.verticalHeader().setDefaultSectionSize(FORM_TABLE_ROW_H)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def fit(self) -> None:
+        """To call when the number of rows is another one."""
+        self.setMinimumHeight(self._height(FORM_TABLE_ROW_H))
+        self.updateGeometry()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._height(self._headings_height(width))
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), self.minimumHeight())
+
+    def resizeEvent(self, event) -> None:
+        self.horizontalHeader().setFixedHeight(self._headings_height(self.width()))
+        super().resizeEvent(event)
+
+    def _height(self, headings: int) -> int:
+        rows = min(max(1, self.rowCount()), FORM_TABLE_ROWS)
+        return headings + FORM_TABLE_ROW_H * rows + 2 * self.frameWidth()
+
+    def _headings_height(self, width: int) -> int:
+        """In a table of this width, where every column gets the same."""
+        width -= 2 * self.frameWidth() + self.verticalHeader().sizeHint().width()
+        if self.rowCount() > FORM_TABLE_ROWS:
+            width -= self.verticalScrollBar().sizeHint().width()
+        room    = QRect(0, 0, width // self.columnCount() - 2 * self.HEADING_MARGIN, 10_000)
+        metrics = self.horizontalHeader().fontMetrics()
+        highest = max(metrics.boundingRect(room, self.HEADING, self.horizontalHeaderItem(c).text()).height()
+                      for c in range(self.columnCount()))
+        return max(FORM_TABLE_ROW_H, highest + 8)
+
+
 class _CellDelegate(QStyledItemDelegate):
     """Edits a cell in all of its room, and with a list if its column has choices."""
+
+    typed  = pyqtSignal(int, int, str)   # row, column and present text, with every letter
+    closed = pyqtSignal()                # the cell is no longer open, whatever became of the text
 
     def __init__(self, columns: tuple[Field, ...], parent: QWidget):
         super().__init__(parent)
@@ -389,8 +490,18 @@ class _CellDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index) -> QWidget:
         column = self._columns[index.column()]
         if _options(column):
-            return _choice_box(column, parent)
-        return super().createEditor(parent, option, index)
+            editor = _choice_box(column, parent)
+            by_the_user = editor.textActivated
+        else:
+            editor = super().createEditor(parent, option, index)
+            by_the_user = editor.textEdited
+        row, col = index.row(), index.column()
+        by_the_user.connect(lambda text: self.typed.emit(row, col, text))
+        return editor
+
+    def destroyEditor(self, editor, index) -> None:
+        super().destroyEditor(editor, index)
+        self.closed.emit()
 
     def updateEditorGeometry(self, editor, option, index) -> None:
         editor.setGeometry(option.rect)

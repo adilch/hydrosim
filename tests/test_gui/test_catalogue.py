@@ -2,7 +2,9 @@
 The catalogue of elements, the list on the left that shows it, and the dialog that
 draws itself from the fields of an element.
 """
+import calendar
 import copy
+from collections import Counter
 from pathlib import Path
 
 import matplotlib
@@ -21,6 +23,7 @@ from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
 from hydrosim.gui.dialogs.field_dialog import FieldDialog, FieldForm
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.palette.palette_panel import PalettePanel, _PaletteItem
+from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
@@ -285,7 +288,7 @@ def type_into(qtbot, box, text):
 @pytest.fixture
 def dialog_of(qtbot, monkeypatch):
     """Make the dialog of an element, which is in a model with the other elements."""
-    for of_tests in (Sample, Reach):
+    for of_tests in (Sample, Reach, Weather):
         monkeypatch.setitem(catalogue._BY_TYPE, of_tests.__name__, catalogue.entry("Lag"))
 
     made = []
@@ -362,6 +365,111 @@ def test_enter_in_a_cell_only_ends_the_cell(dialog_of, qtbot, make):
     qtbot.keyClick(editor, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: table.item(0, 0).text() == "7")
     assert editor is not table and dialog.isVisible()
+
+
+def open_cell(qtbot, table, row, column):
+    """Open a cell with the keyboard. Returns what it is edited with."""
+    table.window().activateWindow()
+    table.setFocus()
+    qtbot.waitUntil(table.hasFocus)
+    table.setCurrentCell(row, column)
+    qtbot.keyClick(table, Qt.Key.Key_F2)
+    editor = QApplication.focusWidget()
+    assert editor is not table and table.isAncestorOf(editor)
+    return editor
+
+
+def test_a_cell_counts_while_it_is_typed(dialog_of, qtbot):
+    """Or OK would stay off after the only bad cell was corrected."""
+    sample = Sample("S", users=[["Town", 1, -1]])
+    dialog = dialog_of(sample)
+    assert reason(dialog) == "Users, row 1: Demand must be 0 or more"
+    editor = open_cell(qtbot, dialog.findChild(QTableWidget), 0, 2)
+    type_into(qtbot, editor, "24")
+    editor.setCursorPosition(1)
+    qtbot.keyClicks(editor, "53")
+    assert editor.text() == "2534" and editor.isVisible()
+    assert reason(dialog) == "" and dialog._ok_btn.isEnabled()
+    qtbot.keyClicks(editor, "x")
+    assert reason(dialog) == "Users, row 1: Demand must be a number" and not dialog._ok_btn.isEnabled()
+    qtbot.keyClick(editor, Qt.Key.Key_Backspace)
+    qtbot.mouseClick(dialog._ok_btn, LEFT)
+    assert not dialog.isVisible() and sample.users == [["Town", 1, 2534]]
+
+
+@pytest.mark.parametrize("value", [1 / 3, None, "x"])
+def test_escape_gives_a_cell_its_old_value_back(dialog_of, qtbot, value):
+    form = dialog_of(Sample("S", users=[["Town", 1, value]]))._form
+    before, table = repr(form.values()), form._editors["users"].findChild(QTableWidget)
+    shown = cells(form._editors["users"])
+    editor = open_cell(qtbot, table, 0, 2)
+    type_into(qtbot, editor, "7")
+    assert form.values()["users"] == [["Town", 1, 7]]
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    assert repr(form.values()) == before and cells(form._editors["users"]) == shown
+
+    editor = open_cell(qtbot, table, 0, 0)      # and the next cell has its own old value
+    type_into(qtbot, editor, "Farm")
+    table.setCurrentCell(0, 1)
+    assert form.values()["users"] == [["Farm", 1, value]]
+
+
+def test_a_choice_in_a_cell_counts_at_once(qtbot):
+    class Sides(Reach):
+        FIELDS = (Field("sides", "Sides", "table", (("up",),), columns=(
+            Field("side", "Side", "choice", options=(("left", "Left"), ("right", "Right"))),)),)
+
+    form = FieldForm(Sides("S"))
+    qtbot.addWidget(form)
+    form.show()
+    assert form.problem() == "Sides, row 1: Side must be one of: Left, Right"
+    box = open_cell(qtbot, form.findChild(QTableWidget), 0, 0)
+    qtbot.keyClick(box, Qt.Key.Key_Down)
+    assert box.isVisible() and form.problem() == "" and form.values()["sides"] == [["right"]]
+    qtbot.keyClick(box, Qt.Key.Key_Escape)
+    assert form.values()["sides"] == [["up"]]
+
+
+def test_a_row_can_be_added_while_a_cell_is_open(dialog_of, qtbot):
+    form = dialog_of(Sample("S"))._form
+    users = form._editors["users"]
+    type_into(qtbot, open_cell(qtbot, users.findChild(QTableWidget), 0, 0), "Farm")
+    button(users, "Add row").click()            # does not take the keyboard from the cell
+    assert form.values()["users"] == [["Farm", 1, 40], ["", 1, 0]]
+    assert cells(users) == [["Farm", "1", "40"], ["", "1", "0"]]
+
+
+@pytest.mark.parametrize("text", ["", "-"])
+def test_an_empty_number_box_is_a_problem(dialog_of, qtbot, text):
+    """The old number does not come back unasked, and is not kept without a word."""
+    lag = Lag("L", days=5)
+    dialog = dialog_of(lag)
+    form, box = dialog._form, dialog._form._editors["days"]
+    box.selectAll()
+    qtbot.keyClick(box, Qt.Key.Key_Delete)
+    qtbot.keyClicks(box, text)
+    for leave in [lambda *_: None, *WITHOUT_A_CHANGE.values()]:
+        leave(qtbot, box)
+        assert box.text() in ("", text)
+        assert reason(dialog) == "Delay (days) needs a number" and not dialog._ok_btn.isEnabled()
+    qtbot.mouseClick(dialog._ok_btn, LEFT)
+    assert dialog.isVisible() and lag.days == 5
+    type_into(qtbot, box, "5")                  # the number that was there before
+    assert reason(dialog) == "" and form.values()["days"] == 5
+    type_into(qtbot, box, "6")
+    qtbot.keyClick(box, Qt.Key.Key_Return)
+    assert not dialog.isVisible() and lag.days == 6
+
+
+def test_the_arrows_fill_an_empty_number_box(dialog_of, qtbot):
+    form = dialog_of(Sample("S", count=5))._form
+    box = form._editors["count"]
+    box.selectAll()
+    qtbot.keyClick(box, Qt.Key.Key_Delete)
+    assert form.problem() == "Count needs a number"
+    for _ in range(2):
+        qtbot.keyClick(box, Qt.Key.Key_Up)
+    assert form.problem() == "" and box.text() == str(form.values()["count"]) != ""
 
 
 # ── What the user leaves alone ────────────────────────────────────────────────
@@ -585,6 +693,47 @@ def test_an_optional_number_keeps_its_digits(qtbot):
     assert form.values()["limit"] == 1 + 1e-13
 
 
+@pytest.mark.parametrize("limit", ["x", 5])
+def test_an_optional_number_that_is_empty(qtbot, limit):
+    """Only what the box shows is stored."""
+    form = FieldForm(Sample("S", limit=limit))
+    qtbot.addWidget(form)
+    form.show()
+    editor = form._editors["limit"]
+    box, no_limit = editor.findChild(QWidget, "box"), editor.findChild(QCheckBox)
+    if limit == 5:
+        box.selectAll()
+        qtbot.keyClick(box, Qt.Key.Key_Delete)
+        assert form.problem() == "Limit needs a number"
+    assert box.text() == ""
+    no_limit.click()
+    assert form.values()["limit"] is None and form.problem() == ""
+    no_limit.click()
+    assert box.text() == "" and form.problem() == "Limit needs a number"
+    qtbot.keyClicks(box, "3")
+    assert form.values()["limit"] == 3 and form.problem() == ""
+
+
+@pytest.mark.parametrize("value, first", [(None, "Left"), ("right", "Right"), ("up", "")])
+def test_an_optional_choice(qtbot, value, first):
+    class Optional(Sample):
+        FIELDS = (*Sample.FIELDS, Field("side", "Side", "choice", optional=True, options=(
+            ("left", "Left"), ("right", "Right"))))
+
+    form = FieldForm(Optional("S", side=value))
+    qtbot.addWidget(form)
+    editor = form._editors["side"]
+    box, no_limit = editor.findChild(QWidget, "box"), editor.findChild(QCheckBox)
+    if value is not None:
+        no_limit.click()
+    assert form.values()["side"] is None and not box.isEnabled() and form.problem() == ""
+    no_limit.click()
+    assert box.isEnabled() and box.currentText() == first
+    assert form.problem() == ("" if first else "Side must be one of: Left, Right")
+    box.setCurrentText("Right")
+    assert form.values()["side"] == "right" and form.problem() == ""
+
+
 @pytest.mark.parametrize("number, text", [
     (2, "2"), (2.5, "2.5"), (0.1 + 0.2, "0.3"), (0, "0"), (-1200.0, "-1200"), (5e20, "5" + "0" * 20),
 ])
@@ -642,7 +791,8 @@ def test_rows_of_a_table(form, qtbot):
 
 @pytest.mark.parametrize("column, text, problem", [
     (2, "12,5", "Users, row 2: Demand must be a number"),
-    (2, "", "Users, row 2: Demand must be a number"),
+    (2, "", "Users, row 2: Demand needs a number"),
+    (1, "", "Users, row 2: Priority needs a number"),
     (2, "nan", "Users, row 2: Demand must be a number"),
     (2, "-1", "Users, row 2: Demand must be 0 or more"),
     (1, "1.5", "Users, row 2: Priority must be a whole number"),
@@ -668,7 +818,7 @@ def test_an_empty_row_is_not_lost(form, qtbot):
     for column in range(3):
         set_cell(users, 1, column, "")
     set_cell(users, 2, 2, "x")
-    assert form.problem() == "Users, row 2: Priority must be a whole number"
+    assert form.problem() == "Users, row 2: Priority needs a number"
     users.findChild(QTableWidget).setCurrentCell(1, 0)
     qtbot.mouseClick(button(users, "Remove row"), LEFT)
     assert form.problem() == "Users, row 2: Demand must be a number"
@@ -716,6 +866,7 @@ def test_a_table_is_as_high_as_its_rows(real_font, form, qtbot):
     def empty_room():
         return table.viewport().height() - table.rowHeight(0) * table.rowCount()
 
+    assert table.horizontalHeader().height() == table.rowHeight(0)      # its headings are short
     for _ in range(11):
         assert empty_room() == 0
         qtbot.mouseClick(button(users, "Add row"), LEFT)
@@ -724,6 +875,68 @@ def test_a_table_is_as_high_as_its_rows(real_font, form, qtbot):
     qtbot.mouseClick(button(users, "Add row"), LEFT)
     QApplication.processEvents()
     assert table.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.parametrize("rows", [0, 10, 11, 12, 13, 30])
+def test_a_new_row_is_in_sight(look, qtbot, rows):
+    form = FieldForm(Sample("S", users=[["", 1, 0]] * rows))
+    qtbot.addWidget(form)
+    form.show()
+    users = form._editors["users"]
+    table = users.findChild(QTableWidget)
+
+    def is_in_sight(row):
+        QApplication.processEvents()
+        return table.viewport().rect().contains(table.visualItemRect(table.item(row, 0)))
+
+    for row in (rows, rows + 1):
+        qtbot.mouseClick(button(users, "Add row"), LEFT)
+        assert is_in_sight(row)
+    qtbot.mouseClick(button(users, "Remove row"), LEFT)
+    assert is_in_sight(rows)
+
+
+class Weather(Reach):
+    """With headings and messages as long as they get."""
+    FIELDS = (Field(
+        "months", "Months", "table", ((0.2, 0.6, 8),) * 12,
+        row_labels=tuple(calendar.month_name[1:]), columns=(
+            Field("dry", "Chance of rain after a dry day", "number", low=0, high=1),
+            Field("wet", "Chance of rain after a wet day", "number", low=0, high=1),
+            Field("mean", "Mean", "number", low=0))),)
+
+
+def heading_in(table, column):
+    """The room of a heading, and the part of it with letters."""
+    header = table.horizontalHeader()
+    image = header.grab(QRect(header.sectionViewportPosition(column), 0,
+                              header.sectionSize(column), header.height() - 2)).toImage()
+    pixels = {(x, y): image.pixel(x, y) for x in range(1, image.width() - 1)
+              for y in range(1, image.height())}
+    background = Counter(pixels.values()).most_common(1)[0][0]
+    drawn = QRect()
+    for (x, y), colour in pixels.items():
+        if colour != background:
+            drawn |= QRect(x, y, 1, 1)
+    return image.rect(), drawn
+
+
+@pytest.mark.parametrize("width", [300, 440])
+def test_long_headings_are_whole(real_font, qtbot, width):
+    form = FieldForm(Weather("W"))
+    qtbot.addWidget(form)
+    form.show()
+    form.resize(width, form.heightForWidth(width))
+    QApplication.processEvents()
+    table = form._editors["months"].findChild(QTableWidget)
+    heights = []
+    for column in range(3):
+        room, drawn = heading_in(table, column)
+        assert room.adjusted(3, 1, -3, 0).contains(drawn), column
+        heights.append(drawn.height())
+    assert heights[0] > 2 * heights[2]          # in several lines
+    assert table.verticalScrollBar().maximum() == 0
+    assert table.viewport().height() == 12 * table.rowHeight(0)
 
 
 def test_columns_of_other_kinds(qtbot):
@@ -764,8 +977,8 @@ NEW_ELEMENTS = [name for name, cls in ELEMENT_TYPES.items() if hasattr(cls, "FIE
 
 
 @pytest.mark.parametrize("make", [*(ELEMENT_TYPES[name] for name in NEW_ELEMENTS),
-                                  lambda name: Sample(name, mode="changing")],
-                         ids=[*NEW_ELEMENTS, "Sample"])
+                                  lambda name: Sample(name, mode="changing"), Weather],
+                         ids=[*NEW_ELEMENTS, "Sample", "Weather"])
 def test_form_fits_in_300_pixels(real_font, qtbot, make):
     scroll = QScrollArea()
     qtbot.addWidget(scroll)
@@ -791,12 +1004,36 @@ def test_form_fits_in_300_pixels(real_font, qtbot, make):
             assert text.width() >= text.sizeHint().width(), text.text()
 
 
+def test_a_long_message_is_whole(real_font, dialog_of):
+    dialog = dialog_of(Weather("W"))
+    set_cell(dialog._form._editors["months"], 8, 0, "2")
+    assert dialog.width() >= 480
+    assert dialog._reason.toolTip() == ""       # which has what is cut off
+    assert " ".join(dialog._reason.text().split()) == (
+        "Months, September: Chance of rain after a dry day must be from 0 to 1")
+
+
+def test_a_formula_has_its_own_font(look, form):
+    fonts = {key: form._editors[key].font() for key in ("rule", "units")}
+    assert fonts["rule"].families()[0] == FONT_MONO and fonts["units"].families()[0] == FONT_UI
+    assert fonts["rule"].pixelSize() == fonts["units"].pixelSize()
+
+
 @pytest.mark.parametrize("name", NEW_ELEMENTS)
 def test_dialog_is_as_high_as_its_fields(real_font, dialog_of, name):
     dialog = dialog_of(ELEMENT_TYPES[name]("Elm"))
     scroll, body = dialog.findChild(QScrollArea), dialog._body_widget
     assert scroll.verticalScrollBar().maximum() == 0
     assert body.height() == body.heightForWidth(body.width())
+
+
+def test_dialog_has_room_for_long_headings(real_font, dialog_of):
+    dialog = dialog_of(Weather("W"))
+    dialog.resize(dialog.sizeHint())        # Qt gives a new window only a part of a small screen
+    QApplication.processEvents()
+    scroll, table = dialog.findChild(QScrollArea), dialog.findChild(QTableWidget)
+    assert scroll.verticalScrollBar().maximum() == table.verticalScrollBar().maximum() == 0
+    assert dialog._body_widget.height() == dialog._body_widget.heightForWidth(scroll.width())
 
 
 def test_new_elements_are_kept_in_a_file(tmp_path, dialog_of, qtbot):
