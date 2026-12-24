@@ -2,8 +2,8 @@
 Random edits of a model. After every one the model must save, reopen unchanged
 and hold only links to ports that exist, and every edit must be undoable.
 """
+import ast
 import random
-import re
 
 import pytest
 
@@ -79,15 +79,27 @@ def pick_name(rng, graph):
     return rng.choice(NAMES)
 
 
+def written(rng, reference):
+    """"Weir" or "Weir.Town" in one of the ways in which a formula can hold it."""
+    if rng.random() < 0.5:
+        return reference
+    name, dot, output = reference.partition(".")
+    if not dot:
+        return rng.choice([f"({name})", f"( {name}\n)", f"(  # {name}\n{name})"])
+    return rng.choice([
+        f"{name} . {output}", f"({name}).{output}", f"(({name}) .\n\t{output})",
+        f"({name}  # {name}.{output}\r\n.{output} )", f"{name}.\\\n{output}"])
+
+
 def pick_formula(rng, graph):
     def term():
         name = pick_name(rng, graph)
-        return f"{name}.{rng.choice(PORTS)}" if rng.random() < 0.3 else name
+        return written(rng, f"{name}.{rng.choice(PORTS)}" if rng.random() < 0.3 else name)
 
-    first, second = term(), term()
+    first, second, name = term(), term(), pick_name(rng, graph)
     return rng.choice([
-        first, f"{first} + {second}", f"max({first}, {second})",
-        f"{first} - {first}.overflow", f"{first} + {first}.Town", f"{first} * t", "1", "", f"{first} +",
+        first, f"{first} + {second}", f"max({first}, {second})", f"{first} * t", "1", "", f"{first} +",
+        f"({name}) - {name}.overflow", f"{name} + ({name}\n).Town", f"({name} := 1) + {name}.Town",
     ])
 
 
@@ -122,6 +134,19 @@ def change_outlets(rng, rows):
     return rows
 
 
+def places(formula):
+    """Each place where a formula names something, from the left: "max", "Weir", "Weir.Town"."""
+    try:
+        nodes = list(ast.walk(ast.parse(formula, mode="eval")))
+    except SyntaxError:
+        return []
+    dotted = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+    names = [node for node in nodes
+             if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in dotted]
+    return [ast.unparse(node)
+            for node in sorted(names, key=lambda node: (node.end_lineno, node.end_col_offset))]
+
+
 def what_formulas_read(graph):
     """
     For every Expression and each place where its formula names an element: the input,
@@ -132,10 +157,8 @@ def what_formulas_read(graph):
         if isinstance(x, Expression):
             links = {c.to_port_name: (c.from_element_id, c.from_port_name)
                      for c in graph.get_connections_to(x.id)}
-            names = [re.sub(r"\s", "", name)
-                     for name in re.findall(r"[A-Za-z_]\w*(?:\s*\.\s*\w+)?", x.formula)]
             reads[x.id] = []
-            for name in names:
+            for name in places(x.formula):
                 if name in x.input_ports:
                     source, output = editing.named_output(graph, name)
                     reads[x.id].append((name, links.get(name), (source and source.id, output)))
@@ -316,7 +339,7 @@ def test_random_changes_of_outlets(seed):
         x, outputs = rng.choice(formulas), list(element.output_ports)
         terms = [f"{element.name}.{name}" for name in (*outputs, rng.choice(OUTLETS[:4]))]
         terms += [element.name, terms[0].lower()]
-        editing.set_formula(graph, x.id, " + ".join(rng.sample(terms, 3)))
+        editing.set_formula(graph, x.id, " + ".join(written(rng, t) for t in rng.sample(terms, 3)))
         unlink_formulas(rng, graph)
         linked = {c.to_port_name for c in graph.get_connections_to(x.id)}
         for port in x.input_ports:

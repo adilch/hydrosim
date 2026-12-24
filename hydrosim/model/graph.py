@@ -6,8 +6,6 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
-import keyword
-import re
 from collections.abc import Callable, Mapping
 
 import networkx as nx
@@ -20,26 +18,21 @@ from hydrosim.model.base import (
     ValidationError,
 )
 
-# A whole name in a formula; the lookbehind leaves out the port after a dot
-_NAME_IN_FORMULA = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
-# "Dam.Town" as the name, the dot with the spaces around it, and the output
-_OUTPUT_IN_FORMULA = re.compile(r"(?<![\w.])([A-Za-z_]\w*)(\s*\.\s*)([A-Za-z_]\w*)")
-
 
 def with_new_ports(element_name: str, new_names: Mapping[str, str]) -> Callable[[str], str]:
     """
-    A function that gives a formula, or the name of an input, with the new names of the
-    outputs of an element, as {old: new}: "Dam.Town" becomes "Dam.City".
+    A function that gives the name of an input of a formula with the new name of the output
+    of an element, as {old: new}: "Dam.Town" becomes "Dam.City".
     """
     in_any_case = {old.lower(): new for old, new in new_names.items()}
 
-    def replace(match: re.Match) -> str:
-        name, dot, output = match.groups()
-        if name.lower() != element_name.lower():
-            return match.group()
-        return name + dot + in_any_case.get(output.lower(), output)
+    def new_name(reference: str) -> str:
+        name, dot, output = reference.partition(".")
+        if not dot or name.lower() != element_name.lower():
+            return reference
+        return f"{name}.{in_any_case.get(output.lower(), output)}"
 
-    return lambda text: _OUTPUT_IN_FORMULA.sub(replace, text)
+    return new_name
 
 
 class ModelGraph:
@@ -121,20 +114,11 @@ class ModelGraph:
             return
         element.name = new_name
 
-        from hydrosim.engine.parser import _RESERVED
+        def with_new_name(reference: str) -> str:
+            name, dot, output = reference.partition(".")
+            return new_name + dot + output if name.lower() == old_name.lower() else reference
 
-        def replace(match: re.Match) -> str:
-            word = match.group()
-            if word.lower() != old_name.lower() or keyword.iskeyword(word):
-                return word
-            # The output in "S . overflow", where the pattern does not see the dot
-            if match.string[:match.start()].rstrip().endswith("."):
-                return word
-            # "max(" and "t" are the formula's own words; "t.overflow" is an element
-            is_element = match.string[match.end():].lstrip().startswith(".")
-            return word if word in _RESERVED and not is_element else new_name
-
-        self._replace_in_formulas(lambda text: _NAME_IN_FORMULA.sub(replace, text))
+        self._replace_in_formulas(with_new_name)
 
     def rename_ports(self, element_id: str, new_names: Mapping[str, str]) -> None:
         """
@@ -156,11 +140,13 @@ class ModelGraph:
         Write "Weir.Town" wherever a formula says only "Weir". To call with the output
         that the name alone stands for, before it stands for another one.
         """
-        from hydrosim.engine.parser import ExpressionParser
-        name = self._elements[element_id].name
-        self._replace_in_formulas(
-            lambda text: ExpressionParser.with_output(text, name, output),
-            (element_id, output))
+        element_name = self._elements[element_id].name
+
+        def with_output(reference: str) -> str:
+            is_bare = reference.lower() == element_name.lower()
+            return f"{reference}.{output}" if is_bare else reference
+
+        self._replace_in_formulas(with_output, (element_id, output))
 
     @property
     def elements(self) -> dict[str, ElementBase]:
@@ -396,26 +382,28 @@ class ModelGraph:
         element.set_input_count(min(count, element.GROWING_INPUT[1]))
 
     def _replace_in_formulas(
-        self, replace: Callable[[str], str], named: tuple[str, str] | None = None
+        self, new_name: Callable[[str], str], named: tuple[str, str] | None = None
     ) -> None:
         """
-        Put every formula, and the input names of the links into it, through replace().
+        Put the names of the inputs of every formula through new_name(), in its text and
+        in the links into it, such as "Weir" or "Weir.Town". The parser finds them.
         Two spellings of a name become one input, which keeps the first of their links.
         If `named` gives the output that they all stand for, as (element id, output), a
         formula stays as it is if they do not read the same: links by hand can come from
         another output. An open input counts as reading the one that it names.
         """
+        from hydrosim.engine.parser import ExpressionParser
         from hydrosim.model.elements.expression import Expression
         for expression in self._elements.values():
             if not isinstance(expression, Expression) or not expression.formula:
                 continue
-            formula = replace(expression.formula)
+            formula = ExpressionParser.with_references(expression.formula, new_name)
             if formula == expression.formula:
                 continue
             links = self.get_connections_to(expression.id)
             if named:
                 sources = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in links}
-                reads   = {(replace(port), sources.get(port, named))
+                reads   = {(new_name(port), sources.get(port, named))
                            for port in expression.input_ports}
                 if len(reads) > len({port for port, _ in reads}):
                     continue
@@ -423,7 +411,7 @@ class ModelGraph:
 
             taken: set[str] = set()
             for link in links:
-                link.to_port_name = replace(link.to_port_name)
+                link.to_port_name = new_name(link.to_port_name)
                 if link.to_port_name in taken:
                     self.remove_connection(link.id)
                 taken.add(link.to_port_name)

@@ -13,7 +13,7 @@ from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
-from hydrosim.model.graph import _NAME_IN_FORMULA, ModelGraph, with_new_ports
+from hydrosim.model.graph import ModelGraph, with_new_ports
 
 
 class EditError(ValueError):
@@ -45,7 +45,7 @@ def free_name(graph: ModelGraph, base: str) -> str:
     """
     taken = {el.name.lower() for el in graph.elements.values()}
     for expression in _expressions(graph):
-        taken.update(w.lower() for w in _NAME_IN_FORMULA.findall(expression.formula))
+        taken.update(name.partition(".")[0].lower() for name in expression.input_ports)
     names = (f"{base}_{n}" for n in itertools.count(1))
     return next(name for name in names if name.lower() not in taken)
 

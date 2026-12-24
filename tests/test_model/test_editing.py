@@ -2,7 +2,7 @@
 import pytest
 
 from hydrosim.engine.runner import SimulationRunner
-from hydrosim.model import editing
+from hydrosim.model import editing, snapshot
 from hydrosim.model.base import Connection, SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.constant    import Constant
@@ -67,6 +67,12 @@ def state(g):
     data = ModelSerialiser.to_dict(g, settings)
     ports = {el.id: list(el.all_ports) for el in g.elements.values()}
     return data["elements"], data["connections"], ports, set(g._nx_graph.edges)
+
+
+def reopened(g):
+    """state() after the model was saved and opened, which undo and a run do too."""
+    settings = SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+    return state(snapshot.restore(snapshot.take(g, settings))[0])
 
 
 def refused(g, edit, *args):
@@ -142,6 +148,19 @@ def test_rename_from_a_reserved_name_leaves_formula_words(old, before, after):
     g.add_element(x)
     editing.rename(g, store.id, "Lake")
     assert x.formula == after
+
+
+@pytest.mark.parametrize("before, after", [
+    ("(S).overflow + (S)", "(Lake).overflow + (Lake)"),
+    ("(S\n . overflow  # of S\n)", "(Lake\n . overflow  # of S\n)"),
+])
+def test_rename_with_brackets_and_line_breaks(before, after):
+    g, x = model(X=before)
+    links = _sources(g, x)
+    assert links
+    editing.rename(g, by_name(g, "S").id, "Lake")
+    assert x.formula == after and _sources(g, x) == links
+    assert reopened(g) == state(g)
 
 
 @pytest.mark.parametrize("name", ["", "2nd", "a b", "Rainfall", "rainfall", "max", "t", "if"])
@@ -712,6 +731,39 @@ def test_a_formula_keeps_reading_the_same_outlet_or_none(
     assert x.formula == new_formula
     assert result(g, x) == expected
     assert len(g.get_connections_to(x.id)) == (0 if removed else len(x.input_ports))
+
+
+@pytest.mark.parametrize("town", [
+    "(Weir).{}", "((Weir)) . {}", "(Weir\n  .\n  {})", "(Weir  # Weir.Town\n.{})", "Weir . \\\n {}",
+])
+def test_names_are_found_however_a_formula_is_written(town):
+    g, weir, x = weir_model(town.format("Town") + " * 10 + Weir.Farm")
+    assert set(inputs(g, x)) == {"Weir.Town", "Weir.Farm"} and result(g, x) == 120
+    outlets = [["City", 0.1], ["Mill", 0.2]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
+    assert x.formula == town.format("City") + " * 10 + Weir.Mill"
+    assert inputs(g, x) == {"Weir.City": ("Weir", "City"), "Weir.Mill": ("Weir", "Mill")}
+    assert result(g, x) == 120 and reopened(g) == state(g)
+
+    outlets = [["Mill", 0.1], ["City", 0.2]]                        # their names are swapped
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
+    assert x.formula == town.format("Mill") + " * 10 + Weir.City"
+    assert result(g, x) == 120 and reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("formula", [
+    "(Weir := 2) + Weir.Farm", "[Weir for Weir in Weir.Town]", "lambda Weir: Weir + Weir.Town",
+    "f'{Weir} {Weir.Town!r:>{Weir.Farm}}'", "Weir.Town.Town + Weir", "Weir(Weir, Town=Weir.Town)",
+    "Weir +",
+])
+@pytest.mark.parametrize("outlets", [FARM_AND_TOWN, OTHER_TOWN, CITY_AND_FARM, [["Farm", 0.1]]])
+def test_a_formula_that_cannot_be_used_does_not_spoil_the_model(formula, outlets):
+    """The dialog refuses it, but a file can hold it."""
+    g, weir, x = weir_model(formula)
+    editing.set_parameters(g, weir.id, {"outlets": outlets})
+    assert reopened(g) == state(g)
+    editing.rename(g, weir.id, "Lake")
+    assert reopened(g) == state(g)
 
 
 def test_an_open_input_takes_part_in_the_next_edit():

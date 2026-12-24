@@ -11,6 +11,7 @@ import difflib
 import keyword
 import math
 import re
+from collections.abc import Callable
 from types import CodeType
 
 from hydrosim.model.base import ExpressionEvaluationError
@@ -197,6 +198,10 @@ def _reference_nodes(formula: str) -> list[ast.Name | ast.Attribute]:
     return found
 
 
+def _reference(node: ast.Name | ast.Attribute) -> str:
+    return node.id if isinstance(node, ast.Name) else f"{node.value.id}.{node.attr}"
+
+
 # ── ExpressionParser ──────────────────────────────────────────────────────────
 
 class ExpressionParser:
@@ -270,26 +275,46 @@ class ExpressionParser:
         Simple: "A + B" → ["A", "B"]
         Dot notation: "Store.storage * 0.01" → ["Store.storage"]
         """
-        names = (node.id if isinstance(node, ast.Name) else f"{node.value.id}.{node.attr}"
-                 for node in _reference_nodes(formula))
-        return list(dict.fromkeys(names))       # without doubles
+        # Without doubles
+        return list(dict.fromkeys(map(_reference, _reference_nodes(formula))))
 
     @staticmethod
-    def with_output(formula: str, name: str, output: str) -> str:
+    def with_references(formula: str, new_name: Callable[[str], str]) -> str:
         """
-        The formula with "Weir.Town" wherever it says only "Weir", in any spelling of its
-        case. All else stays as it was typed.
+        The formula with new_name(reference) for each reference that extract_references()
+        finds: "Weir" can become "Lake" or "Weir.Town", and "Weir.Town" another output of
+        another element. All else stays as it was typed, also spaces, brackets and line
+        breaks in "( Weir ) . Town". A text that would not hold the new references stays
+        as it is; that can only be one that cannot be used as a formula, "(Weir := 1)".
         """
-        ends = [(node.end_lineno, node.end_col_offset) for node in _reference_nodes(formula)
-                if isinstance(node, ast.Name) and node.id.lower() == name.lower()]
-        if not ends:
+        nodes = _reference_nodes(formula)
+        if not nodes:
             return formula
         text  = formula.encode()                # Python counts the columns in bytes
         lines = [0, *(end.end() for end in re.finditer(rb"\r\n?|\n", text))]
-        for line, column in sorted(ends, reverse=True):
-            end  = lines[line - 1] + column
-            text = text[:end] + f".{output}".encode() + text[end:]
-        return text.decode()
+        parts: list[tuple[int, int, str]] = []  # start and end in the text, and what goes there
+        for node in nodes:
+            name,     _, output     = _reference(node).partition(".")
+            new_word, _, new_output = new_name(_reference(node)).partition(".")
+            word  = node if isinstance(node, ast.Name) else node.value
+            start = lines[word.lineno - 1] + word.col_offset
+            end   = lines[word.end_lineno - 1] + word.end_col_offset
+            if new_word != name:
+                parts.append((start, end, new_word))
+            if new_output == output:
+                continue
+            if word is node:
+                parts.append((end, end, f".{new_output}"))
+            else:
+                stop  = lines[node.end_lineno - 1] + node.end_col_offset
+                typed = re.search(rb"[^\s.]+\Z", text[end:stop])
+                parts.append((end + typed.start(), stop, new_output))
+
+        for start, end, part in sorted(parts, reverse=True):
+            text = text[:start] + part.encode() + text[end:]
+        changed  = text.decode()
+        expected = dict.fromkeys(new_name(_reference(node)) for node in nodes)
+        return changed if ExpressionParser.extract_references(changed) == [*expected] else formula
 
     @staticmethod
     def suggest_correction(unknown_name: str, known_names: list[str]) -> str | None:

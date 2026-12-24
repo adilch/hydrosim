@@ -124,7 +124,13 @@ def test_valid_with_if():
     assert ExpressionParser.validate_syntax("if_(x > 0, x, 0.0)") == []
 
 
-# ── with_output ───────────────────────────────────────────────────────────────
+# ── with_references ───────────────────────────────────────────────────────────
+
+def with_main_output(formula, name="Weir", output="Town"):
+    """The formula with "Weir.Town" wherever it says only "Weir"."""
+    return ExpressionParser.with_references(
+        formula, lambda text: f"{text}.{output}" if text.lower() == name.lower() else text)
+
 
 @pytest.mark.parametrize("before, after", [
     ("Weir", "Weir.Town"),
@@ -143,13 +149,42 @@ def test_valid_with_if():
     ("", ""),
     ("Weir +", "Weir +"),       # has no inputs either
 ])
-def test_with_output(before, after):
-    assert ExpressionParser.with_output(before, "Weir", "Town") == after
+def test_an_output_is_added_to_a_name(before, after):
+    assert with_main_output(before) == after
 
 
-def test_with_output_leaves_the_words_of_formulas():
-    assert ExpressionParser.with_output("max(Max, t, T)", "Max", "Town") == "max(Max.Town, t, T)"
-    assert ExpressionParser.with_output("max(Max, t, T)", "T", "Town") == "max(Max, t, T.Town)"
+def test_the_words_of_formulas_are_no_names():
+    assert with_main_output("max(Max, t, T)", "Max") == "max(Max.Town, t, T)"
+    assert with_main_output("max(Max, t, T)", "T") == "max(Max, t, T.Town)"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("Weir.Town", "Lake.City"),
+    ("Weir", "Lake"),
+    ("(Weir).Town + ((Weir)) . Town", "(Lake).City + ((Lake)) . City"),
+    ("(Weir\n  .\r\n Town\r + Weir)", "(Lake\n  .\r\n City\r + Lake)"),
+    ("(Weir  # Weir.Town\n .Town)  # Town", "(Lake  # Weir.Town\n .City)  # Town"),
+    ("Weir. \\\n\tTown*2", "Lake. \\\n\tCity*2"),
+    ("Überlauf.Town + Weir.Town/Überlauf", "Überlauf.Town + Lake.City/Überlauf"),
+    # Python reads these letters as "Weir" and "Town"
+    ("Ｗeir.Ｔown + 1", "Lake.City + 1"),
+    ("Town + Dam.Town + Weirs.Town + Weir.Towns", "Town + Dam.Town + Weirs.Town + Lake.Towns"),
+    ("2 if(Weir.Town)else-Weir.Town*2", "2 if(Lake.City)else-Lake.City*2"),
+])
+def test_names_get_their_new_ones_where_the_parser_finds_them(before, after):
+    def new_name(reference):
+        name, dot, output = reference.partition(".")
+        return ("Lake" + dot + {"Town": "City"}.get(output, output)) if name == "Weir" else reference
+
+    assert ExpressionParser.with_references(before, new_name) == after
+    old, new = map(ExpressionParser.extract_references, (before, after))
+    assert new == [new_name(reference) for reference in old]
+
+
+@pytest.mark.parametrize("formula", ["(Weir := 2) + 1", "Weir + ", "Weir.Town +* 2", "Weir\ud800"])
+def test_a_text_that_cannot_take_the_name_stays_as_it_is(formula):
+    """None of them can be used as a formula, but a file can hold them."""
+    assert with_main_output(formula) == formula
 
 
 # ── extract_references ────────────────────────────────────────────────────────
