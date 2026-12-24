@@ -108,6 +108,20 @@ def test_a_level_reached_in_equal_steps(steps):
     assert fill(120, 40, steps, on_at=100, off_at=40)[-1] == steps + 1
 
 
+@pytest.mark.parametrize("steps", [24, 365, 1000])
+@pytest.mark.parametrize("start", [1, 80, 100])
+def test_a_store_that_is_emptied_in_equal_steps(start, steps):
+    """With both levels at 0 they do not tell how small a hair is, but the store did before."""
+    assert fill(start, 0, steps, turns_on="below", on_at=0, off_at=0) == [steps]
+
+
+def test_a_little_water_is_not_an_empty_store():
+    switch = Switch("P", turns_on="below", on_at=0, off_at=0)
+    out = run_element(switch, {"level": [100, 0.000001, 0, 0.000001]})
+    assert out["on"] == [0, 0, 1, 0]
+    assert compute_steps(switch, {"level": [float("inf"), 5.0, 0.0]})["on"] == [0, 0, 1]
+
+
 def test_a_level_that_is_really_below():
     out = run_element(Switch("P", on_at=80, off_at=40), {"level": [79.9999, 80, 39.9999]})
     assert out["on"] == [0, 1, 0]

@@ -10,7 +10,8 @@ from hydrosim.model.fields import Field, number_text
 
 # A store that gets to 80 in 365 equal steps ends 2e-13 below it, and one that gets there in
 # 8760 steps 4e-12, because a computer rounds every number. This part of the higher of the
-# two levels is far more than that, and far less than anybody can measure.
+# two levels is far more than that, and far less than anybody can measure. If both are 0, as
+# for a store that gets empty, it is this part of the highest level so far.
 _HAIR = 1e-9
 
 
@@ -57,8 +58,10 @@ class Switch(FieldElement):
         state.memory[self.id] = _SoFar(is_on=self.on_at_start)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
-        so_far = state.memory[self.id]
-        was_on, so_far.is_on = so_far.is_on, self._is_on(connections_in["level"], so_far.is_on)
+        so_far, level = state.memory[self.id], connections_in["level"]
+        if math.isfinite(level):
+            so_far.highest = max(so_far.highest, abs(level))
+        was_on, so_far.is_on = so_far.is_on, self._is_on(level, so_far)
         if so_far.is_on:
             so_far.starts   += not was_on
             so_far.steps_on += 1
@@ -69,13 +72,13 @@ class Switch(FieldElement):
         state.set(self.id, "days_on", so_far.steps_on * state.dt)
         state.set(self.id, "first_on", -1.0 if so_far.first_on is None else so_far.first_on)
 
-    def _is_on(self, level: float, was_on: bool) -> bool:
+    def _is_on(self, level: float, so_far: _SoFar) -> bool:
         if math.isnan(level):
-            return was_on
+            return so_far.is_on
         # Everything the other way round for one that turns on below a level
         side = 1 if self.turns_on == "above" else -1
-        hair = _HAIR * max(abs(self.on_at), abs(self.off_at))
-        limit = self.off_at if was_on else self.on_at
+        hair = _HAIR * (max(abs(self.on_at), abs(self.off_at)) or so_far.highest)
+        limit = self.off_at if so_far.is_on else self.on_at
         return side * (level - limit) >= -hair
 
 
@@ -86,3 +89,4 @@ class _SoFar:
     starts:   int = 0
     steps_on: int = 0
     first_on: float | None = None
+    highest:  float = 0.0       # level, whatever its sign
