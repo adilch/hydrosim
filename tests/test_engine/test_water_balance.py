@@ -11,7 +11,7 @@ from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Reservoir, TimeSeries, WaterStore
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
-from tests.helpers import run_settings
+from tests.helpers import run_element, run_settings
 
 
 class Tank(FieldElement):
@@ -135,22 +135,39 @@ def test_a_flow_that_is_no_number_is_a_warning(caplog):
 
 # ── Rounding is no water ──────────────────────────────────────────────────────
 
+def make_store(kind, initial, lower, upper):
+    """
+    A store of this kind, and the names of its inflow, of what is asked for, of what it
+    holds, of what flows over and of what is missing.
+    """
+    if kind is Pool:
+        store = Pool("S", initial=initial, lower=lower, upper=upper, outlets=[["Town", 1, 0]])
+        return store, "inflow_1", "Town_demand", "storage", "overflow", "unmet"
+    if kind is WaterStore:
+        store = WaterStore("S", initial, lower_bound=lower, upper_bound=upper)
+        return store, "inflow", "outflow", "storage", "overflow", "deficit"
+    store = Reservoir("S", initial, min_volume=lower, max_volume=upper)
+    return store, "inflow", "outflow", "volume", "overflow", "deficit"
+
+
 def after_one_step(kind, initial, upper, inflows, demand, dt):
     """What a store of this kind holds, what flows over, and how much of the demand is missing."""
     state = SimState(0, dt, 0, {}, {})
+    store, inflow, asked, *ports = make_store(kind, initial, 0, upper)
+    inputs = {inflow: sum(inflows), asked: demand}
     if kind is Pool:
-        store  = Pool("S", initial=initial, upper=upper, outlets=[["Town", 1, demand]])
-        inputs = {f"inflow_{n}": flow for n, flow in enumerate(inflows, 1)}
         store.set_input_count(len(inflows))
-        ports  = "storage", "overflow", "unmet"
-    else:
-        names  = ("initial_storage", "upper_bound") if kind is WaterStore else ("initial_volume", "max_volume")
-        store  = kind("S", **dict(zip(names, (initial, upper))))
-        inputs = {"inflow": sum(inflows), "outflow": demand}
-        ports  = "storage" if kind is WaterStore else "volume", "overflow", "deficit"
+        inputs |= {f"inflow_{n}": flow for n, flow in enumerate(inflows, 1)}
     store.initialise(state)
     store.compute(state, inputs)
     return [state.get(store.id, port) for port in ports]
+
+
+def run_store(kind, initial, lower, upper, inflow, demand, dt=1):
+    """The same for every step of a run, given the inflow and the demand of each step."""
+    store, inflow_port, asked, *ports = make_store(kind, initial, lower, upper)
+    out = run_element(store, {inflow_port: inflow, asked: demand}, dt)
+    return [out[port] for port in ports]
 
 
 EVERY_STORE = pytest.mark.parametrize("kind", [Pool, WaterStore, Reservoir])
@@ -172,6 +189,78 @@ def test_rounding_is_no_event(kind, dt):
             assert after_one_step(kind, initial, full, inflows, 0, dt) == [pytest.approx(full), 0, 0]
         demand = round(sum(inflows), 1) + initial / dt
         assert after_one_step(kind, initial, None, inflows, demand, dt) == [pytest.approx(0, abs=1e-12), 0, 0]
+
+
+EQUAL_STEPS = pytest.mark.parametrize("steps", [24, 168, 365])
+
+
+def limits_and_depths():
+    """A limit, and water of about its size, much less or much more, to fill in or to take out."""
+    rng = random.Random(1)
+    for size in (0.3, 1, 7.7, 100, 1234.5, 1e-3 / 3, 1e9 / 7):
+        for part in (0.01, 0.1, rng.random(), 0.5, 1):
+            yield size, size * part
+
+
+@EVERY_STORE
+@EQUAL_STEPS
+@pytest.mark.parametrize("dt", [1, 0.25])
+def test_a_store_filled_in_equal_steps_flows_over_only_after_that(kind, steps, dt):
+    """The rounding of every step is that of what the store holds, and adds up."""
+    for limit, room in limits_and_depths():
+        flow = room / steps / dt
+        held, over, _ = run_store(kind, limit - room, 0, limit, [flow] * (steps + 1), [0] * (steps + 1), dt)
+        assert [q > 0 for q in over] == [False] * steps + [True], (limit, room)
+        assert over[-1] == pytest.approx(flow, rel=1e-6) and max(held) == held[-1] == limit
+
+
+@EVERY_STORE
+@EQUAL_STEPS
+@pytest.mark.parametrize("dt", [1, 0.25])
+def test_a_store_emptied_in_equal_steps_lacks_water_only_after_that(kind, steps, dt):
+    for size, depth in limits_and_depths():
+        for lower in (0, size):
+            flow = depth / steps / dt
+            held, _, missing = run_store(
+                kind, lower + depth, lower, None, [0] * (steps + 1), [flow] * (steps + 1), dt)
+            assert [q > 0 for q in missing] == [False] * steps + [True], (lower, depth)
+            assert missing[-1] == pytest.approx(flow, rel=1e-6)
+            assert held[-1] == pytest.approx(lower, rel=1e-12, abs=1e-12 * depth) and min(held) >= lower
+
+
+@EQUAL_STEPS
+@pytest.mark.parametrize("dt", [1, 0.25])
+def test_a_loss_in_equal_steps_leaves_no_delivery(steps, dt):
+    """Evaporation empties a Pool. After it the user asks for water, and gets none."""
+    for size, depth in limits_and_depths():
+        for lower in (0, size):
+            dam = Pool("Dam", initial=lower + depth, lower=lower, outlets=[["Town", 1, 0]])
+            out = run_element(dam, {"inflow_1": [-depth / steps / dt] * steps + [0],
+                                    "Town_demand": [0] * steps + [5]}, dt)
+            assert (out["Town"][-1], out["unmet"][-1]) == (0, 5), (lower, depth)
+
+
+@EVERY_STORE
+@pytest.mark.parametrize("trickle", [1e-15, 1e-14, 5e-14, 2e-13])
+def test_a_trickle_into_a_full_store_is_not_lost(kind, trickle):
+    """
+    In one step it is no more than rounding, but it adds up. The store does not show more
+    than its limit, and all of the water flows over in the end, but for a last part of
+    1e-13 of the limit and the rounding of the 3000 steps.
+    """
+    limit, steps = 100, 3000
+    held, over, _ = run_store(kind, limit, 0, limit, [trickle * limit] * steps, [0] * steps)
+    assert set(held) == {limit}
+    assert sum(over) == pytest.approx(steps * trickle * limit, rel=0, abs=4e-13 * limit)
+
+
+@pytest.mark.parametrize("kind", [WaterStore, Reservoir])
+@pytest.mark.parametrize("trickle", [1e-15, 1e-14, 5e-14, 2e-13])
+def test_a_trickle_out_of_an_empty_store_is_not_lost(kind, trickle):
+    limit, steps = 100, 3000
+    held, _, missing = run_store(kind, limit, limit, None, [0] * steps, [trickle * limit] * steps)
+    assert set(held) == {limit}
+    assert sum(missing) == pytest.approx(steps * trickle * limit, rel=0, abs=4e-13 * limit)
 
 
 @EVERY_STORE

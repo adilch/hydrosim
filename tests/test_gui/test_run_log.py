@@ -1,9 +1,11 @@
 """What the run log says about the water in the stores."""
+import pytest
+
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
 from hydrosim.model.elements import Pool, Reservoir, Sum, WaterStore
 from tests.helpers import run_settings
-from tests.test_engine.test_water_balance import Tank, dam, model
+from tests.test_engine.test_water_balance import EQUAL_STEPS, EVERY_STORE, Tank, dam, make_store, model
 
 
 def run_log(graph, settings, debug=True):
@@ -49,6 +51,39 @@ def test_the_log_counts_no_overflow_of_rounding_size(qapp):
     for lake in (WaterStore("Lake", 0.1, upper_bound=0.3), Reservoir("Lake", 0.1, max_volume=0.3)):
         lines = balance_lines(run_log(model(lake, inflow=0.2), run_settings(1)))
         assert len(lines) == 1 and "0.000 overflow" in lines[0]
+
+
+@EVERY_STORE
+@EQUAL_STEPS
+@pytest.mark.parametrize("limit, half", [(100, 50), (0.3, 0.15), (1234.5, 617.25), (7.7, 0.77), (0.1, 0.09)])
+def test_the_log_of_a_store_that_starts_half_full(qapp, kind, steps, limit, half):
+    """Filled or emptied in equal steps, and just full or empty after the last one."""
+    store, inflow, *_ = make_store(kind, half, 0, limit)
+    (line,) = balance_lines(run_log(model(store, **{inflow: (limit - half) / steps}), run_settings(steps)))
+    assert " +0.000 overflow, " in line and line.endswith(f" {limit:.3f} at the end")
+    assert "-0.000" not in line
+
+    store, inflow, asked, *_ = make_store(kind, half, 0, limit)
+    (line,) = balance_lines(run_log(model(store, **{asked: half / steps}), run_settings(steps)))
+    assert line.endswith(" 0.000 at the end") and "-0.000" not in line
+
+
+@pytest.mark.parametrize("kind", [WaterStore, Reservoir])
+def test_the_log_of_a_step_shows_what_the_store_shows(qapp, kind):
+    """And not the hair beyond a limit that it keeps."""
+    for tenths in range(1, 40):
+        store, _, asked, *_ = make_store(kind, tenths / 10, 0, None)
+        lines = run_log(model(store, **{asked: tenths / 10 / 24}), run_settings(24))
+        stock = [line for line in lines if "[STOCK]" in line]
+        assert stock and not any("= -" in line for line in stock)
+
+
+def test_the_log_of_a_small_loss_has_no_minus_zero(qapp):
+    """Real water, but less than the log shows: from a Pool, and below its lower limit."""
+    dam = Pool("Dam", outlets=[["Town", 1, 1e-5]])
+    (line,) = balance_lines(run_log(model(dam, inflow_1=[1e-5, -1e-5]), run_settings(2)))
+    assert line == ("[DEBUG] Water balance of 'Dam' in m3: 0.000 at the start, +0.000 inflow_1, +0.000 Town, "
+                    "+0.000 overflow, 0.000 at the end")
 
 
 def test_the_log_says_that_a_balance_does_not_close(qapp, monkeypatch):

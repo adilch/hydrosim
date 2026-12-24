@@ -63,7 +63,8 @@ class SimulationThread(QThread):
         # Also show storage for stock elements
         for el in execution_order:
             if el.is_stock() and el.id in state.storage:
-                self._dbg(f"  [STOCK] {el.name}.storage = {state.storage[el.id]:.4g}")
+                stored, _ = el.balance_ports()
+                self._dbg(f"  [STOCK] {el.name}.storage = {state.get(el.id, stored):.4g}")
         self.log_msg.emit("\n".join(lines))
 
     def _log_warnings(self) -> None:
@@ -138,9 +139,12 @@ class SimulationThread(QThread):
             if not math.isfinite(balance.error):
                 self._dbg(f"Water balance of '{element.name}': unknown, since a flow was not a number")
                 continue
-            volumes = "".join(f"{volume:+.3f} {port}, " for port, volume in balance.volumes.items())
-            self._dbg(f"Water balance of '{element.name}' in {units}: {balance.start:.3f} at the start, "
-                      f"{volumes}{balance.end:.3f} at the end")
+            # Added to 0, a volume that is rounded to -0.0 is 0.0
+            start, end, *volumes = (
+                round(volume, 3) + 0.0 for volume in (balance.start, balance.end, *balance.volumes.values()))
+            flows = "".join(f"{volume:+.3f} {port}, " for port, volume in zip(balance.volumes, volumes))
+            self._dbg(f"Water balance of '{element.name}' in {units}: {start:.3f} at the start, "
+                      f"{flows}{end:.3f} at the end")
             if not balance.closes:
                 what = "are missing" if balance.error < 0 else "came from nowhere"
                 self._dbg(f"  This does not add up: {abs(balance.error):.3g} {units} {what}")

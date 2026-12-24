@@ -222,7 +222,7 @@ class Reservoir(ElementBase):
         inflow  = connections_in.get("inflow",  0.0)
         outflow = connections_in.get("outflow", 0.0)
 
-        V_new = V_prev + (inflow - outflow) * state.dt
+        V_new = held = V_prev + (inflow - outflow) * state.dt
         moved = (abs(inflow) + abs(outflow)) * state.dt
 
         # Upper bound → spill
@@ -239,7 +239,8 @@ class Reservoir(ElementBase):
         else:
             deficit = 0.0
 
-        state.storage[self.id] = V_new
+        # What is beyond a bound only by rounding stays in the store, see without_rounding()
+        state.storage[self.id] = V_new if overflow or deficit else held
         state.set(self.id, "volume",   V_new)
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)

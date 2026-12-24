@@ -121,7 +121,7 @@ class WaterStore(ElementBase):
         inflow  = connections_in.get("inflow",  0.0)
         outflow = connections_in.get("outflow", 0.0)
 
-        s_new = s_prev + (inflow - outflow) * state.dt
+        s_new = held = s_prev + (inflow - outflow) * state.dt
         moved = (abs(inflow) + abs(outflow)) * state.dt
 
         # Upper bound — compute overflow before clamping
@@ -138,7 +138,8 @@ class WaterStore(ElementBase):
         else:
             deficit = 0.0
 
-        state.storage[self.id] = s_new
+        # What is beyond a bound only by rounding stays in the store, see without_rounding()
+        state.storage[self.id] = s_new if overflow or deficit else held
         state.set(self.id, "storage",  s_new)
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)

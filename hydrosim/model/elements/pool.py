@@ -4,7 +4,7 @@ from __future__ import annotations
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.allocator import SharingElement
 from hydrosim.model.fields import Field, number_text
-from hydrosim.model.rounding import without_rounding
+from hydrosim.model.rounding import is_on, without_rounding
 
 
 class Pool(SharingElement):
@@ -72,19 +72,22 @@ class Pool(SharingElement):
         after = before + (inflow - given) * state.dt
         if available > 0:
             after = self.lower if given >= available else max(self.lower, after)
-        after = self._at_a_limit(after, (moved + given) * state.dt)
+        volume = (moved + given) * state.dt
+        after  = held = self._at_a_limit(after, volume)
         overflow = 0.0
         if self.upper is not None and after > self.upper:
-            overflow = (after - self.upper) / state.dt
+            overflow = without_rounding(after - self.upper, self.upper, volume) / state.dt
             after    = self.upper
         self._set_storage(state, after)
+        if not overflow:
+            state.storage[self.id] = held       # see without_rounding()
         state.set(self.id, "overflow", overflow)
 
     def _at_a_limit(self, storage: float, moved: float) -> float:
         """The limit, if only rounding keeps the storage off it. A small real loss remains."""
         limits  = [self.lower] if self.upper is None else [self.lower, self.upper]
         nearest = min(limits, key=lambda limit: abs(storage - limit))
-        return storage if without_rounding(storage - nearest, nearest, moved) else nearest
+        return nearest if is_on(nearest, storage, moved) else storage
 
     def balance_ports(self) -> tuple[str, dict[str, int]]:
         inflows  = dict.fromkeys(self.growing_inputs(), 1)
