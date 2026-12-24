@@ -1,7 +1,7 @@
 """
 ExpressionParser — safe formula evaluator using Python's built-in ast + eval.
-No external dependencies. The formula is validated against a whitelist of safe
-AST node types before evaluation, then executed with a restricted namespace
+No external dependencies. A formula is compiled only if everything in it is on a
+list of what is allowed, and is then executed with a restricted namespace
 (no builtins, only whitelisted math functions and element values).
 """
 from __future__ import annotations
@@ -9,16 +9,17 @@ from __future__ import annotations
 import ast
 import difflib
 import math
+from types import CodeType
 
 from hydrosim.model.base import ExpressionEvaluationError
 
 
-# ── Safe AST node whitelist ───────────────────────────────────────────────────
+# ── What a formula may contain ──────────────────────────────────────────────────
 
 SAFE_AST_NODES = frozenset({
     ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call,
     ast.Constant, ast.Name, ast.IfExp, ast.Compare,
-    ast.BoolOp, ast.Attribute,
+    ast.BoolOp, ast.Attribute, ast.keyword,
     # Operators
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
     ast.USub, ast.UAdd,
@@ -28,7 +29,20 @@ SAFE_AST_NODES = frozenset({
     ast.Load,
 })
 
+_NUMBER_TYPES = (bool, int, float)
+
 # ── Math function namespace ───────────────────────────────────────────────────
+
+
+def _round(number: float, digits: int | None = None) -> float:
+    # Of a float: rounding a whole number to a huge power of ten never returns
+    return round(float(number), digits)
+
+
+def _power(base: float, exponent: float) -> float:
+    # In floats: a huge power of whole numbers never returns, of floats it overflows
+    return float(base) ** float(exponent)
+
 
 SAFE_FUNCTIONS: dict[str, object] = {
     "abs":   abs,
@@ -41,88 +55,105 @@ SAFE_FUNCTIONS: dict[str, object] = {
     "tan":   math.tan,
     "min":   min,
     "max":   max,
-    "round": round,
+    "round": _round,
     "floor": math.floor,
     "ceil":  math.ceil,
     "if_":   lambda cond, a, b: a if cond else b,
 }
 
-# Restricted globals — no builtins at all; only our functions are available
-_RESTRICTED_GLOBALS: dict[str, object] = {"__builtins__": {}, **SAFE_FUNCTIONS}
+# Restricted globals — no builtins at all; only our functions are available.
+# A formula cannot name "__power" itself: names that start with "__" are refused.
+_RESTRICTED_GLOBALS: dict[str, object] = {
+    "__builtins__": {}, "__power": _power, **SAFE_FUNCTIONS,
+}
 
 _RESERVED = frozenset(SAFE_FUNCTIONS.keys()) | {"t", "dt", "True", "False", "None"}
 
 
-# ── Dot-notation proxy ────────────────────────────────────────────────────────
+# ── Checking and compiling ────────────────────────────────────────────────────
 
-class _ElementProxy:
+_TOO_COMPLEX = "The formula is too long or too deeply nested"
+
+
+def _problems(tree: ast.AST) -> list[str]:
+    """What in a parsed formula is not allowed; empty = nothing."""
+    problems: list[str] = []
+    called: set[ast.AST] = set()     # the names in "max(…)"
+    dotted: set[ast.AST] = set()     # the "S" in "S.overflow"
+
+    # ast.walk() comes to a node before the nodes inside it
+    for node in ast.walk(tree):
+        if type(node) not in SAFE_AST_NODES:
+            problems.append(
+                "Only numbers, names, functions, + - * / ** %, comparisons, "
+                "and, or, not can be used"
+            )
+        elif isinstance(node, ast.Constant):
+            if type(node.value) not in _NUMBER_TYPES:
+                problems.append("Only numbers can be used as values, such as 2.5")
+        elif isinstance(node, ast.Name):
+            if node.id.startswith("__"):
+                problems.append(f'A name cannot start with two underscores: "{node.id}"')
+            elif node.id in SAFE_FUNCTIONS and node not in called | dotted:
+                problems.append(f'"{node.id}" is a function and needs brackets')
+        elif isinstance(node, ast.Attribute):
+            if not isinstance(node.value, ast.Name):
+                problems.append("A dot can only follow the name of an element, as in S.overflow")
+            elif node.attr.startswith("__"):
+                problems.append(f'A name cannot start with two underscores: "{node.attr}"')
+            else:
+                dotted.add(node.value)
+        elif isinstance(node, ast.Call):
+            function = node.func
+            if not isinstance(function, ast.Name):
+                problems.append("Brackets for values can only follow the name of a function")
+            elif function.id not in SAFE_FUNCTIONS:
+                problems.append(f'"{function.id}" is not a function')
+            else:
+                called.add(function)
+                if node.keywords:
+                    problems.append(f'"{function.id}" takes its values without names')
+    return problems
+
+
+def _rewritten(node: ast.AST) -> ast.AST:
     """
-    Lightweight proxy so that dot-notation references like 'BlueReservoir.area'
-    work inside eval().  Python sees `BlueReservoir` as this object and resolves
-    `.area` via __getattr__, which looks up 'BlueReservoir.area' in the values dict.
+    "S.overflow" as the one name "S.overflow", so that it is looked up as a whole
+    and never as an attribute of a number; "a ** b" as a call of _power().
     """
-    __slots__ = ("_values", "_prefix")
-
-    def __init__(self, values: dict[str, float], prefix: str):
-        object.__setattr__(self, "_values", values)
-        object.__setattr__(self, "_prefix", prefix)
-
-    def __getattr__(self, name: str) -> float:
-        key = f"{object.__getattribute__(self, '_prefix')}.{name}"
-        values = object.__getattribute__(self, "_values")
-        if key in values:
-            return values[key]
-        raise AttributeError(f"No port '{name}' on element '{object.__getattribute__(self, '_prefix')}'")
+    if isinstance(node, ast.Attribute):
+        new = ast.Name(f"{node.value.id}.{node.attr}", ast.Load())
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+        function = ast.copy_location(ast.Name("__power", ast.Load()), node)
+        new = ast.Call(function, [node.left, node.right], [])
+    else:
+        return node
+    return ast.copy_location(new, node)
 
 
-class _ElementValue(float):
-    """
-    An element referenced both ways in one formula, like 'S - S.overflow'.
-    It is the number behind the bare name, and resolves '.port' as
-    _ElementProxy does.
-    """
-    __slots__ = ("_ports",)
-
-    def __new__(cls, value: float, values: dict[str, float], prefix: str):
-        self = super().__new__(cls, value)
-        self._ports = _ElementProxy(values, prefix)
-        return self
-
-    def __getattr__(self, name: str) -> float:
-        return getattr(self._ports, name)
-
-
-def _build_local_ns(
-    input_values: dict[str, float],
-    t: float,
-    dt: float,
-) -> dict[str, object]:
-    """
-    Build the eval() local namespace from input_values.
-
-    Simple names  ("Daily_Rainfall") → added directly.
-    Dot-notation  ("BlueReservoir.area") → an _ElementProxy for "BlueReservoir"
-    is added so that eval resolves BlueReservoir.area via attribute access.
-    Both for one element ("S" and "S.overflow") → an _ElementValue, which is
-    the number "S" and also resolves S.overflow.
-    """
-    local_ns: dict[str, object] = {"t": t, "dt": dt}
-    proxy_prefixes: set[str] = set()
-
-    for key, val in input_values.items():
-        if "." in key:
-            prefix = key.split(".")[0]
-            proxy_prefixes.add(prefix)
-        else:
-            local_ns[key] = val
-
-    for prefix in proxy_prefixes:
-        if prefix in input_values:
-            local_ns[prefix] = _ElementValue(input_values[prefix], input_values, prefix)
-        else:
-            local_ns[prefix] = _ElementProxy(input_values, prefix)
-
-    return local_ns
+def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
+    """The code of a formula, or None and what is wrong with it."""
+    if not formula.strip():
+        return None, ["Formula is empty"]
+    try:
+        tree = ast.parse(formula, mode="eval")
+        problems = _problems(tree)
+        if problems:
+            return None, problems
+        # Bottom up, without recursion, which a long sum would take too deep
+        for node in reversed(list(ast.walk(tree))):
+            for field, value in ast.iter_fields(node):
+                if isinstance(value, ast.AST):
+                    setattr(node, field, _rewritten(value))
+                elif isinstance(value, list):
+                    value[:] = [_rewritten(item) for item in value]
+        return compile(tree, "<formula>", "eval"), []
+    except SyntaxError as exc:
+        return None, [f"Syntax error: {exc.msg} at position {exc.offset}"]
+    except (RecursionError, MemoryError):
+        return None, [_TOO_COMPLEX]
+    except ValueError as exc:
+        return None, [f"Syntax error: {exc}"]
 
 
 # ── ExpressionParser ──────────────────────────────────────────────────────────
@@ -133,23 +164,20 @@ class ExpressionParser:
     No external dependencies.
 
     Safety model:
-      1. validate_syntax() checks every AST node against SAFE_AST_NODES whitelist
-         and blocks dunder names — this runs at model-build time.
+      1. A formula is compiled only if _problems() finds nothing: everything in it
+         has to be on the list of what is allowed. Otherwise the constructor raises.
       2. evaluate() calls eval() with __builtins__ set to {} so no Python
          built-ins are reachable — only the explicit SAFE_FUNCTIONS namespace
-         plus the injected element values.
+         plus the injected element values. There is no attribute access.
     """
 
     def __init__(self, formula: str, name_to_id: dict[str, str]):
         self.formula    = formula
         self.name_to_id = name_to_id
         # Pre-compile the formula for faster repeated evaluation
-        try:
-            self._code = compile(formula, "<formula>", "eval")
-        except SyntaxError as exc:
-            raise ExpressionEvaluationError(
-                f"Syntax error in formula: {exc}"
-            ) from exc
+        self._code, problems = _compile(formula)
+        if problems:
+            raise ExpressionEvaluationError(problems[0])
 
     def evaluate(
         self,
@@ -162,17 +190,10 @@ class ExpressionParser:
         Returns float result.
         Raises ExpressionEvaluationError on failure (except ZeroDivisionError → 0.0).
         """
-        local_ns = _build_local_ns(input_values, t, dt)
+        local_ns = {"t": t, "dt": dt, **input_values}
 
         try:
-            # Safety: eval() is safe here because:
-            #   1. __builtins__ is {} — no Python built-ins reachable at all
-            #   2. globals contains only explicit SAFE_FUNCTIONS (math only)
-            #   3. The formula was already validated by validate_syntax() which
-            #      walks the AST and rejects every node type not in SAFE_AST_NODES
-            #      (no Import, Exec, Lambda, ListComp, etc.) before this runs.
-            #   4. Dunder names (__import__, __builtins__) are blocked by name check.
-            # This pattern is the standard approach for sandboxed expression eval.
+            # Safe: see the class docstring
             result = eval(self._code, _RESTRICTED_GLOBALS, local_ns)  # noqa: S307
             result = float(result)
             if not math.isfinite(result):
@@ -184,6 +205,8 @@ class ExpressionParser:
             raise
         except ZeroDivisionError:
             return 0.0
+        except OverflowError as exc:
+            raise ExpressionEvaluationError("The result is too large") from exc
         except NameError as exc:
             raise ExpressionEvaluationError(f"Unknown variable: {exc}") from exc
         except Exception as exc:
@@ -194,23 +217,10 @@ class ExpressionParser:
     @staticmethod
     def validate_syntax(formula: str) -> list[str]:
         """
-        Check formula against the safe AST whitelist.
+        Check that the formula holds only what is allowed.
         Returns list of error strings; empty = valid.
         """
-        if not formula.strip():
-            return ["Formula is empty"]
-        try:
-            tree = ast.parse(formula, mode="eval")
-        except SyntaxError as exc:
-            return [f"Syntax error: {exc.msg} at position {exc.offset}"]
-
-        errors = []
-        for node in ast.walk(tree):
-            if type(node) not in SAFE_AST_NODES:
-                errors.append(f"Forbidden operation: {type(node).__name__}")
-            elif isinstance(node, ast.Name) and node.id.startswith("__"):
-                errors.append(f"Forbidden name: {node.id}")
-        return errors
+        return _compile(formula)[1]
 
     @staticmethod
     def extract_references(formula: str) -> list[str]:
@@ -223,31 +233,21 @@ class ExpressionParser:
             return []
         try:
             tree = ast.parse(formula, mode="eval")
-        except SyntaxError:
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             return []
 
-        refs: list[str] = []
-        seen: set[str]  = set()
-
-        def _visit(node: ast.AST) -> None:
+        refs: dict[str, None] = {}      # ordered, without doubles
+        stack: list[ast.AST] = [tree]   # no recursion: a long sum is very deep
+        while stack:
+            node = stack.pop()
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                ref = f"{node.value.id}.{node.attr}"
-                if ref not in seen:
-                    refs.append(ref)
-                    seen.add(ref)
-                return   # don't recurse into the base Name
-
-            if isinstance(node, ast.Name):
-                if node.id not in _RESERVED and node.id not in seen:
-                    refs.append(node.id)
-                    seen.add(node.id)
-                return
-
-            for child in ast.iter_child_nodes(node):
-                _visit(child)
-
-        _visit(tree)
-        return refs
+                refs[f"{node.value.id}.{node.attr}"] = None   # not the base Name
+            elif isinstance(node, ast.Name):
+                if node.id not in _RESERVED:
+                    refs[node.id] = None
+            else:
+                stack.extend(reversed(list(ast.iter_child_nodes(node))))
+        return list(refs)
 
     @staticmethod
     def suggest_correction(unknown_name: str, known_names: list[str]) -> str | None:

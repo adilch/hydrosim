@@ -198,3 +198,61 @@ def test_suggest_correction_exact_case_insensitive():
 def test_bare_name_and_dotted_name_together(formula, expected):
     values = {"S": 100.0, "S.overflow": 3.0, "S.storage": 100.0}
     assert ExpressionParser(formula, {}).evaluate(values, 0.0, 1.0) == expected
+
+
+# ── only what is on the list ──────────────────────────────────────────────────
+
+@pytest.mark.parametrize("formula", [
+    "(1).__class__", "S.__class__", "S.overflow.real", "__x + 1", "S.pop()", "S(1)", "max(1, 2).real",
+    "'a'", "1j", "round(number=1)", "abs", "max + 1", "sum(1)",
+    "None", "max(*S)", "S[0]", "(a, b)", "a // b", "a if a is b else b",
+])
+def test_unsafe_or_meaningless_formulas_are_refused(formula):
+    assert ExpressionParser.validate_syntax(formula)
+    with pytest.raises(ExpressionEvaluationError):
+        ExpressionParser(formula, {})
+
+
+def test_a_function_without_brackets_is_named():
+    assert ExpressionParser.validate_syntax("max + 1") == ['"max" is a function and needs brackets']
+
+
+@pytest.mark.parametrize("formula", ["1" + "+1" * 100000, "-" * 100000 + "1"],
+                         ids=["long sum", "many signs"])
+def test_a_formula_too_long_to_read_is_refused(formula):
+    assert ExpressionParser.validate_syntax(formula)
+    assert ExpressionParser.extract_references(formula) == []
+    with pytest.raises(ExpressionEvaluationError):
+        ExpressionParser(formula, {})
+
+
+def test_a_long_formula_still_works():
+    formula = "a" + " + a ** 1" * 600
+    assert ExpressionParser.extract_references(formula) == ["a"]
+    assert ExpressionParser(formula, {}).evaluate({"a": 1.0}, 0.0, 1.0) == 601.0
+
+
+@pytest.mark.parametrize("formula", ["9**9**9", "floor(9)**floor(9)**floor(9)"])
+def test_huge_powers_fail_at_once(formula):
+    with pytest.raises(ExpressionEvaluationError, match="too large"):
+        ExpressionParser(formula, {}).evaluate({}, 0.0, 1.0)
+
+
+def test_rounding_to_a_huge_power_of_ten_returns_at_once():
+    assert ExpressionParser("round(5, -999999999)", {}).evaluate({}, 0.0, 1.0) == 0.0
+
+
+def test_output_named_like_a_number_attribute():
+    assert ExpressionParser("S + S.real", {}).evaluate({"S": 1.0, "S.real": 5.0}, 0.0, 1.0) == 6.0
+
+
+def test_unknown_output_is_an_error():
+    with pytest.raises(ExpressionEvaluationError, match="S.nope"):
+        ExpressionParser("S + S.nope", {}).evaluate({"S": 1.0}, 0.0, 1.0)
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("a > 0 and b > 0", 0.0), ("a > 0 or b > 0", 1.0), ("not b", 1.0), ("a >= 1", 1.0),
+])
+def test_logic_in_formulas(formula, expected):
+    assert ExpressionParser(formula, {}).evaluate({"a": 1.0, "b": 0.0}, 0.0, 1.0) == expected

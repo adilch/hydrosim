@@ -202,7 +202,6 @@ class ExpressionDialog(BaseElementDialog):
         if not formula:
             return
         try:
-            result = ExpressionParser("", {}).evaluate.__func__ if False else None
             # Simple evaluation with 0 for all inputs
             inputs = {ref: 0.0 for ref in ExpressionParser.extract_references(formula)}
             parser = ExpressionParser(formula, {k.lower(): k for k in inputs})
