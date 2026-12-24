@@ -228,6 +228,78 @@ def test_a_store_emptied_in_equal_steps_lacks_water_only_after_that(kind, steps,
             assert held[-1] == pytest.approx(lower, rel=1e-12, abs=1e-12 * depth) and min(held) >= lower
 
 
+@EVERY_STORE
+@pytest.mark.parametrize("initial, limit, inflow, demand", [
+    (0.3, None, [0] * 5, [0.1, 0.2, 0, 0, 0]),
+    (50, None, [0] * 27, [50 / 24] * 24 + [0] * 3),
+    (3.9, 6.1, [7805.6, 0, 0], [7803.4, 0, 0]),     # much more flows through than the store holds
+])
+def test_nothing_happens_in_a_store_that_rests(kind, initial, limit, inflow, demand):
+    """Full or empty after the last flow. What rounding left is no event later on either."""
+    held, over, missing = run_store(kind, initial, 0, limit, inflow, demand)
+    assert not any(over) and not any(missing)
+    assert held[-1] == held[-3] == pytest.approx(limit or 0, abs=1e-12)
+
+
+SMALL = 1e-6
+AFTER = pytest.mark.parametrize("inflow_after, demand_after", [(0, 0), (SMALL, 0), (0, SMALL)])
+
+
+@EVERY_STORE
+@EQUAL_STEPS
+@AFTER
+def test_steps_after_a_store_was_filled(kind, steps, inflow_after, demand_after):
+    """It rests, or a millionth of the flow goes on. Only what flows into a full store flows over."""
+    for limit, room in limits_and_depths():
+        flow = room / steps
+        _, over, missing = run_store(kind, limit - room, 0, limit, [flow] * steps + [flow * inflow_after] * 3,
+                                     [0] * steps + [flow * demand_after] * 3)
+        assert not any(over[:steps]) and not any(missing), (limit, room)
+        assert over[steps:] == pytest.approx([flow * inflow_after] * 3, rel=0, abs=1e-13 * limit)
+        assert [q > 0 for q in over[steps:]] == [inflow_after > 0] * 3, (limit, room)
+
+
+@EVERY_STORE
+@EQUAL_STEPS
+@AFTER
+def test_steps_after_a_store_was_emptied(kind, steps, inflow_after, demand_after):
+    for size, depth in limits_and_depths():
+        for lower in (0, size):
+            flow = depth / steps
+            _, _, missing = run_store(
+                kind, lower + depth, lower, None, [0] * steps + [flow * inflow_after] * 3,
+                [flow] * steps + [flow * demand_after] * 3)
+            assert not any(missing[:steps]), (lower, depth)
+            assert missing[steps:] == pytest.approx(
+                [flow * demand_after] * 3, rel=0, abs=1e-13 * lower + 1e-11 * flow)
+            assert [q > 0 for q in missing[steps:]] == [demand_after > 0] * 3, (lower, depth)
+
+
+@EVERY_STORE
+@pytest.mark.parametrize("has_limit", [True, False])
+def test_a_year_of_weeks(kind, has_limit):
+    """Filled on the first day, used up in the next five, at rest on the last. Never short, never too full."""
+    rng = random.Random(1)
+    for _ in range(40):
+        content = rng.randint(5, 5000)                      # in tenths, as are the uses
+        cuts    = sorted(rng.randint(0, content) for _ in range(4))
+        uses    = [(b - a) / 10 for a, b in zip([0, *cuts], [*cuts, content])]
+        full    = content / 10
+        held, over, missing = run_store(kind, 0, 0, full if has_limit else None,
+                                        [full, 0, 0, 0, 0, 0, 0] * 52, [0, *uses, 0] * 52)
+        assert not any(over) and not any(missing), uses
+        assert held[::7] == pytest.approx([full] * 52)
+        assert held[6::7] == pytest.approx([0] * 52, abs=1e-13 * full)
+
+
+@pytest.mark.parametrize("kind", [WaterStore, Reservoir])
+def test_a_store_between_its_limits_holds_what_it_shows(kind):
+    """Only at a limit is there rounding to drop. Large flows leave the small rest alone."""
+    small = 1e-9
+    held, over, missing = run_store(kind, small, 0, 100, [1e6, 0], [1e6, small / 2])
+    assert held == pytest.approx([small, small / 2]) and not any(over) and not any(missing)
+
+
 @EQUAL_STEPS
 @pytest.mark.parametrize("dt", [1, 0.25])
 def test_a_loss_in_equal_steps_leaves_no_delivery(steps, dt):

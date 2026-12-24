@@ -68,6 +68,15 @@ def test_the_log_of_a_store_that_starts_half_full(qapp, kind, steps, limit, half
     assert line.endswith(" 0.000 at the end") and "-0.000" not in line
 
 
+@EVERY_STORE
+def test_the_log_of_a_store_that_rests_after_a_large_flow(qapp, kind):
+    """It is just full after the first step, and nothing happens after that."""
+    store, inflow, asked, *_ = make_store(kind, 3.9, 0, 6.1)
+    graph = model(store, **{inflow: [7805.6, 0.0, 0.0], asked: [7803.4, 0.0, 0.0]})
+    (line,) = balance_lines(run_log(graph, run_settings(3)))
+    assert " +0.000 overflow, " in line and line.endswith(" 6.100 at the end")
+
+
 @pytest.mark.parametrize("kind", [WaterStore, Reservoir])
 def test_the_log_of_a_step_shows_what_the_store_shows(qapp, kind):
     """And not the hair beyond a limit that it keeps."""

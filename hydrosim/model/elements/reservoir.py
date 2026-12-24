@@ -23,7 +23,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
-from hydrosim.model.rounding import without_rounding
+from hydrosim.model.rounding import is_on, without_rounding
 
 # Common unit presets shown in the dialog dropdowns
 VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
@@ -239,8 +239,9 @@ class Reservoir(ElementBase):
         else:
             deficit = 0.0
 
-        # What is beyond a bound only by rounding stays in the store, see without_rounding()
-        state.storage[self.id] = V_new if overflow or deficit else held
+        # What is beyond a bound and no event stays in the store, see without_rounding()
+        is_settled = overflow or deficit or is_on(V_new, held, moved)
+        state.storage[self.id] = V_new if is_settled else held
         state.set(self.id, "volume",   V_new)
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)

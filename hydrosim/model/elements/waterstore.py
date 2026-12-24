@@ -11,7 +11,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
-from hydrosim.model.rounding import without_rounding
+from hydrosim.model.rounding import is_on, without_rounding
 
 
 class WaterStore(ElementBase):
@@ -138,8 +138,9 @@ class WaterStore(ElementBase):
         else:
             deficit = 0.0
 
-        # What is beyond a bound only by rounding stays in the store, see without_rounding()
-        state.storage[self.id] = s_new if overflow or deficit else held
+        # What is beyond a bound and no event stays in the store, see without_rounding()
+        is_settled = overflow or deficit or is_on(s_new, held, moved)
+        state.storage[self.id] = s_new if is_settled else held
         state.set(self.id, "storage",  s_new)
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)

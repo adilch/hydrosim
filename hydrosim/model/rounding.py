@@ -20,7 +20,9 @@ def without_rounding(difference: float, limit: float, moved: float) -> float:
 
     A trickle into a full store can be as small in one step, and is real all the same. So
     the store keeps what is beyond its limit, though it shows the limit, until that adds up
-    to more than rounding. Else water would be lost in every step.
+    to more than rounding. Else water would be lost in every step. It keeps nothing that
+    is_on() calls rounding: that is small only beside the flows of this step, and would be
+    an event in the next one, if less flows then.
     """
     is_rounding = abs(difference) < _OF_THE_LIMIT * abs(limit) + _OF_THE_FLOWS * moved
     return 0.0 if is_rounding else difference
@@ -28,7 +30,9 @@ def without_rounding(difference: float, limit: float, moved: float) -> float:
 
 def is_on(limit: float, storage: float, moved: float) -> bool:
     """
-    True if the storage is on the limit but for rounding. The part for the size of the
-    limit is only that of a few steps here, so that a small loss from a large store shows.
+    True if the storage is on the limit but for rounding, and a store then holds just the
+    limit. The part for the size of the limit is only that of a few steps here, so that a
+    small loss from a large store shows, and a trickle into a full one adds up. Of a trickle
+    beside large flows, less than 1e-11 of these is dropped.
     """
     return abs(storage - limit) < 4 * sys.float_info.epsilon * abs(limit) + _OF_THE_FLOWS * moved
