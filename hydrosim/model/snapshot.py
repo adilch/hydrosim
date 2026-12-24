@@ -15,7 +15,9 @@ def take(graph: ModelGraph, settings: SimulationSettings) -> str:
     """The present state. Equal models give equal text."""
     data = ModelSerialiser.to_dict(graph, settings)
     data["metadata"] = {}   # it holds the time of saving
-    return json.dumps(data)
+    # 80 and 80.0 are equal but written differently, so write every number as a
+    # decimal. True and False are not numbers to JSON and stay as they are.
+    return json.dumps(json.loads(json.dumps(data), parse_int=float))
 
 
 def restore(state: str) -> tuple[ModelGraph, SimulationSettings]:

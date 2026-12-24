@@ -3,7 +3,7 @@ import pytest
 
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
+from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.serialiser import ModelSerialiser
@@ -101,3 +101,31 @@ def test_history_keeps_100_steps():
         undone += 1
     assert undone == 100
     assert history.current == "50"
+
+
+def test_round_trip_with_whole_number_settings():
+    state = snapshot.take(ModelGraph(), SimulationSettings(0, 365, 1, "elapsed", None))
+    assert snapshot.take(*snapshot.restore(state)) == state
+
+
+def _store_model(initial, lower, upper):
+    graph = ModelGraph()
+    graph.add_element(WaterStore("Soil", initial, lower, upper, element_id="soil"))
+    return graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+
+
+def test_equal_numbers_give_equal_states():
+    whole = snapshot.take(*_store_model(80, 0, 150))
+    decimal = snapshot.take(*_store_model(80.0, 0.0, 150.0))
+    assert whole == decimal
+    assert snapshot.numbers(whole) == snapshot.numbers(decimal)
+
+
+def test_saved_file_keeps_whole_numbers(tmp_path):
+    graph, settings = _store_model(80, 0, 150)
+    snapshot.take(graph, settings)
+    path = tmp_path / "model.hydrosim"
+    ModelSerialiser.save(graph, settings, path)
+    text = path.read_text(encoding="utf-8")
+    for line in ('"initial_storage": 80,', '"lower_bound": 0,', '"upper_bound": 150,'):
+        assert line in text
