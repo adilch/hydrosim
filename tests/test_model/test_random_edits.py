@@ -108,30 +108,37 @@ def pick_element(rng, graph, kind=object):
     return rng.choice(elements) if elements else None
 
 
-def change_outlets(rng, rows):
-    """A table of outlets after one or two changes, each a name and a number."""
-    rows = [list(row) for row in rows]
+def change_outlets(rng, table):
+    """
+    A table of outlets after one or two changes, each a name and a number. And for every
+    row the number of the row that it was, or None for one that was added.
+    """
+    rows = [(n, list(row)) for n, row in enumerate(table)]
     for _ in range(rng.choice([1, 1, 2])):
         change = rng.choice(["add", "add", "remove", "rename", "rename", "number", "swap", "shuffle",
-                             "pass on"])
+                             "pass on", "replace"])
         if change == "add" or not rows:
-            rows.insert(rng.randint(0, len(rows)), [rng.choice(OUTLETS[:5]), rng.choice([0.1, 0.2])])
-        elif change == "remove":
+            new = [rng.choice(OUTLETS[:5]), rng.choice([0.1, 0.2])]
+            rows.insert(rng.randint(0, len(rows)), (None, new))
+            continue
+        (_, one), (_, other) = rng.choice(rows), rng.choice(rows)
+        if change == "remove":
             del rows[rng.randrange(len(rows))]
         elif change == "rename":
-            rng.choice(rows)[0] = rng.choice(OUTLETS)
+            one[0] = rng.choice(OUTLETS)
         elif change == "number":
-            rng.choice(rows)[1] = rng.choice([0, 0.3, 0.9])
+            one[1] = rng.choice([0, 0.3, 0.9])
         elif change == "swap":
-            one, other = rng.choice(rows), rng.choice(rows)
             one[0], other[0] = other[0], one[0]
-        elif change == "pass on":           # one outlet makes way, and another one gets its name
-            one, other = rng.choice(rows), rng.choice(rows)
+        elif change == "pass on":           # one outlet gets another name, and another one its name
             other[0] = one[0]
             one[:] = [rng.choice(OUTLETS[:5]), 0.05]
+        elif change == "replace":           # one is removed, and one like it is added
+            n = rng.randrange(len(rows))
+            rows[n] = None, [rng.choice([rows[n][1][0], *OUTLETS[:5]]), rows[n][1][1]]
         else:
             rng.shuffle(rows)
-    return rows
+    return [row for _, row in rows], [n for n, _ in rows]
 
 
 def places(formula):
@@ -165,48 +172,73 @@ def what_formulas_read(graph):
     return reads
 
 
-def rows_after(old_rows, new_rows):
-    """
-    What a change of the outlets does to their names, as {old name: new name, or None if
-    the outlet is gone}, and the names of the outlets that it adds.
-    """
-    renamed = [len(old_rows) == len(new_rows) and old[1] == new[1] and old[0] != new[0]
-               for old, new in zip(old_rows, new_rows)]
-    kept = [name for n, (name, _) in enumerate(new_rows) if n >= len(renamed) or not renamed[n]]
-    names = {name: name if name in kept else None for name, _ in old_rows}
-    names.update((old[0], new[0]) for old, new, is_new in zip(old_rows, new_rows, renamed) if is_new)
-    old_names = {name.lower() for name, _ in old_rows}
-    return names, [name for name in kept if name.lower() not in old_names]
+def told_by_names(old_table, new_table):
+    """The row that each outlet was, as change_outlets() gives it, if nobody says so."""
+    old_names = [name.lower() for name, _ in old_table]
+    new_names = [name.lower() for name, _ in new_table]
+    rows = []
+    for n, (name, (_, number)) in enumerate(zip(new_names, new_table)):
+        is_renamed = (len(old_table) == len(new_table) and old_table[n][1] == number
+                      and old_names[n] not in new_names)
+        rows.append(old_names.index(name) if name in old_names else n if is_renamed else None)
+    return rows
 
 
-def check_formulas(graph, element, old_rows, new_rows, before, removed):
+def all_links(graph):
+    return {c.id: (c.from_element_id, c.from_port_name, c.to_element_id, c.to_port_name)
+            for c in graph.connections.values()}
+
+
+def check_outlets(graph, element, old_table, new_table, rows, links, formulas, removed):
     """
-    An input that is linked now read the same outlet before, at every place of the formula
-    where it is, or it was open and names an outlet that this edit added. All others are
-    open, and what was removed is reported.
+    Every outlet that is still there has its links, and all others are gone and reported.
+    An input of a formula that is linked now read the same outlet before, at every place
+    of the formula where it is, or it was open and names an outlet that this edit added.
     """
-    names, added = rows_after(old_rows, new_rows)
-    after, lost = what_formulas_read(graph), set()
-    for x_id, old in before.items():
-        new = after[x_id]
+    names = {name: new_table[rows.index(n)][0] if n in rows else None
+             for n, (name, _) in enumerate(old_table)}
+    names |= {f"{old}_demand": new and f"{new}_demand" for old, new in names.items()}
+    old_names = [name.lower() for name, _ in old_table]
+    added = [(element.id, name) for (name, _), n in zip(new_table, rows)
+             if n is None and name.lower() not in old_names]
+    lost = set()        # (element id, output, element id)
+
+    after = all_links(graph)
+    for link, (source, output, target, port) in links.items():
+        if isinstance(graph.get_element(target), Expression):
+            continue
+        output_now = names.get(output, output) if source == element.id else output
+        port_now   = names.get(port, port) if target == element.id else port
+        if output_now is None or port_now is None:
+            assert link not in after
+            lost.add((source, output, target))
+        else:
+            # The inputs of a chart or a Sum move up if one of them loses its link
+            port_now = after[link][3] if graph.get_element(target).GROWING_INPUT and (
+                port_now == port) else port_now
+            assert after[link] == (source, output_now, target, port_now)
+
+    reads_now = what_formulas_read(graph)
+    for x_id, old in formulas.items():
+        new = reads_now[x_id]
         assert len(new) == len(old)
         for name, now, stands_for in set(new):
             # "Weir + Weir.Town" can become one input. An open one would read what it names.
-            places = {(link, meaning) for (_, link, meaning), (new_name, *_) in zip(old, new)
-                      if new_name == name}
-            reads = {(link or meaning, meaning) for link, meaning in places}
-            links = {link for link, _ in places if link}
+            of_input = {(link, meaning) for (_, link, meaning), (new_name, *_) in zip(old, new)
+                        if new_name == name}
+            reads = {(link or meaning, meaning) for link, meaning in of_input}
+            linked = {link for link, _ in of_input if link}
             expected = None
-            if links and len(reads) == 1:
-                source, output = links.pop()
+            if linked and len(reads) == 1:
+                (source, output), = linked
                 output = names.get(output, output) if source == element.id else output
                 expected = output and (source, output)
-            elif not links and all(output is None for _, (_, output) in places):
-                if stands_for in [(element.id, outlet) for outlet in added]:
-                    expected = None if graph.would_loop(element.id, x_id) else stands_for
+            elif not linked and all(output is None for _, (_, output) in of_input):
+                if stands_for in added and not graph.would_loop(element.id, x_id):
+                    expected = stands_for
             assert now == expected
             if now is None:
-                lost |= {(x_id, *link) for link, _ in places if link}
+                lost |= {(*link, x_id) for link in linked}
         # Links by hand can go to something else than the name says
         if all(link in (None, meaning) for _, link, meaning in old):
             assert all(link in (None, meaning) for _, link, meaning in new)
@@ -214,16 +246,19 @@ def check_formulas(graph, element, old_rows, new_rows, before, removed):
     def name_of(element_id):
         return graph.get_element(element_id).name
 
-    texts = {f"{name_of(source)}.{output} → {name_of(x_id)}" for x_id, source, output in lost}
-    assert texts == {text for text in removed
-                     if isinstance(graph.get_element_by_name(text.rpartition(" → ")[2]), Expression)}
+    assert set(removed) == {f"{name_of(source)}.{output} → {name_of(target)}"
+                            for source, output, target in lost}
 
 
 def random_outlets(rng, graph, element):
-    old_rows, formulas = element.parameters()[element.OUTLETS], what_formulas_read(graph)
-    rows = change_outlets(rng, old_rows)
-    removed = editing.set_parameters(graph, element.id, {element.OUTLETS: rows})
-    check_formulas(graph, element, old_rows, rows, formulas, removed)
+    """Half of the time it is said which row was which, as a form does. Else the names tell."""
+    old_table, links, formulas = (
+        element.parameters()[element.OUTLETS], all_links(graph), what_formulas_read(graph))
+    new_table, rows = change_outlets(rng, old_table)
+    given = rows if rng.random() < 0.5 else None
+    removed = editing.set_parameters(graph, element.id, {element.OUTLETS: new_table}, given)
+    check_outlets(graph, element, old_table, new_table, given or told_by_names(old_table, new_table),
+                  links, formulas, removed)
 
 
 def random_edit(rng, graph):

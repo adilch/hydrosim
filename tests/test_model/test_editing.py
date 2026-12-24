@@ -591,7 +591,7 @@ def test_every_link_of_a_renamed_outlet_stays(new, monkeypatch):
 def test_two_outlets_swap_their_names():
     g, dam, chart, x = dam_model()
     ids = set(g.connections)
-    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 1], ["Town", 2]]}) == []
+    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 1], ["Town", 2]]}, [0, 1]) == []
     assert set(g.connections) == ids
     assert inputs(g, dam) == {
         "inflow_1": ("A", "value"), "Farm_demand": ("B", "value"), "Town_demand": ("C", "value")}
@@ -600,22 +600,29 @@ def test_two_outlets_swap_their_names():
     assert inputs(g, x) == {"Dam.Farm": ("Dam", "Farm"), "Dam.Town": ("Dam", "Town")}
 
 
-def test_outlets_in_another_order_keep_their_links():
+@pytest.mark.parametrize("users", [
+    [["Farm", 2], ["Town", 1]], [["Farm", 1], ["Town", 2]], [["Farm", 8], ["Mill", 1], ["Town", 9]],
+], ids=["order", "numbers", "one more"])
+def test_an_outlet_that_keeps_its_name_is_the_same_one(users):
+    """In a call from code, that does not say which row is which."""
     g, dam, chart, x = dam_model()
     before = [inputs(g, element) for element in (dam, chart, x)]
-    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 2], ["Town", 1]]}) == []
+    assert editing.set_parameters(g, dam.id, {"users": users}) == []
     assert [inputs(g, element) for element in (dam, chart, x)] == before
     assert x.formula == "Dam.Town - Dam.Farm"
 
 
-@pytest.mark.parametrize("users", [
-    [["City", 9], ["Farm", 2]],                     # another number: another outlet
-    [["City", 1], ["Farm", 2], ["Mill", 3]],        # another number of rows
-    [["Farm", 2]],
+@pytest.mark.parametrize("users, rows", [
+    ([["City", 9], ["Farm", 2]], None),                     # another number: another outlet
+    ([["City", 1], ["Farm", 2], ["Mill", 3]], None),        # another number of rows
+    ([["Farm", 2], ["City", 1]], None),                     # another place
+    ([["Farm", 2]], None),
+    ([["City", 1], ["Farm", 2]], [None, 1]),                # another row, as the form says
+    ([["Farm", 1]], [1]),
 ])
-def test_an_outlet_that_is_not_just_renamed_loses_its_links(users):
+def test_an_outlet_that_is_gone_loses_its_links(users, rows):
     g, dam, chart, x = dam_model()
-    removed = editing.set_parameters(g, dam.id, {"users": users})
+    removed = editing.set_parameters(g, dam.id, {"users": users}, rows)
     assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart", "Dam.Town → X"]
     assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Farm_demand": ("C", "value")}
     assert inputs(g, chart) == {"series_1": ("Dam", "Farm")}
@@ -625,11 +632,111 @@ def test_an_outlet_that_is_not_just_renamed_loses_its_links(users):
 def test_a_name_that_passes_to_another_outlet():
     """The old Town is gone, and what was Farm is called Town: only its links remain."""
     g, dam, chart, x = dam_model("Dam.Farm")
-    removed = editing.set_parameters(g, dam.id, {"users": [["Mill", 9], ["Town", 2]]})
+    removed = editing.set_parameters(g, dam.id, {"users": [["Mill", 9], ["Town", 2]]}, [None, 1])
     assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart"]
     assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Town_demand": ("C", "value")}
     assert inputs(g, chart) == {"series_1": ("Dam", "Town")}
     assert x.formula == "Dam.Town" and inputs(g, x) == {"Dam.Town": ("Dam", "Town")}
+
+
+@pytest.mark.parametrize("users, rows, town, farm", [
+    ([["Mill", 9], ["Town", 2]], [0, 1], "Mill", "Town"),       # typed over
+    ([["Mill", 9], ["City", 8]], [1, 0], "City", "Mill"),
+    ([["Farm", 1], ["Mill", 9], ["Town", 1]], [0, None, 1], "Farm", "Town"),
+    ([["TOWN", 1], ["Town_2", 5]], [0, 1], "TOWN", "Town_2"),
+])
+def test_a_row_that_was_there_is_the_same_outlet(users, rows, town, farm):
+    """Whatever changed in it, as long as the caller says which one it was."""
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    assert editing.set_parameters(g, dam.id, {"users": users}, rows) == []
+    assert set(g.connections) == ids and dam.parameters()["users"] == users
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), f"{town}_demand": ("B", "value"),
+                              f"{farm}_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", town), "series_2": ("Dam", farm)}
+    assert x.formula == f"Dam.{town} - Dam.{farm}" and len(inputs(g, x)) == 2
+
+
+@pytest.mark.parametrize("rows, gone", [([None, 1], ["Town"]), ([None, None], ["Town", "Farm"])])
+def test_an_added_row_is_new_even_if_it_is_like_the_one_that_is_gone(rows, gone):
+    g, dam, chart, x = dam_model()
+    removed = editing.set_parameters(g, dam.id, dam.parameters(), rows)
+    demands = {"Town": "B.value → Dam", "Farm": "C.value → Dam"}
+    assert sorted(removed) == sorted(text for name in gone for text in (
+        demands[name], f"Dam.{name} → Chart", f"Dam.{name} → X"))
+    assert x.formula == "Dam.Town - Dam.Farm"
+    assert set(inputs(g, x)) == {f"Dam.{name}" for name in ("Town", "Farm") if name not in gone}
+
+
+def test_rows_of_the_same_table_change_nothing():
+    g, dam, chart, x = dam_model("Dam.Town + 1")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    before = state(g)
+    assert editing.set_parameters(g, dam.id, dam.parameters(), [0, 1]) == []
+    assert state(g) == before
+
+
+@pytest.mark.parametrize("rows", [
+    [], [0], [0, 1, None], [0, 0], [0, 2], [-1, 0], [None, 5], ["0", None],
+], ids=str)
+@pytest.mark.parametrize("values", [{"users": [["City", 1], ["Farm", 9]]}, {"units": "ML"}, {}],
+                         ids=["table", "units", "nothing"])
+def test_rows_that_do_not_fit_are_a_fault_of_the_caller(rows, values):
+    g, dam, chart, x = dam_model()
+    before = state(g)
+    with pytest.raises(ValueError) as caught:
+        editing.set_parameters(g, dam.id, values, rows)
+    assert not isinstance(caught.value, editing.EditError) and state(g) == before
+
+
+@pytest.mark.parametrize("damaged", [5, None, [], [None, 1], ["", 1]], ids=str)
+@pytest.mark.parametrize("rows", [None, [0]], ids=["names", "rows"])
+def test_a_damaged_row_that_gets_a_name_is_a_new_outlet(damaged, rows):
+    g, dam, x = ModelGraph(), Dam("Dam", users=[damaged]), Expression("X", "Dam.Town")
+    for element in (dam, x):
+        g.add_element(element)
+    assert editing.set_parameters(g, dam.id, {"users": [["Town", 1]]}, rows) == []
+    assert inputs(g, x) == {"Dam.Town": ("Dam", "Town")}
+
+
+@pytest.mark.parametrize("rows", [None, [1]], ids=["names", "rows"])
+def test_names_that_differ_only_in_their_letters_in_a_damaged_table(rows):
+    g, dam, chart = ModelGraph(), Dam("Dam", users=[["town", 1], ["Town", 2]]), TimeHistoryResult("Chart")
+    for element in (dam, chart):
+        g.add_element(element)
+    for n, output in enumerate(("town", "Town"), 1):
+        editing.link(g, dam.id, output, chart.id, f"series_{n}")
+    assert editing.set_parameters(g, dam.id, {"users": [["Town", 5]]}, rows) == ["Dam.town → Chart"]
+    assert inputs(g, chart) == {"series_1": ("Dam", "Town")}
+
+
+class Taps(Dam):
+    """Without its outlets it has no output at all."""
+
+    def _define_ports(self):
+        for name in self.outlet_names():
+            self._add_output_port(name, self.units, "")
+
+
+def test_the_last_output_is_gone():
+    """The name alone does not stand for the next output that is added."""
+    g, taps, x = ModelGraph(), Taps("Taps", users=[["Town", 1]]), Expression("X", "Taps")
+    for element in (taps, x):
+        editing.add(g, element)
+    assert inputs(g, x) == {"Taps": ("Taps", "Town")}
+    assert editing.set_parameters(g, taps.id, {"users": []}, []) == ["Taps.Town → X"]
+    assert x.formula == "Taps.Town"
+    assert editing.set_parameters(g, taps.id, {"users": [["Farm", 1]]}, [None]) == []
+    assert x.formula == "Taps.Town" and inputs(g, x) == {}
+
+
+def test_rows_of_an_element_without_outlets():
+    g, _ = model(X="1")
+    lag = Lag("L", days=2)
+    editing.add(g, lag)
+    with pytest.raises(ValueError):
+        editing.set_parameters(g, lag.id, {"days": 3}, [0])
+    assert lag.days == 2
 
 
 def test_a_link_by_hand_follows_the_outlet():
@@ -663,6 +770,18 @@ def test_a_damaged_table_can_be_repaired(damaged):
     assert dam.outlet_names() == ["City", "Farm"]
 
 
+@pytest.mark.parametrize("damaged, rows", [
+    ([["Town", None], [None, 2]], [0, 1]), (["abc", ["Town"]], [1, None]), ([[], 5, ["Town", "x"]], [2, 0]),
+])
+def test_an_outlet_of_a_damaged_table_keeps_its_links(damaged, rows):
+    g, dam, x = ModelGraph(), Dam("Dam", users=damaged), Expression("X", "Dam.Town")
+    for element in (dam, x):
+        g.add_element(element)
+    editing.link(g, dam.id, "Town", x.id, "Dam.Town")
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}, rows) == []
+    assert x.formula == "Dam.City" and inputs(g, x) == {"Dam.City": ("Dam", "City")}
+
+
 # ── What a formula reads after a change of outlets ────────────────────────────
 
 TOWN_AND_FARM = [["Town", 0.1], ["Farm", 0.2]]
@@ -672,6 +791,11 @@ CITY_AND_FARM = [["City", 0.1], ["Farm", 0.2]]      # Town is called City
 
 OPEN_TOWN = ["'X' has unconnected required input port 'Weir.Town'"]
 OPEN_CITY = ["'X' has unconnected required input port 'Weir.City'"]
+
+
+def rows_of(outlets):
+    """What a form says of OTHER_TOWN: the first row was added, and the second one was Farm."""
+    return [None, 1] if outlets == OTHER_TOWN else None
 
 
 def weir_model(formula, outlets=TOWN_AND_FARM):
@@ -727,7 +851,7 @@ def test_a_formula_keeps_reading_the_same_outlet_or_none(
         formula, before, after, new_formula, removed, expected):
     g, weir, x = weir_model(formula, before)
     assert set(inputs(g, x)) == set(x.input_ports)
-    assert sorted(editing.set_parameters(g, weir.id, {"outlets": after})) == removed
+    assert sorted(editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after))) == removed
     assert x.formula == new_formula
     assert result(g, x) == expected
     assert len(g.get_connections_to(x.id)) == (0 if removed else len(x.input_ports))
@@ -746,7 +870,7 @@ def test_names_are_found_however_a_formula_is_written(town):
     assert result(g, x) == 120 and reopened(g) == state(g)
 
     outlets = [["Mill", 0.1], ["City", 0.2]]                        # their names are swapped
-    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}, [0, 1]) == []
     assert x.formula == town.format("Mill") + " * 10 + Weir.City"
     assert result(g, x) == 120 and reopened(g) == state(g)
 
@@ -760,10 +884,57 @@ def test_names_are_found_however_a_formula_is_written(town):
 def test_a_formula_that_cannot_be_used_does_not_spoil_the_model(formula, outlets):
     """The dialog refuses it, but a file can hold it."""
     g, weir, x = weir_model(formula)
-    editing.set_parameters(g, weir.id, {"outlets": outlets})
+    editing.set_parameters(g, weir.id, {"outlets": outlets}, rows_of(outlets))
     assert reopened(g) == state(g)
     editing.rename(g, weir.id, "Lake")
     assert reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("formula, after, rows, new_formula, removed, expected", [
+    # Town and Farm are typed over: two renames
+    ("Weir.Town + Weir.Farm", OTHER_TOWN, [0, 1], "Weir.Mill + Weir.Town", [], 50),
+    ("Weir", OTHER_TOWN, [0, 1], "Weir", [], 30),
+    ("Weir + Weir.Farm", [["Town", 0.5], ["Mill", 0.3]], [1, 0], "Weir.Mill + Weir.Town", [], 80),
+    # Town is removed, and Farm is called Town. Only the rows can tell
+    ("Weir.Town", [["Town", 0.2]], [1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir", [["Town", 0.2]], [1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm", [["Town", 0.2]], [1], "Weir.Town", [], 20),
+    ("Weir.Town", [["Town", 0.2]], None, "Weir.Town", [], 20),
+    ("Weir.Farm", [["Town", 0.2]], None, "Weir.Farm", ["Weir.Farm → X"],
+     ["'X' has unconnected required input port 'Weir.Farm'"]),
+    # Town is removed, and another Town is added
+    ("Weir", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Farm", [], 20),
+    # In other letters it is the same name
+    ("Weir.Town + Weir.town", [["Farm", 0.2], ["TOWN", 0.4]], None, "Weir.TOWN + Weir.TOWN", [], 80),
+])
+def test_what_a_formula_reads_goes_by_the_rows(formula, after, rows, new_formula, removed, expected):
+    g, weir, x = weir_model(formula)
+    assert editing.set_parameters(g, weir.id, {"outlets": after}, rows) == removed
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("rows", [[1, 2, None], None], ids=["rows", "names"])
+@pytest.mark.parametrize("formula, removed, expected", [
+    ("Weir.Mill", [], 40),
+    ("Weir.Farm + Weir.Mill * 10", [], 440),
+    ("Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.remainder", [], 0),
+])
+def test_equal_amounts_do_not_shift_the_links(formula, removed, expected, rows):
+    """Town is removed and Lake is added. Each outlet takes 40, so the rows look alike."""
+    g, weir, x = weir_model(formula, [["Town", 0.1], ["Farm", 0.1], ["Mill", 0.1]])
+    editing.set_parameters(g, weir.id, {
+        "mode": "amount", "outlets": [["Town", 40], ["Farm", 40], ["Mill", 40]]})
+    chart = TimeHistoryResult("Levels")
+    editing.add(g, chart)
+    editing.link(g, weir.id, "Mill", chart.id, "series_1")
+
+    outlets = [["Farm", 40], ["Mill", 40], ["Lake", 40]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}, rows) == removed
+    assert inputs(g, chart) == {"series_1": ("Weir", "Mill")}
+    assert result(g, x) == expected
 
 
 def test_an_open_input_takes_part_in_the_next_edit():
@@ -782,7 +953,7 @@ def test_an_open_input_takes_part_in_the_next_edit():
 def test_an_input_that_an_edit_left_open_stays_so_after_the_next(values):
     """What is called Town now is not the outlet that X was linked to."""
     g, weir, x = weir_model("Weir.Town")
-    editing.set_parameters(g, weir.id, {"outlets": OTHER_TOWN})
+    editing.set_parameters(g, weir.id, {"outlets": OTHER_TOWN}, rows_of(OTHER_TOWN))
     assert editing.set_parameters(g, weir.id, values) == []
     assert x.formula == "Weir.Town" and inputs(g, x) == {} and result(g, x) == OPEN_TOWN
 
@@ -824,7 +995,7 @@ def test_an_open_input_that_becomes_one_with_a_linked_one(
     g, weir, x = weir_model(formula)
     unlink(g, x, unlinked)
     assert len(inputs(g, x)) == 1
-    assert editing.set_parameters(g, weir.id, {"outlets": after}) == removed
+    assert editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after)) == removed
     assert x.formula == new_formula and result(g, x) == expected
 
 
@@ -857,7 +1028,7 @@ def test_a_link_that_was_deleted_does_not_come_back_with_a_new_name(formula, new
 def test_a_link_that_was_deleted_stays_deleted(formula, values):
     g, weir, x = weir_model(formula)
     editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
-    assert editing.set_parameters(g, weir.id, values) == []
+    assert editing.set_parameters(g, weir.id, values, rows_of(values.get("outlets"))) == []
     assert inputs(g, x) == {}
 
 
@@ -909,7 +1080,8 @@ def test_inputs_that_get_one_name_but_named_two_outlets(formula, port, source, a
     g, weir, x = weir_model(formula)
     unlink(g, x, port)
     editing.link(g, weir.id, source, x.id, port)
-    assert editing.set_parameters(g, weir.id, {"outlets": after}) == [f"Weir.{source} → X"] * 2
+    removed = editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after))
+    assert removed == [f"Weir.{source} → X"] * 2
     assert result(g, x) == expected
 
 

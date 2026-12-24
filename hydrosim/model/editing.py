@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
@@ -113,16 +113,27 @@ def describe(graph: ModelGraph, element_id: str, description: str) -> None:
     graph.get_element(element_id).description = description
 
 
-def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[str]:
+def set_parameters(
+    graph: ModelGraph, element_id: str, values: Mapping, rows: Sequence[int | None] | None = None
+) -> list[str]:
     """
     Change values of a FieldElement, and its links with them, if it has other inputs or
-    outputs then. An outlet with a new name keeps its links, and formulas follow.
+    outputs then.
+
+    `rows` tells which outlet is which: for each row of the new table of outlets the number
+    of the present row that it was, or None for one that was added. An outlet whose row is
+    still there keeps its links, whatever changed in it, and formulas follow a new name.
+    One whose row is gone loses them, also if an added row has its name. Without `rows` the
+    names decide, see _rows_by_name().
+
     A formula goes on reading the same output, or none: if the name of the element alone
     now stands for another output, the one that it stood for is written into the formula,
     and an input that loses its link stays open. An open input is linked only if it named
     nothing before and names an output that is added now, not one with a new name.
+
     Returns the links that were removed, worded as in refresh_links().
-    Raises EditError, and changes nothing, if the element could not be used with them.
+    Raises EditError if the element could not be used with the values, and ValueError for
+    `rows` that do not fit the tables. Nothing is changed then.
     """
     element = graph.get_element(element_id)
     changed = copy.deepcopy(element)
@@ -130,21 +141,26 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
     errors = changed.validate()
     if errors:
         raise EditError(errors[0].message)
+    old_table, new_table = _outlet_table(element), _outlet_table(changed)
+    if rows is None:
+        rows = _rows_by_name(old_table, new_table)
+    else:
+        _check_rows(rows, old_table, new_table)
     # Compared as text, or True would pass for 1
-    if repr(changed.parameters()) == repr(element.parameters()):
+    if (repr(changed.parameters()) == repr(element.parameters())
+            and list(rows) == list(range(len(old_table)))):
         return []
 
-    renamed = _renamed_ports(element, changed)
-    main = main_output(element)
+    names   = _names_after(old_table, new_table, rows)
+    renamed = {old: new for old, new in names.items() if new not in (None, old)}
+
+    main, new_main = main_output(element), main_output(changed)
     # (Only a damaged table has an outlet with a name that cannot be written in a formula)
-    if renamed.get(main, main) != main_output(changed) and not spelling_problem(main or ""):
+    if (new_main is None or names.get(main, main) != new_main) and not spelling_problem(main or ""):
         graph.write_main_output(element_id, main)
 
-    # An outlet that is gone can leave its name to another one, but not its links
-    passed_on = set(renamed.values()) - set(renamed)
-
     def is_gone(port: str, ports: Mapping) -> bool:
-        return port in passed_on or renamed.get(port, port) not in ports
+        return names.get(port, port) not in ports
 
     # Two inputs of a formula can get the same name, and are one input then: "Weir.Town +
     # Weir.Farm", if Town is removed and Farm is called Town. It is linked only if they
@@ -304,24 +320,67 @@ def _remove_link(graph: ModelGraph, conn: Connection) -> str:
     return text
 
 
-def _renamed_ports(old: FieldElement, new: FieldElement) -> dict[str, str]:
+def _outlet_table(element: FieldElement) -> list:
+    """Its rows, which can be anything in a damaged table. [] for an element without outlets."""
+    table = getattr(element, element.OUTLETS) if element.OUTLETS else []
+    return table if isinstance(table, list) else []
+
+
+def _outlet_name(row: object) -> str:
+    """The name in a row of the table of outlets, or "" if a damaged row has none."""
+    return row[0] if isinstance(row, list) and row and isinstance(row[0], str) else ""
+
+
+def _check_rows(rows: Sequence[int | None], old_table: list, new_table: list) -> None:
+    """Raise ValueError if `rows` cannot tell which row of the old table each new one was."""
+    old = [n for n in rows if n is not None]
+    if (len(rows) != len(new_table) or any(n not in range(len(old_table)) for n in old)
+            or len(set(old)) != len(old)):
+        raise ValueError(
+            f"{rows} does not fit {len(old_table)} old and {len(new_table)} new rows")
+
+
+def _rows_by_name(old_table: list, new_table: list) -> list[int | None]:
     """
-    The inputs and outputs of the outlets that have another name in `new`, as
-    {old name: new name}. An outlet is renamed if the table has as many rows as before
-    and only the name in its row changed. `old` can have a damaged table.
+    For each new row the number of the old row that it was, or None for an added one, as
+    far as the names tell. An outlet that keeps its name, in any spelling of case, is the
+    same one, wherever its row is now. One with a new name is a renamed one only if the
+    table has as many rows as before, the row at its place had the same other values, and
+    the name there is gone from the table.
     """
-    table = next((f for f in old.FIELDS if f.key == old.OUTLETS), None)
-    if table is None or table.wrong_kind(getattr(old, table.key)):
-        return {}
-    old_rows, new_rows = getattr(old, table.key), getattr(new, table.key)
-    if len(old_rows) != len(new_rows):
-        return {}
-    ports = {}
-    for (old_name, *old_rest), (new_name, *new_rest) in zip(old_rows, new_rows):
-        if old_name != new_name and old_rest == new_rest:
-            ports[old_name] = new_name
-            ports[old_name + DEMAND] = new_name + DEMAND
-    return ports
+    old_names = [_outlet_name(row) for row in old_table]
+    new_names = [_outlet_name(row) for row in new_table]
+    lower_old = [name.lower() for name in old_names]
+    lower_new = [name.lower() for name in new_names]
+
+    def old_row(n: int) -> int | None:
+        if new_names[n] in old_names:       # a damaged table can have "Town" and "town"
+            return old_names.index(new_names[n])
+        if lower_new[n] in lower_old:
+            return lower_old.index(lower_new[n])
+        is_renamed = (len(old_table) == len(new_table)
+                      and old_names[n] and lower_old[n] not in lower_new
+                      and old_table[n][1:] == new_table[n][1:])
+        return n if is_renamed else None
+
+    return [old_row(n) for n in range(len(new_table))]
+
+
+def _names_after(
+    old_table: list, new_table: list, rows: Sequence[int | None]
+) -> dict[str, str | None]:
+    """
+    The name that each input and output of an outlet has after a change of the table, as
+    {old name: new name, or None if the outlet is gone}. `rows` as in set_parameters().
+    """
+    names: dict[str, str | None] = {}
+    for n, row in enumerate(old_table):
+        old = _outlet_name(row)
+        if old:
+            new = _outlet_name(new_table[rows.index(n)]) if n in rows else None
+            names.setdefault(old, new)
+            names.setdefault(old + DEMAND, new and new + DEMAND)
+    return names
 
 
 def _links_to_keep(

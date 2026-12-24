@@ -70,6 +70,21 @@ class FieldForm(QWidget):
         errors = element.validate()
         return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
 
+    def outlet_rows(self) -> list[int | None] | None:
+        """
+        For each row of the table of outlets the number of the row of the element that it
+        was, or None for one that the user added, as editing.set_parameters() takes them.
+        None for an element without outlets.
+        """
+        outlets = self._editors.get(self._element.OUTLETS)
+        return outlets.old_rows() if outlets else None
+
+    def was_applied(self) -> None:
+        """To call if the form stays open after the element got its values."""
+        outlets = self._editors.get(self._element.OUTLETS)
+        if outlets:
+            outlets.forget_old_rows()
+
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _changed_element(self) -> FieldElement:
@@ -178,7 +193,7 @@ class FieldDialog(BaseElementDialog):
         editing.rename(self.graph, self.element.id, self._name)
         editing.describe(self.graph, self.element.id, self._description)
         self.removed_links = editing.set_parameters(
-            self.graph, self.element.id, self._form.values())
+            self.graph, self.element.id, self._form.values(), self._form.outlet_rows())
 
 
 # ── One value ─────────────────────────────────────────────────────────────────
@@ -331,6 +346,7 @@ class _TableEditor(QWidget):
         rows  = value if isinstance(value, list) else []
         count = len(field.row_labels) or len(rows)
         self._rows = [self._whole(rows[r] if r < len(rows) else None) for r in range(count)]
+        self._old_rows: list[int | None] = list(range(count))
 
         # Row, column and old value of the cell that is being typed in
         self._before: tuple[int, int, object] | None = None
@@ -363,6 +379,14 @@ class _TableEditor(QWidget):
     def show_headings(self, columns: tuple[Field, ...]) -> None:
         """Put the labels of these columns above the present ones."""
         self._table.show_headings(columns)
+
+    def old_rows(self) -> list[int | None]:
+        """For each row the number that it had at first, or None if it was added."""
+        return list(self._old_rows)
+
+    def forget_old_rows(self) -> None:
+        """The present rows are the first ones from now on."""
+        self._old_rows = list(range(len(self._rows)))
 
     def _whole(self, row: object) -> list:
         """A row with a value for every column, None where it has none."""
@@ -415,12 +439,13 @@ class _TableEditor(QWidget):
 
     def _add_row(self) -> None:
         self._rows.append([column.stored(column.default) for column in self._field.columns])
+        self._old_rows.append(None)
         self._show_rows(current=len(self._rows) - 1)
         self._store(self._rows)
 
     def _remove_row(self) -> None:
         row = self._table.currentRow()
-        del self._rows[row]
+        del self._rows[row], self._old_rows[row]
         self._show_rows(current=min(row, len(self._rows) - 1))
         self._store(self._rows)
 

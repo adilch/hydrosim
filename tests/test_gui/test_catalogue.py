@@ -37,6 +37,7 @@ from tests.test_elements.test_field_element import EMPTY_CELLS, ODD_VALUES, Reac
 from tests.test_gui.conftest import (
     LEFT, WITHOUT_A_CHANGE, assert_in_step, edit, element, in_dialog, item, place, press, state,
 )
+from tests.test_gui.test_editing import sources
 from tests.test_gui.test_undo import list_entry, results, undo
 
 ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
@@ -321,6 +322,125 @@ def test_an_outlet_in_the_window(window, qtbot, boxes):
     undo(window, qtbot)
     undo(window, qtbot)
     assert state(window) == before
+    assert_in_step(window)
+
+
+def remove_row(qtbot, dialog, row):
+    dialog.findChild(QTableWidget).setCurrentCell(row, 0)
+    qtbot.mouseClick(button(dialog, "Remove row"), LEFT)
+
+
+def add_row(qtbot, dialog, *texts):
+    qtbot.mouseClick(button(dialog, "Add row"), LEFT)
+    type_over(qtbot, dialog, dialog.findChild(QTableWidget).rowCount() - 1, *texts)
+
+
+def type_over(qtbot, dialog, row, *texts):
+    """Type in the cells of a row with the keyboard, from the left."""
+    table = dialog.findChild(QTableWidget)
+    for column, text in enumerate(texts):
+        cell = open_cell(qtbot, table, row, column)
+        type_into(qtbot, cell, text)
+        qtbot.keyClick(cell, Qt.Key.Key_Return)
+        # Qt puts the text into the table a moment after the key
+        qtbot.waitUntil(lambda: table.item(row, column).text() == text and table.hasFocus())
+        assert dialog.isVisible()
+
+
+def lake_for_town(qtbot, dialog):
+    remove_row(qtbot, dialog, 0)
+    add_row(qtbot, dialog, "Lake", "40")
+
+
+def farm_is_called_town(qtbot, dialog):
+    remove_row(qtbot, dialog, 0)
+    type_over(qtbot, dialog, 0, "Town")
+
+
+def typed_over(qtbot, dialog):
+    type_over(qtbot, dialog, 0, "Lake", "30")
+    type_over(qtbot, dialog, 1, "Town")
+
+
+def names_swapped(qtbot, dialog):
+    type_over(qtbot, dialog, 2, "Other")        # or two rows would have one name
+    type_over(qtbot, dialog, 1, "Mill")
+    type_over(qtbot, dialog, 2, "Farm")
+
+
+def another_town(qtbot, dialog):
+    remove_row(qtbot, dialog, 0)
+    add_row(qtbot, dialog, "Town", "40")
+
+
+def last_row_again(qtbot, dialog):
+    remove_row(qtbot, dialog, 2)
+    add_row(qtbot, dialog, "Mill", "40")
+
+
+def there_and_back(qtbot, dialog):
+    type_over(qtbot, dialog, 0, "Lake", "7")
+    add_row(qtbot, dialog, "Mill_2", "5")
+    remove_row(qtbot, dialog, 3)
+    type_over(qtbot, dialog, 0, "Town", "40")
+
+
+TOWN_IS_GONE = ["Weir.Town → Chart", "Weir.Town → X"]
+
+
+@pytest.mark.parametrize("change, table, formulas, series, removed", [
+    (lake_for_town, [["Farm", 40], ["Mill", 40], ["Lake", 40]],
+     ["Weir.Town", "Weir.Farm - Weir.Mill"], ["Farm", "Mill"], TOWN_IS_GONE),
+    (farm_is_called_town, [["Town", 40], ["Mill", 40]],
+     ["Weir.Town", "Weir.Town - Weir.Mill"], ["Town", "Mill"], TOWN_IS_GONE),
+    (typed_over, [["Lake", 30], ["Town", 40], ["Mill", 40]],
+     ["Weir", "Weir.Town - Weir.Mill"], ["Lake", "Town", "Mill"], []),
+    (names_swapped, [["Town", 40], ["Mill", 40], ["Farm", 40]],
+     ["Weir", "Weir.Mill - Weir.Farm"], ["Town", "Mill", "Farm"], []),
+    (another_town, [["Farm", 40], ["Mill", 40], ["Town", 40]],
+     ["Weir.Town", "Weir.Farm - Weir.Mill"], ["Farm", "Mill"], TOWN_IS_GONE),
+    (last_row_again, [["Town", 40], ["Farm", 40], ["Mill", 40]],
+     ["Weir", "Weir.Farm - Weir.Mill"], ["Town", "Farm"], ["Weir.Mill → Chart", "Weir.Mill → Y"]),
+    (there_and_back, [["Town", 40], ["Farm", 40], ["Mill", 40]],
+     ["Weir", "Weir.Farm - Weir.Mill"], ["Town", "Farm", "Mill"], []),
+])
+def test_outlets_are_told_apart_by_their_rows(
+        window, qtbot, boxes, change, table, formulas, series, removed):
+    """Three outlets of 40 each. X reads the first by the name of the Splitter, Y the others."""
+    weir = Splitter("Weir", mode="amount", outlets=[["Town", 40], ["Farm", 40], ["Mill", 40]])
+    feed, chart = Constant("Feed", 100.0), TimeHistoryResult("Chart")
+    x, y = Expression("X", "Weir"), Expression("Y", "Weir.Farm - Weir.Mill")
+    for n, new in enumerate((feed, weir, chart, x, y)):
+        new.position = (260 * n, 0)
+        editing.add(window._graph, new)
+    editing.link(window._graph, feed.id, "value", weir.id, "inflow")
+    for n, output in enumerate(("Town", "Farm", "Mill"), 1):
+        editing.link(window._graph, weir.id, output, chart.id, f"series_{n}")
+    window._after_edit()
+    before = state(window)
+
+    boxes.replies = [OK] * bool(removed)
+    edit(window, "Weir", lambda dialog: change(qtbot, dialog))
+    assert element(window, "Weir").outlets == table
+    assert [element(window, name).formula for name in ("X", "Y")] == formulas
+    assert sources(window, "Chart") == {
+        f"series_{n}": f"Weir.{output}" for n, output in enumerate(series, 1)}
+    # What is still linked in a formula is what it names
+    linked = {**sources(window, "X"), **sources(window, "Y")}
+    assert all(name in (source, "Weir") for name, source in linked.items())
+    lost = {text.partition(" → ")[0] for text in removed}
+    assert (sources(window, "X") == {}) == ("Weir.Town" in lost)
+    assert len(sources(window, "Y")) == 2 - ("Weir.Mill" in lost)
+    assert [title for title, _ in boxes.shown] == ["Links removed"] * bool(removed)
+    if removed:
+        assert sorted(boxes.shown[0][1].splitlines()[1:-1]) == removed
+    assert_in_step(window)
+
+    if change is not there_and_back:
+        assert state(window) != before
+        undo(window, qtbot)             # one step for all of it
+    assert state(window) == before
+    assert sources(window, "X") == {"Weir": "Weir.Town"} and len(sources(window, "Chart")) == 3
     assert_in_step(window)
 
 
@@ -906,6 +1026,60 @@ def test_rows_of_a_table(form, qtbot):
     assert form.values()["users"] == [] and not remove.isEnabled()
     qtbot.mouseClick(add, LEFT)
     assert cells(users) == [["", "1", "0"]]
+
+
+def test_the_form_says_which_row_was_which(qtbot):
+    """A form that stays open starts anew after every edit that was applied."""
+    graph, weir, x = ModelGraph(), Splitter("Weir"), Expression("X", "Weir.Farm")
+    weir.set_parameters({"outlets": [["Town", 0.1], ["Farm", 0.1], ["Mill", 0.1]]})
+    for new in (weir, x):
+        editing.add(graph, new)
+    form = FieldForm(weir)
+    qtbot.addWidget(form)
+    outlets = form._editors["outlets"]
+
+    def apply():
+        removed = editing.set_parameters(graph, weir.id, form.values(), form.outlet_rows())
+        form.was_applied()
+        return removed
+
+    def remove(row):
+        outlets.findChild(QTableWidget).setCurrentCell(row, 0)
+        qtbot.mouseClick(button(outlets, "Remove row"), LEFT)
+
+    assert form.outlet_rows() == [0, 1, 2]
+    remove(0)
+    qtbot.mouseClick(button(outlets, "Add row"), LEFT)
+    assert form.outlet_rows() == [1, 2, None]
+    set_cell(outlets, 2, 0, "Town")
+    set_cell(outlets, 0, 0, "Lake")
+    assert form.outlet_rows() == [1, 2, None]
+    assert apply() == [] and x.formula == "Weir.Lake"
+    assert form.outlet_rows() == [0, 1, 2]
+
+    set_cell(outlets, 0, 0, "Farm")             # its first name again
+    assert apply() == [] and x.formula == "Weir.Farm"
+    remove(1)
+    assert form.outlet_rows() == [0, 2] and apply() == []
+    remove(0)
+    set_cell(outlets, 0, 0, "Farm")
+    assert apply() == ["Weir.Farm → X"] and form.values()["outlets"] == [["Farm", 0]]
+
+
+def test_a_form_without_outlets_has_no_rows_to_tell(qtbot, form):
+    assert form.outlet_rows() is None
+    form.was_applied()
+    assert form.values() == Sample("S").parameters()
+
+
+def test_the_rows_of_a_damaged_table_of_outlets(qtbot):
+    form = FieldForm(Splitter("Weir", outlets=[["Town"], "abc", [None, 1]]))
+    qtbot.addWidget(form)
+    assert form.outlet_rows() == [0, 1, 2]
+    for damaged in (None, "abc", 5):
+        form = FieldForm(Splitter("Weir", outlets=damaged))
+        qtbot.addWidget(form)
+        assert form.outlet_rows() == []
 
 
 @pytest.mark.parametrize("column, text, problem", [
