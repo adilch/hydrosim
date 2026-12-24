@@ -97,13 +97,107 @@ def spelling_problem(name: str) -> str:
     return ""
 
 
+# ── Why a formula cannot be read ──────────────────────────────────────────────
+
+_TOO_COMPLEX   = "The formula is too long or too deeply nested"
+_BAD_CHARACTER = "The formula has a character that cannot be used"
+
+_COMMENT    = re.compile(r"#[^\r\n]*")
+_NEW_LINE   = re.compile(r"\r\n?|\n")
+_NEVER_USED = re.compile(r"[^\w\s.,()+\-*/%<>=!\\]")     # such as "$", "[" and quotes
+_LONE_EQUAL = re.compile(r"(?<![=!<>])=(?![=<>])")
+# At the end of a formula: a sign, a word, an open bracket, or a dot as in "Dam."
+_NEEDS_MORE = re.compile(
+    r"(?:\*\*|//|[<>=!]=|[-+*/%<>(,]|\b(?:and|or|not|if|else)|(?<![\w.])[^\W\d]\w*\.)\Z")
+
+_MOST_SHOWN = 30        # characters of a formula that a message repeats
+
+
+def _unreadable(formula: str, error: SyntaxError) -> str:
+    """
+    In plain words why Python cannot read a formula: what is missing, or from where on it
+    cannot be read. The words of Python are for programmers, and its place is wrong for a
+    formula that is not finished.
+    """
+    if "too many nested" in error.msg or "Exceeds the limit" in error.msg:   # of digits
+        return _TOO_COMPLEX
+    if error.lineno is None:
+        return _BAD_CHARACTER
+    if isinstance(error, IndentationError) and formula[0].isspace():
+        return "The formula must not begin with a space"
+
+    text  = _COMMENT.sub(lambda comment: " " * len(comment.group()), formula)
+    start = _index(text, error.lineno, error.offset)
+    never_used = _NEVER_USED.search(text)
+    if never_used:
+        start = min(start, never_used.start())
+    else:
+        missing = _what_is_missing(text)
+        if missing:
+            return missing
+        if "expected 'else'" in error.msg:
+            return 'After "if" an "else" is missing'
+        if "forgot a comma" in error.msg:
+            piece = _shown(text[start:_index(text, error.end_lineno, error.end_offset)])
+            return f'Something is missing in "{piece}", such as a comma or a sign'
+
+    if text[:start].endswith("\\"):     # Python stops after the first sign of "\ 2"
+        start -= 1
+    start = len(text) - len(text[start:].lstrip(" \t\r\n"))
+    for new_line in _NEW_LINE.finditer(text, 0, start):
+        before, after = text[:new_line.start()], text[new_line.end():]
+        is_inside = before.count("(") > before.count(")") or before.endswith("\\")
+        if before.strip() and after.strip() and not is_inside:
+            return f'The new line before "{_shown(after)}" is only possible inside brackets'
+
+    if text[start:start + 1].isalnum():     # and within "12abc"
+        while start and (text[start - 1].isalnum() or text[start - 1] in "_."):
+            start -= 1
+    rest = text[start:]
+    if not rest.strip():
+        return "The formula is not finished" if not rest else _BAD_CHARACTER
+    if rest[0].isspace() or not rest[0].isprintable():
+        return (f'There is a character that cannot be seen before "{_shown(rest[1:])}". '
+                "Put a space in its place")
+    return f'The formula cannot be read from "{_shown(rest)}" on'
+
+
+def _what_is_missing(text: str) -> str:
+    """A bracket, or what comes after the last sign. "" if it is neither."""
+    if _LONE_EQUAL.search(text):
+        return 'To compare, write "==" and not "="'
+    still_open = 0
+    for n, sign in enumerate(text):
+        still_open += (sign == "(") - (sign == ")")
+        if still_open < 0:
+            before = _shown(text[:n], of_end=True)
+            place  = f'The closing bracket after "{before}"' if before else "The first closing bracket"
+            return f"{place} has no opening bracket"
+    last = _NEEDS_MORE.search(text.rstrip())
+    if last:
+        return f'The formula is not finished: something is missing after "{last.group()}"'
+    return 'A closing bracket ")" is missing' if still_open else ""
+
+
+def _index(text: str, line: int, column: int) -> int:
+    """Where a place is that Python gives by line and column. It has column 0 for the end."""
+    lines = [0, *(new_line.end() for new_line in _NEW_LINE.finditer(text))]
+    return lines[line - 1] + column - 1 if column > 0 else len(text)
+
+
+def _shown(text: str, of_end: bool = False) -> str:
+    """A piece of a formula in one line, shortened to its beginning or its end."""
+    text = " ".join(text.split())
+    if len(text) <= _MOST_SHOWN:
+        return text
+    return f"…{text[-_MOST_SHOWN:]}" if of_end else f"{text[:_MOST_SHOWN]}…"
+
+
 # ── Checking and compiling ────────────────────────────────────────────────────
 
 # Far more than anybody types. A formula of this length is still checked, calculated, and shown
 # with its colours after each key, in a fraction of a second. The box of the formula takes longest.
 MOST_CHARACTERS = 10_000
-
-_TOO_COMPLEX = "The formula is too long or too deeply nested"
 
 
 def _problems(tree: ast.AST) -> list[str]:
@@ -195,11 +289,11 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
                     value[:] = [_rewritten(item) for item in value]
         return compile(tree, "<formula>", "eval"), []
     except SyntaxError as exc:
-        return None, [f"Syntax error: {exc.msg} at position {exc.offset}"]
+        return None, [_unreadable(formula, exc)]
     except (RecursionError, MemoryError):
         return None, [_TOO_COMPLEX]
-    except ValueError as exc:
-        return None, [f"Syntax error: {exc}"]
+    except ValueError:
+        return None, [_BAD_CHARACTER]
 
 
 def _reference_nodes(formula: str) -> list[ast.Name | ast.Attribute]:

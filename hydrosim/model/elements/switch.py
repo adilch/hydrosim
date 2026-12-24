@@ -8,11 +8,10 @@ from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, number_text
 
-# A store that gets to 80 in 365 equal steps ends 2e-13 below it, and one that gets there in
-# 8760 steps 4e-12, because a computer rounds every number. This part of the higher of the
-# two levels is far more than that, and far less than anybody can measure. If both are 0, as
-# for a store that gets empty, it is this part of the highest level so far.
-_HAIR = 1e-9
+# A store that gets to 80 in 365 equal steps ends 2e-13 below it, because a computer rounds
+# every number. In 87,600 steps this gets to 6e-12 of the highest level that the store had,
+# however low the level is that it falls to.
+_HAIR = 1e-11
 
 
 class Switch(FieldElement):
@@ -31,7 +30,10 @@ class Switch(FieldElement):
         Field("on_at", "On at", "number", 1, help="The level at which it turns on."),
         Field("off_at", "Off at", "number", 0, help="It stays on until the level has passed this one."),
         Field("on_at_start", "On at the start", "yes_no", False, help=(
-            "Counts if the level is between the two at the start of the run.")),
+            "Tick this if it was on before the run. It then stays on until the level has passed "
+            "Off at, and this is not counted as a start. Without the tick it is off before the "
+            "run. If the level is already at On at, it turns on in the first step, which counts "
+            "as a start.")),
     )
 
     def _define_ports(self) -> None:
@@ -77,8 +79,10 @@ class Switch(FieldElement):
             return so_far.is_on
         # Everything the other way round for one that turns on below a level
         side = 1 if self.turns_on == "above" else -1
-        hair = _HAIR * (max(abs(self.on_at), abs(self.off_at)) or so_far.highest)
         limit = self.off_at if so_far.is_on else self.on_at
+        hair  = _HAIR * max(abs(self.on_at), abs(self.off_at), so_far.highest)
+        if limit:
+            hair = min(hair, abs(limit) / 2)    # an empty store is below every level above 0
         return side * (level - limit) >= -hair
 
 

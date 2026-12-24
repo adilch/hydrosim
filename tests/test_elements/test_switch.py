@@ -38,6 +38,14 @@ def test_on_at_the_start_but_the_level_turns_it_off(turns_on, level):
         "on": [0, 1], "starts": [0, 1], "days_on": [0, 1], "first_on": [-1, 1]}
 
 
+@pytest.mark.parametrize("on_at_start, starts", [(True, [0, 0]), (False, [1, 1])])
+def test_a_level_that_is_already_there_at_the_start(on_at_start, starts):
+    """It is on in both cases, but a pump that ran before the run did not start in it."""
+    switch = Switch("P", on_at=80, off_at=40, on_at_start=on_at_start)
+    assert run_element(switch, {"level": [90, 60]}) == {
+        "on": [1, 1], "starts": starts, "days_on": [1, 2], "first_on": [0, 0]}
+
+
 @pytest.mark.parametrize("turns_on, expected", [("above", [0, 1, 1, 0]), ("below", [1, 1, 0, 1])])
 def test_equal_levels(turns_on, expected):
     switch = Switch("P", turns_on=turns_on, on_at=50, off_at=50)
@@ -120,6 +128,25 @@ def test_a_little_water_is_not_an_empty_store():
     out = run_element(switch, {"level": [100, 0.000001, 0, 0.000001]})
     assert out["on"] == [0, 0, 1, 0]
     assert compute_steps(switch, {"level": [float("inf"), 5.0, 0.0]})["on"] == [0, 0, 1]
+
+
+@pytest.mark.parametrize("part", [1e-5, 1e-6, 1e-9, 1e-11])
+@pytest.mark.parametrize("steps", [365, 1000, 8760])
+def test_a_low_level_in_a_large_store(part, steps):
+    """The storage is rounded to a part of what there was, and not of the level that it falls to."""
+    low = 1e6 * part
+    assert fill(1e6, low, steps, turns_on="below", on_at=low, off_at=2 * low) == [steps]
+
+
+@pytest.mark.parametrize("levels, storage, expected", [
+    (dict(turns_on="below", on_at=0.001, off_at=1e9), [5e8, 0.9, 0.01, 0.001], [0, 0, 0, 1]),
+    (dict(on_at=1e6, off_at=0.001), [1e6, 10, 0.001, 0], [1, 1, 1, 0]),
+    (dict(on_at=1e6, off_at=0.001), [1e9, 10, 0], [1, 1, 0]),
+    (dict(on_at=50, off_at=0.001), [1e9, 0], [1, 0]),
+])
+def test_levels_far_apart(levels, storage, expected):
+    """A tiny level is still one: an empty store is below it, and 0.9 is not at 0.001."""
+    assert run_element(Switch("P", **levels), {"level": storage})["on"] == expected
 
 
 def test_a_level_that_is_really_below():

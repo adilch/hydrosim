@@ -1,7 +1,9 @@
 """Tests for ExpressionParser."""
 import pytest
 from hydrosim.engine.parser import ExpressionParser
+from hydrosim.model import editing
 from hydrosim.model.base import ExpressionEvaluationError
+from hydrosim.model.graph import ModelGraph
 
 
 # ── evaluate ─────────────────────────────────────────────────────────────────
@@ -401,3 +403,92 @@ def test_a_root_of_a_number_below_0(formula):
 def test_a_root_that_does_no_harm(formula, expected):
     """As always: if_() works out both of its values, and gives the right one."""
     assert value_of(formula, a=-8.0) == pytest.approx(expected)
+
+
+# ── plain words for what cannot be read ───────────────────────────────────────
+
+@pytest.mark.parametrize("formula, message", [
+    # Not finished
+    ("Rain >", 'The formula is not finished: something is missing after ">"'),
+    ("Rain * ", 'The formula is not finished: something is missing after "*"'),
+    ("Rain **", 'The formula is not finished: something is missing after "**"'),
+    ("Rain ==", 'The formula is not finished: something is missing after "=="'),
+    ("Rain > 0 and", 'The formula is not finished: something is missing after "and"'),
+    ("not", 'The formula is not finished: something is missing after "not"'),
+    ("-", 'The formula is not finished: something is missing after "-"'),
+    ("Dam.", 'The formula is not finished: something is missing after "Dam."'),
+    ("(Rain + ", 'The formula is not finished: something is missing after "+"'),
+    ("max(Rain, ", 'The formula is not finished: something is missing after ","'),
+    ("max(", 'The formula is not finished: something is missing after "("'),
+    ("Rain + # per day", 'The formula is not finished: something is missing after "+"'),
+    ("Rain if Dam > 3", 'After "if" an "else" is missing'),
+    ("Rain if Dam else", 'The formula is not finished: something is missing after "else"'),
+    # Brackets
+    ("max(1, 2", 'A closing bracket ")" is missing'),
+    ("(Rain + 3.", 'A closing bracket ")" is missing'),
+    ("2 * ((Rain + Band)", 'A closing bracket ")" is missing'),
+    ("Rain + 2)", 'The closing bracket after "Rain + 2" has no opening bracket'),
+    ("(Rain + 2)) * 3 + (1", 'The closing bracket after "(Rain + 2)" has no opening bracket'),
+    (")", "The first closing bracket has no opening bracket"),
+    # Elsewhere, with the place
+    ("Rain * * 0.3", 'The formula cannot be read from "* 0.3" on'),
+    ("Rain 0.3", 'The formula cannot be read from "0.3" on'),
+    ("2x + 1", 'The formula cannot be read from "2x + 1" on'),
+    ("12abc", 'The formula cannot be read from "12abc" on'),
+    ("Dam. + 3", 'The formula cannot be read from "+ 3" on'),
+    ("(Rain +)", 'The formula cannot be read from ")" on'),
+    ("5 × Rain", 'The formula cannot be read from "× Rain" on'),
+    ("Rain && Dam", 'The formula cannot be read from "&& Dam" on'),
+    ("Rain * [3)", 'The formula cannot be read from "[3)" on'),
+    ("'Rain", """The formula cannot be read from "'Rain" on"""),
+    ("Zufluß * * 2", 'The formula cannot be read from "* 2" on'),
+    ("(Rain\n + * 3)", 'The formula cannot be read from "* 3)" on'),
+    ("Rain 0.3" + " + 1" * 20, 'The formula cannot be read from "0.3 + 1 + 1 + 1 + 1 + 1 + 1 + …" on'),
+    ("max(Rain Dam)", 'Something is missing in "Rain Dam", such as a comma or a sign'),
+    ("if_(Rain = 3, 1, 0)", 'To compare, write "==" and not "="'),
+    ("Rain = 3", 'To compare, write "==" and not "="'),
+    ("Rain\u00a0* 2", 'There is a character that cannot be seen before "* 2". Put a space in its place'),
+    ("Rain\n+ 3", 'The new line before "+ 3" is only possible inside brackets'),
+    ("Rain +\r\n3", 'The new line before "3" is only possible inside brackets'),
+    ("Rain * * 3\n+ 2", 'The formula cannot be read from "* 3 + 2" on'),
+    ("Rain +  # per day\n3", 'The new line before "3" is only possible inside brackets'),
+    ("# per day\n $", 'The formula cannot be read from "$" on'),
+    ("lambda", "The formula is not finished"),
+    ("  Rain", "The formula must not begin with a space"),
+    ("Rain\0", "The formula has a character that cannot be used"),
+    ("Rain\ud800", "The formula has a character that cannot be used"),
+    ("Rain \\ 2", 'The formula cannot be read from "\\ 2" on'),
+    ("1" * 5000, "The formula is too long or too deeply nested"),
+    ("(" * 300 + "1" + ")" * 300, "The formula is too long or too deeply nested"),
+])
+def test_what_cannot_be_read_is_said_in_plain_words(formula, message):
+    assert ExpressionParser.validate_syntax(formula) == [message]
+    with pytest.raises(ExpressionEvaluationError) as caught:
+        ExpressionParser(formula, {})
+    assert str(caught.value) == message
+
+
+@pytest.mark.filterwarnings("ignore::SyntaxWarning")     # Python's own, about "3x"
+def test_every_unfinished_formula_gets_plain_words():
+    """Whatever is cut off or typed twice."""
+    whole = "if_(Rain > 2.5 and not Dam.storage <= 3, max(Rain, 1e3) ** 2, -Dam % 4) if t == 3 else (Rain + 1) / 2"
+    texts = [whole[:n] for n in range(1, len(whole))]
+    texts += [whole[:n] + sign + whole[n:] for n in range(1, len(whole)) for sign in "*(),. =3x$é'\\\n"]
+    refused = [text for text in texts if ExpressionParser.validate_syntax(text)]
+    assert len(refused) > 700
+    for text in refused:
+        (message, *_) = ExpressionParser.validate_syntax(text)
+        assert not {"syntax", "invalid", "position", "literal", "expression"} & set(message.lower().split())
+        assert "  " not in message and '""' not in message
+
+
+def test_all_places_say_the_same():
+    from hydrosim.model.elements import Expression, Selector
+    graph, message = ModelGraph(), 'The formula is not finished: something is missing after ">"'
+    (error,) = Expression("X", "Rain >").validate()
+    assert error.message == f"'X': {message}"
+    (error,) = Selector("Pick", cases=[["Rain >", "1"]], otherwise="0").validate()
+    assert error.message == f"'Pick': Cases, row 1, If: {message}"
+    reader = Expression("X", "1")
+    editing.add(graph, reader)
+    assert editing.formula_problem(graph, reader.id, "Rain >") == message

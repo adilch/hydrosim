@@ -105,7 +105,8 @@ class FieldElement(ElementBase):
     def check(self) -> list[str]:
         """
         What is wrong with the values taken together, as sentences without the name
-        of the element. Called only when each value is allowed by its field.
+        of the element. Called only when the value of each field that applies is allowed.
+        The values of the others were not checked, and can be anything.
         """
         return []
 
