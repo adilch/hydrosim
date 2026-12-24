@@ -1,6 +1,6 @@
 # HydroSim interface refresh: design
 
-Status: approved by the user on 2026-12-24. Stage 1 is being built.
+Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24.
 
 ![The Hawkesbury model in the proposed layout](2026-12-24-interface-refresh.png)
 

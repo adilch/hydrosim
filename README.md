@@ -70,6 +70,12 @@ Open it via **File → Open**, then press **F5** to run.
 
 ---
 
+## Changes in Results
+
+Models with stores can give slightly different results than with earlier versions. Every element now reads the stored amount of a store as it stood at the start of the timestep, whatever the order in which the elements are calculated. Before, it could depend on that order whether this was the amount before or after the step. In the Hawkesbury example, the last storage of `ShallowGroundwater` changes from 64.15 to 63.24.
+
+---
+
 ## Architecture
 
 Three strictly separated layers — the model and engine have **zero PyQt6 dependencies**:

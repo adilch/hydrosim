@@ -1065,7 +1065,7 @@ Each element type has a dedicated property dialog that opens on double-click. Al
 
 - Name field: validated as unique within model (no spaces, alphanumeric + underscore)
 - OK button applies changes; Cancel discards
-- Live validation: errors shown inline, OK button disabled if any validation errors
+- Live validation: errors shown inline, OK button disabled if any validation errors. A formula that was not changed is an exception: its problem is shown, but OK stays available for the other fields
 
 ### 12.1 Constant Dialog
 
@@ -1214,7 +1214,7 @@ The TimeHistoryResult viewer opens as a separate floating window (not a dialog) 
 - Run Simulation (F5 or Ctrl+R)
 - Stop Simulation (Escape, only active while running)
 - ─────
-- Clear Results
+- Clear Results (not active while running)
 
 **View menu:**
 - Zoom In (Ctrl+=)
@@ -1376,7 +1376,7 @@ Errors occurring during simulation (caught per-timestep):
 |---|---|
 | File not found | Show dialog: "File not found: {path}" |
 | Invalid JSON | Show dialog: "Could not open file — file may be corrupted" |
-| Unsupported version | Show dialog: "File was created by a newer version of HydroSim" |
+| Unsupported version | Show dialog: "The file was saved by a newer version of HydroSim". It is not opened |
 | Permission denied | Show dialog: "Could not save — permission denied" |
 
 ### 16.4 Unsaved Changes
