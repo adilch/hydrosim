@@ -2,11 +2,15 @@
 import pytest
 
 from hydrosim.model import editing
-from hydrosim.model.base import Connection
-from hydrosim.model.elements.constant   import Constant
-from hydrosim.model.elements.expression import Expression
-from hydrosim.model.elements.waterstore import WaterStore
+from hydrosim.model.base import Connection, SimulationSettings
+from hydrosim.model.elements.constant    import Constant
+from hydrosim.model.elements.expression  import Expression
+from hydrosim.model.elements.reservoir   import Reservoir
+from hydrosim.model.elements.timehistory import TimeHistoryResult
+from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
+from tests.test_model.test_examples import EXAMPLES
 
 
 def model(**formulas):
@@ -38,6 +42,33 @@ def _sources(g, element):
 
 def _link_ports(g, element):
     return {c.to_port_name for c in g.get_connections_to(element.id)}
+
+
+def inputs(g, x):
+    """{input: (source name, output)} for the linked inputs of x."""
+    return {c.to_port_name: (g.get_element(c.from_element_id).name, c.from_port_name)
+            for c in g.get_connections_to(x.id)}
+
+
+def by_name(g, name):
+    return g.get_element_by_name(name)
+
+
+def state(g):
+    """Everything about a model that an edit could change."""
+    settings = SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+    data = ModelSerialiser.to_dict(g, settings)
+    ports = {el.id: list(el.all_ports) for el in g.elements.values()}
+    return data["elements"], data["connections"], ports, set(g._nx_graph.edges)
+
+
+def refused(g, edit, *args):
+    """The message of an edit that must be refused and must change nothing."""
+    before = state(g)
+    with pytest.raises(editing.EditError) as caught:
+        edit(g, *args)
+    assert state(g) == before
+    return str(caught.value)
 
 
 # ── Renaming ──────────────────────────────────────────────────────────────────
@@ -73,6 +104,14 @@ def test_rename_merges_two_spellings():
     assert list(x.input_ports) == ["Wet"]
     assert [c.id for c in g.get_connections_to(x.id)] == [first.id]
     assert g.get_execution_order()[-1] is x
+
+
+def test_rename_leaves_an_output_after_a_spaced_dot():
+    g, x = model(X="S . overflow * 2")
+    editing.add(g, Constant(name="overflow"))
+    editing.rename(g, by_name(g, "overflow").id, "Wet")
+    assert x.formula == "S . overflow * 2"
+    assert inputs(g, x) == {"S.overflow": ("S", "overflow")}
 
 
 def test_rename_to_the_same_name_changes_nothing():
@@ -127,3 +166,248 @@ def test_present_name_is_always_fine():
     old = Constant(name="max", value=1.0)
     g.add_element(old)
     assert editing.name_problem(g, "max", old.id) == ""
+
+
+# ── Formulas and links ────────────────────────────────────────────────────────
+
+def test_formula_links_follow_the_text():
+    g, x = model(X="Rain * 2")
+    kept = g.get_connections_to(x.id)[0].id
+    editing.set_formula(g, x.id, "Rain + S.overflow + S")
+    assert inputs(g, x) == {"Rain": ("Rain", "value"), "S.overflow": ("S", "overflow"), "S": ("S", "storage")}
+    assert kept in g.connections
+    editing.set_formula(g, x.id, "S * 2")
+    assert inputs(g, x) == {"S": ("S", "storage")}
+
+
+def test_existing_link_is_not_repointed():
+    g, x = model(X="Rain")
+    s = by_name(g, "S")
+    editing.set_formula(g, x.id, "S * 2")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    by_hand = editing.link(g, s.id, "overflow", x.id, "S")
+    editing.set_formula(g, x.id, "S * 3")
+    assert inputs(g, x) == {"S": ("S", "overflow")}
+    assert by_hand.id in g.connections
+
+
+def test_link_by_hand_is_kept_where_the_name_would_loop():
+    g, x = model(X="Y", Y="X")
+    editing.link(g, by_name(g, "S").id, "storage", x.id, "Y")
+    editing.set_formula(g, x.id, "Y * 2")
+    assert inputs(g, x) == {"Y": ("S", "storage")}
+
+
+def test_links_are_matched_by_exact_name_first():
+    g, x = model(X="rain + Rain")
+    lower, exact = (g.get_connections_to_port(x.id, port)[0].id for port in ("rain", "Rain"))
+    editing.set_formula(g, x.id, "RAIN + Rain")
+    assert g.get_connection(exact).to_port_name == "Rain"
+    assert g.get_connection(lower).to_port_name == "RAIN"
+    editing.set_formula(g, x.id, "rain + RAIN")
+    assert g.get_connection(exact).to_port_name == "rain"
+    assert g.get_connection(lower).to_port_name == "RAIN"
+
+
+def test_bare_reservoir_name_links_volume():
+    g, x = model(X="Rain")
+    editing.add(g, Reservoir(name="R"))
+    editing.set_formula(g, x.id, "R")
+    assert inputs(g, x) == {"R": ("R", "volume")}
+
+
+def test_names_and_outputs_are_found_in_any_case():
+    g, x = model(X="Rain")
+    editing.set_formula(g, x.id, "rainfall + s.Overflow")
+    assert inputs(g, x) == {"rainfall": ("Rainfall", "value"), "s.Overflow": ("S", "overflow")}
+
+
+def test_names_without_a_value_stay_unlinked():
+    g, x = model(X="Rain")
+    editing.add(g, TimeHistoryResult(name="Plot"))
+    formula = "Rain + Unknown + S.unknown + Plot"
+    assert editing.formula_problem(g, x.id, formula) == ""
+    editing.set_formula(g, x.id, formula)
+    assert list(x.input_ports) == ["Rain", "Unknown", "S.unknown", "Plot"]
+    assert inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+@pytest.mark.parametrize("formula", ["Rain * (", "", "[Rain]"])
+def test_formula_with_a_syntax_error_is_refused(formula):
+    g, x = model(X="Rain * 2")
+    message = refused(g, editing.set_formula, x.id, formula)
+    assert message and message == editing.formula_problem(g, x.id, formula)
+    assert x.formula == "Rain * 2" and inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_formula_that_loops_is_refused():
+    g, x = model(X="Rain", Y="X * 2")
+    message = refused(g, editing.set_formula, x.id, "Y")
+    assert "'X'" in message and "'Y'" in message
+    for itself in ("X + 1", "x + 1", "X.value"):
+        assert "'X'" in refused(g, editing.set_formula, x.id, itself)
+    assert x.formula == "Rain" and inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_formula_that_loops_through_another_is_refused():
+    g, x = model(X="Rain", Y="X * 2", Z="Y + S")
+    message = refused(g, editing.set_formula, x.id, "Rain + Z")
+    assert "'X'" in message and "'Z'" in message
+
+
+def test_formula_reading_a_store_it_feeds_is_allowed():
+    g, x = model(X="Rain")
+    editing.link(g, x.id, "value", by_name(g, "S").id, "inflow")
+    editing.set_formula(g, x.id, "S * 0.1")
+    assert inputs(g, x) == {"S": ("S", "storage")}
+
+
+def test_would_loop():
+    g, x = model(X="Rain", Y="X * 2")
+    y, s = by_name(g, "Y"), by_name(g, "S")
+    editing.link(g, y.id, "value", s.id, "inflow")
+    assert g.would_loop(y.id, x.id)
+    assert g.would_loop(x.id, x.id)
+    assert not g.would_loop(x.id, y.id)
+    assert not g.would_loop(s.id, x.id)
+
+
+# ── Linking by hand ───────────────────────────────────────────────────────────
+
+def test_link():
+    g, x = model(X="Rain")
+    s = by_name(g, "S")
+    made = editing.link(g, x.id, "value", s.id, "inflow")
+    assert g.connections[made.id] is made
+    assert inputs(g, s) == {"inflow": ("X", "value")}
+
+
+def test_links_that_are_not_possible_are_refused():
+    g, y = model(Y="Rain", X="Rain + Y")
+    rain, s, x = (by_name(g, name).id for name in ("Rain", "S", "X"))
+    assert "already connected" in refused(g, editing.link, s, "storage", x, "Rain")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(y.id)])
+    assert "nope" in refused(g, editing.link, s, "nope", y.id, "Rain")
+    assert "nope" in refused(g, editing.link, rain, "value", y.id, "nope")
+    refused(g, editing.link, s, "overflow", s, "inflow")
+    refused(g, editing.link, "gone", "value", s, "inflow")
+    message = refused(g, editing.link, x, "value", y.id, "Rain")   # X uses Y
+    assert "'X'" in message and "'Y'" in message
+
+
+# ── Adding, deleting and moving ───────────────────────────────────────────────
+
+def test_main_output():
+    assert editing.main_output(Constant(name="C")) == "value"
+    assert editing.main_output(Expression(name="X", formula="C")) == "value"
+    assert editing.main_output(WaterStore(name="S")) == "storage"
+    assert editing.main_output(Reservoir(name="R")) == "volume"
+    assert editing.main_output(TimeHistoryResult(name="Plot")) is None
+
+
+def test_add_links_the_formulas_that_name_the_element():
+    g, x = model(X="Rain + Wet")
+    editing.add(g, Constant(name="Wet"))
+    editing.add(g, Expression(name="Y", formula="x + S.deficit"))
+    assert inputs(g, x)["Wet"] == ("Wet", "value")
+    assert inputs(g, by_name(g, "Y")) == {"x": ("X", "value"), "S.deficit": ("S", "deficit")}
+
+
+def test_added_formula_that_would_loop_stays_unlinked():
+    g, x = model(X="Y")
+    y = Expression(name="Y", formula="X + Y")
+    editing.add(g, y)
+    assert not g.has_cycle()
+    assert inputs(g, y) == {"X": ("X", "value")} and inputs(g, x) == {}
+
+
+def test_add_refuses_a_bad_name_or_a_known_id():
+    g, x = model(X="Rain")
+    assert "rain" in refused(g, editing.add, Constant(name="rain"))
+    refused(g, editing.add, Constant(name="2nd"))
+    refused(g, editing.add, Constant(name="Wet", element_id=x.id))
+
+
+def test_delete():
+    g, x = model(X="Rain * Rainfall", Y="Rain + S")
+    rain, y = by_name(g, "Rain"), by_name(g, "Y")
+    link = g.get_connections_to_port(x.id, "Rainfall")[0].id
+    editing.delete(g, [rain.id], [link])
+    assert rain.id not in g.elements and link not in g.connections
+    assert inputs(g, x) == {} and inputs(g, y) == {"S": ("S", "storage")}
+    assert (x.formula, y.formula) == ("Rain * Rainfall", "Rain + S")
+    before = state(g)
+    editing.delete(g, [rain.id], [link])
+    assert state(g) == before
+
+
+def test_new_element_with_the_missing_name_is_linked():
+    g, x = model(X="Rain * 2")
+    editing.delete(g, [by_name(g, "Rain").id])
+    c = Constant(name="C")
+    editing.add(g, c)
+    assert inputs(g, x) == {}
+    editing.rename(g, c.id, "Rain")
+    assert inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_new_name_that_would_loop():
+    g, x = model(X="Rain * 2", Y="X")
+    editing.delete(g, [by_name(g, "Rain").id])
+    editing.rename(g, by_name(g, "Y").id, "Rain")
+    assert by_name(g, "Rain").formula == "X"
+    assert inputs(g, x) == {} and not g.has_cycle()
+
+
+def test_free_name_after_delete():
+    g = ModelGraph()
+    for _ in range(2):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    assert [el.name for el in g.elements.values()] == ["Constant_1", "Constant_2"]
+    editing.delete(g, [by_name(g, "Constant_1").id])
+    assert editing.free_name(g, "Constant") == "Constant_1"
+    editing.add(g, Expression(name="X", formula="constant_1.value * 2"))
+    assert editing.free_name(g, "Constant") == "Constant_3"
+
+
+def test_new_elements_after_a_delete_have_different_names():
+    g = ModelGraph()
+    for _ in range(3):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    editing.delete(g, [by_name(g, "Constant_1").id])
+    for _ in range(2):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    assert len({el.name for el in g.elements.values()}) == 4
+
+
+def test_move():
+    g, x = model(X="Rain")
+    rain = by_name(g, "Rain")
+    editing.move(g, {x.id: (40.0, -20.0), "gone": (1.0, 1.0)})
+    assert x.position == (40.0, -20.0) and rain.position == (0.0, 0.0)
+
+
+# ── Outputs that come and go ──────────────────────────────────────────────────
+
+BLUE_MOUNTAINS = next(p for p in EXAMPLES if p.stem.startswith("BlueMountains"))
+
+
+def test_clearing_the_curve(tmp_path):
+    g, settings, _ = ModelSerialiser.load(BLUE_MOUNTAINS)
+    reservoir, evaporation = by_name(g, "BlueReservoir"), by_name(g, "EvapLoss")
+    curve = reservoir.bathymetry
+    reservoir.bathymetry = []
+    reservoir.rebuild_output_ports()
+    assert sorted(editing.refresh_links(g, reservoir.id)) == [
+        "BlueReservoir.area → EvapLoss", "BlueReservoir.level → Level_Plot"]
+    assert "BlueReservoir.area" not in inputs(g, evaporation)
+
+    ModelSerialiser.save(g, settings, tmp_path / "copy.hydrosim")
+    repairs = []
+    reopened, _, _ = ModelSerialiser.load(tmp_path / "copy.hydrosim", repairs)
+    assert repairs == [] and state(reopened) == state(g)
+
+    reservoir.bathymetry = curve
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id) == []
+    assert inputs(g, evaporation)["BlueReservoir.area"] == ("BlueReservoir", "area")

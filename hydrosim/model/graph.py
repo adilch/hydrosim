@@ -168,21 +168,17 @@ class ModelGraph:
             )
 
         # Cycle check — only applies to non-stock sources
+        if self.would_loop(from_elem.id, to_elem.id):
+            raise ValueError(
+                f"Connection from '{from_elem.name}' to '{to_elem.name}' "
+                f"would create a circular dependency"
+            )
         if self._should_add_nx_edge(from_elem):
             self._nx_graph.add_edge(
                 connection.from_element_id,
                 connection.to_element_id,
                 connection_id=connection.id,
             )
-            if not nx.is_directed_acyclic_graph(self._nx_graph):
-                # Roll back the edge we just added
-                self._nx_graph.remove_edge(
-                    connection.from_element_id, connection.to_element_id
-                )
-                raise ValueError(
-                    f"Connection from '{from_elem.name}' to '{to_elem.name}' "
-                    f"would create a circular dependency"
-                )
 
         self._connections[connection.id] = connection
 
@@ -293,6 +289,14 @@ class ModelGraph:
         """True if a circular dependency exists among non-stock elements."""
         return not nx.is_directed_acyclic_graph(self._nx_graph)
 
+    def would_loop(self, from_id: str, to_id: str) -> bool:
+        """
+        True if a link between these elements would create a circular dependency.
+        Never for a link from a stock, whose outputs may feed back into it.
+        """
+        return (self._should_add_nx_edge(self._elements[from_id])
+                and nx.has_path(self._nx_graph, to_id, from_id))
+
     def get_upstream_elements(self, element_id: str) -> list[ElementBase]:
         """All elements that must be computed before this one."""
         return [
@@ -349,6 +353,9 @@ class ModelGraph:
         def replace(match: re.Match) -> str:
             word = match.group()
             if word.lower() != old_name.lower() or keyword.iskeyword(word):
+                return word
+            # The output in "S . overflow", where the pattern does not see the dot
+            if match.string[:match.start()].rstrip().endswith("."):
                 return word
             # "max(" and "t" are the formula's own words; "t.overflow" is an element
             is_element = match.string[match.end():].lstrip().startswith(".")
