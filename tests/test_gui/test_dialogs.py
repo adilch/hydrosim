@@ -1,4 +1,6 @@
 """The property dialogs on their own: what OK takes over, and what it refuses."""
+import copy
+
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMessageBox
@@ -17,6 +19,7 @@ from hydrosim.model.elements import (
     Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
+from tests.test_gui.conftest import WITHOUT_A_CHANGE
 
 DIALOGS = {
     Constant: ConstantDialog, TimeSeries: TimeSeriesDialog, WaterStore: WaterStoreDialog,
@@ -66,8 +69,9 @@ def fill(dialog, *rows):
 
 # ── Numbers ───────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("element", [
+WITH_LONG_NUMBERS = pytest.mark.parametrize("element", [
     Constant("A", 1.234e-7),
+    Constant("A", 0.0123456789),
     Constant("A", 5e15),
     WaterStore("A", initial_storage=1 / 3, lower_bound=-2e9, upper_bound=3e9),
     WaterStore("A", initial_storage=2e9),
@@ -75,6 +79,13 @@ def fill(dialog, *rows):
     TimeHistoryResult("A", y_min=0.125, y_max=0.126),
     TimeHistoryResult("A", y_max=1e-3),
 ], ids=lambda element: type(element).__name__)
+
+
+def number_boxes(dialog):
+    return [box for box in dialog.findChildren(NumberBox) if box.isEnabled()]
+
+
+@WITH_LONG_NUMBERS
 def test_ok_keeps_the_numbers_that_were_not_changed(dialog_of, element):
     before = element.to_dict()
     dialog = dialog_of(element)
@@ -82,6 +93,19 @@ def test_ok_keeps_the_numbers_that_were_not_changed(dialog_of, element):
     assert dialog._errors == []
     dialog._ok_btn.click()
     assert element.to_dict() == {**before, "description": "new"}
+
+
+@pytest.mark.parametrize("key", ["Return", "Enter"])
+@WITH_LONG_NUMBERS
+def test_enter_keeps_the_numbers_that_were_not_changed(dialog_of, qtbot, element, key):
+    """Enter is OK, in whichever box it is pressed."""
+    before = element.to_dict()
+    for number in range(len(number_boxes(dialog_of(copy.deepcopy(element))))):
+        unchanged = copy.deepcopy(element)
+        dialog = dialog_of(unchanged)
+        WITHOUT_A_CHANGE[key](qtbot, number_boxes(dialog)[number])
+        assert dialog.result() == dialog.DialogCode.Accepted
+        assert unchanged.to_dict() == before
 
 
 def test_ok_changes_only_the_number_that_was_changed(dialog_of, qtbot):
@@ -99,6 +123,15 @@ def test_settings_keep_the_numbers_that_were_not_changed(settings_dialog, qtbot)
     assert dialog.get_settings() == SimulationSettings(1 / 3, 10.0, 1 / 24, "elapsed", None)
     dialog._calendar_rb.setChecked(True)
     assert dialog.get_settings().start_time == 0.0
+
+
+@pytest.mark.parametrize("key", WITHOUT_A_CHANGE)
+def test_keys_keep_the_settings_that_were_not_changed(settings_dialog, qtbot, key):
+    for box in ("_start_spin", "_end_spin", "_dt_spin"):
+        dialog = settings_dialog(1 / 3, 2e6, 1 / 24, "elapsed", None)
+        WITHOUT_A_CHANGE[key](qtbot, getattr(dialog, box))
+        assert dialog.isVisible() == (key not in ("Return", "Enter"))
+        assert dialog.get_settings() == SimulationSettings(1 / 3, 2e6, 1 / 24, "elapsed", None)
 
 
 def test_calendar_settings_keep_their_start_time(settings_dialog):
@@ -121,25 +154,50 @@ def number_box(qtbot):
     return make
 
 
-def test_number_box_keeps_the_number_until_it_is_changed(number_box, qtbot):
+@pytest.mark.parametrize("key", WITHOUT_A_CHANGE)
+def test_number_box_keeps_the_number_until_it_is_changed(number_box, qtbot, key):
     for number, shown in ((0.001, 0.0), (500, 100.0), (-3.5, 0.0), (1 / 3, 0.33), (7, 7.0)):
         box, seen = number_box(number)
         box.setFocus()
-        qtbot.keyClick(box, Qt.Key.Key_Tab)
+        WITHOUT_A_CHANGE[key](qtbot, box)
         assert box.value() == shown and box.number() == number
         assert seen == []
+
+
+@pytest.mark.parametrize("key", WITHOUT_A_CHANGE)
+def test_number_box_tells_a_change_once(number_box, qtbot, key):
+    box, seen = number_box(1 / 3)
+    type_into(qtbot, box, "5")
+    before = list(seen)
+    WITHOUT_A_CHANGE[key](qtbot, box)
+    assert box.number() == 5 and seen == before
+
+
+def test_enter_in_a_box_that_was_emptied(number_box, qtbot):
+    """The box shows again what counts."""
+    box, _ = number_box(1 / 3)
+    type_into(qtbot, box, "5")
+    box.selectAll()
+    qtbot.keyClick(box, Qt.Key.Key_Delete)
+    qtbot.keyClick(box, Qt.Key.Key_Return)
+    assert box.text() == "5.00" and box.number() == 5
 
 
 @pytest.mark.parametrize("number, change, result", [
     (0.001, lambda box, bot: type_into(bot, box, "0"), 0.0),       # what it shows already
     (0.001, lambda box, bot: type_into(bot, box, "0.5"), 0.5),
     (500, lambda box, bot: type_into(bot, box, "100"), 100.0),
+    (1 / 3, lambda box, bot: type_into(bot, box, "0.33"), 0.33),
     (1 / 3, lambda box, bot: box.stepUp(), 1.33),
+    (1 / 3, lambda box, bot: [bot.keyClick(box, key) for key in (Qt.Key.Key_Up, Qt.Key.Key_Down)],
+     0.33),
     (1 / 3, lambda box, bot: box.setValue(2), 2.0),
 ])
 def test_number_box_takes_what_the_user_enters(number_box, qtbot, number, change, result):
     box, seen = number_box(number)
     change(box, qtbot)
+    assert box.number() == result
+    qtbot.keyClick(box, Qt.Key.Key_Return)
     assert box.number() == result
     assert seen[-1] == result   # a slot of valueChanged gets the new number
 

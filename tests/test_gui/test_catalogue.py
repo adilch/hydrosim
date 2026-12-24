@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 
 import hydrosim
 from hydrosim.gui import catalogue
+from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
 from hydrosim.gui.dialogs.field_dialog import FieldDialog, FieldForm
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
@@ -30,7 +31,7 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_elements.test_field_element import EMPTY_CELLS, ODD_VALUES, Reach, Sample
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, edit, element, in_dialog, item, place, press, state,
+    LEFT, WITHOUT_A_CHANGE, assert_in_step, edit, element, in_dialog, item, place, press, state,
 )
 from tests.test_gui.test_undo import list_entry, results, undo
 
@@ -370,13 +371,20 @@ def everything(of):
     return repr(of.to_dict())
 
 
-@pytest.mark.parametrize("of", [
+def number_boxes(parent):
+    return [box for box in parent.findChildren(NumberBox) if box.isEnabled() and box.isVisible()]
+
+
+WITH_LONG_NUMBERS = pytest.mark.parametrize("of", [
     Lag("L", days=1 / 3, starting_value=1.23456789e-13, units="  m3 ", description=" as typed "),
     RunningTotal("T", starting_value=123456789012345.678),
     Lag("L", days=7e22, starting_value=-1e300),
     Sample("S", share=0.1 + 0.2, limit=1e15 + 0.3, users=[["Zone 1.0", 3, 1 / 3], ["", 1, 1e-20]],
            rule="1 +  2", repeats=True, mode="changing"),
 ], ids=lambda of: type(of).__name__)
+
+
+@WITH_LONG_NUMBERS
 def test_ok_without_a_change(dialog_of, qtbot, of):
     of = copy.deepcopy(of)
     before, dialog = everything(of), dialog_of(of)
@@ -385,11 +393,27 @@ def test_ok_without_a_change(dialog_of, qtbot, of):
     assert not dialog.isVisible() and everything(of) == before
 
 
+@pytest.mark.parametrize("key", ["Return", "Enter"])
+@WITH_LONG_NUMBERS
+def test_enter_without_a_change(dialog_of, qtbot, of, key):
+    """Enter is OK, in whichever box it is pressed."""
+    before = everything(of)
+    for number in range(len(number_boxes(dialog_of(copy.deepcopy(of))))):
+        unchanged = copy.deepcopy(of)
+        dialog = dialog_of(unchanged)
+        WITHOUT_A_CHANGE[key](qtbot, number_boxes(dialog)[number])
+        assert dialog.result() == dialog.DialogCode.Accepted
+        assert everything(unchanged) == before
+
+
 def test_ok_without_a_change_is_no_step(window, qtbot):
     editing.add(window._graph, Lag("L", days=1 / 3))
     window._after_edit()
     before = state(window)
     edit(window, "L", lambda dialog: None)
+    assert state(window) == before
+    in_dialog(lambda: window._open_property_dialog(element(window, "L")),
+              lambda dialog: qtbot.keyClick(dialog._form._editors["days"], Qt.Key.Key_Return))
     assert state(window) == before
     undo(window, qtbot)
     assert window._graph.element_count == 0
@@ -508,6 +532,32 @@ def test_every_kind_can_be_changed(form, qtbot):
                     rule="t*2", users=[["Town", 3, 40]], seasons=[[1.0], [0.5]])
     assert repr(form.values()) == repr(expected) and form.problem() == ""
     assert form._element.parameters() == before     # OK or the panel changes it, not the form
+
+
+@pytest.mark.parametrize("key", WITHOUT_A_CHANGE)
+@pytest.mark.parametrize("of", [
+    Sample("S", share=1 / 3, limit=1 + 1e-13, count=3),
+    Reach("R", method="table", count=2.5, weight="x"),      # their boxes are empty
+], ids=["numbers", "no numbers"])
+def test_the_form_tells_only_of_changes(qtbot, of, key):
+    """The details panel applies the values whenever the form tells of a change."""
+    form, times = FieldForm(of), []
+    form.changed.connect(lambda: times.append(1))
+    qtbot.addWidget(form)
+    form.show()
+    boxes, before = number_boxes(form), repr(of.parameters())
+    shown = [box.text() for box in boxes]
+    assert len(boxes) >= 2
+    for box in boxes:
+        WITHOUT_A_CHANGE[key](qtbot, box)
+    assert times == [] and repr(form.values()) == before
+    assert [box.text() for box in boxes] == shown
+
+    type_into(qtbot, form._editors["count"], "7")
+    after_typing = list(times)
+    assert after_typing and form.values()["count"] == 7
+    WITHOUT_A_CHANGE[key](qtbot, form._editors["count"])
+    assert times == after_typing and form.values()["count"] == 7
 
 
 def test_an_optional_number(form, qtbot):

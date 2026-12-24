@@ -52,6 +52,14 @@ class NumberBox(QDoubleSpinBox):
     def number(self) -> float:
         return self.value() if self._old_number is None else self._old_number
 
+    def keyPressEvent(self, event) -> None:
+        # With keyboard tracking, Qt sends valueChanged for every Enter, also if nothing
+        # was changed. Without it, only if there is a change to tell.
+        is_enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        self.setKeyboardTracking(not is_enter)
+        super().keyPressEvent(event)
+        self.setKeyboardTracking(True)
+
     def _forget_old_number(self) -> None:
         self._old_number = None
 

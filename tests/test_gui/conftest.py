@@ -168,6 +168,16 @@ def place(window: MainWindow, shown, x=100.0, y=20.0) -> QPoint:
     return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
 
 
+# What can be done in a number box without changing it, with the mouse and the keyboard
+WITHOUT_A_CHANGE = {
+    "Return": lambda qtbot, box: qtbot.keyClick(box, Qt.Key.Key_Return),
+    "Enter":  lambda qtbot, box: qtbot.keyClick(box, Qt.Key.Key_Enter),
+    "Tab":    lambda qtbot, box: qtbot.keyClick(box, Qt.Key.Key_Tab),
+    "click":  lambda qtbot, box: qtbot.mouseClick(box.lineEdit(), LEFT),
+    "focus":  lambda qtbot, box: (box.setFocus(), box.clearFocus()),
+}
+
+
 def edit(window: MainWindow, name: str, change: Callable[[QDialog], None]) -> None:
     """Open the dialog of an element, call change(dialog) and click OK."""
     def act(dialog):
