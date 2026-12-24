@@ -135,8 +135,10 @@ def main() -> None:
 
     apply_look(app)
 
+    from hydrosim.gui import faults
     from hydrosim.gui.main_window import MainWindow
     window = MainWindow()
+    faults.report_to(window.report_fault)
     offer_a_model(window)
     window.show()
     sys.exit(app.exec())

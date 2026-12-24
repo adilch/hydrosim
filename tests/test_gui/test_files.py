@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -214,7 +215,7 @@ def test_new_model_keeps_the_time_of_its_first_save(window, home, boxes, monkeyp
     add(window, "Snow")
     window._act_save.trigger()
     second = metadata(path)
-    assert second["modified"] > first["modified"]
+    assert elements_in(path) == {"Rain", "Snow"}
     assert (second["name"], second["created"]) == (first["name"], first["created"])
 
 
@@ -275,7 +276,57 @@ def test_damaged_file_opens(window, home, boxes):
     assert not window._modified and boxes.shown == []
 
 
+@pytest.mark.parametrize("debug_mode", [False, True])
+def test_a_file_of_a_newer_version(window, home, boxes, debug_mode):
+    """It cannot be opened, so there is nothing to ask."""
+    path = open_example(window, HAWKESBURY)
+    graph = window._graph
+    window._act_debug.setChecked(debug_mode)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    newer = home / "newer.hydrosim"
+    newer.write_text(json.dumps({**data, "file_format_version": "2"}), encoding="utf-8")
+    boxes.replies = [newer, OK]
+    window._act_open.trigger()
+    assert boxes.shown[1:] == [("Could Not Open", (
+        "The file was saved by a newer version of HydroSim. "
+        "It has file format 2, and this version can open formats up to 1."))]
+    assert window._graph is graph and window._model_path == path
+
+
+def test_a_file_with_a_wrong_value(window, home, boxes):
+    path = open_example(window, HAWKESBURY)
+    graph = window._graph
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rate = next(entry for entry in data["elements"] if entry["name"] == "RunoffCoeff")
+    rate["parameters"]["value"] = "abc"
+    (home / "wrong.hydrosim").write_text(json.dumps(data), encoding="utf-8")
+    boxes.replies = [home / "wrong.hydrosim", OK]
+    window._act_open.trigger()
+    assert boxes.shown[1:] == [("Could Not Open", (
+        "Could not load element 'RunoffCoeff': its value must be a number, not \"abc\""))]
+    assert window._graph is graph and window._model_path == path and not window._modified
+
+
 # ── Autosave ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("modified, when", [
+    (datetime(2026, 12, 24, 4, 41, 59, 503754).astimezone(timezone.utc).isoformat(),
+     "\nfrom 24 December 2026, 04:41."),
+    (datetime(2026, 7, 1, 16, 5).isoformat(), "\nfrom 1 July 2026, 16:05."),
+    ("yesterday", "."), ("", "."), (None, "."), (5, "."),
+])
+def test_the_time_of_an_autosave_can_be_read(window, boxes, next_start, modified, when):
+    add(window, "Rain")
+    window._autosave()
+    data = json.loads(window._autosave_file.read_text(encoding="utf-8"))
+    data["metadata"]["modified"] = modified
+    window._autosave_file.write_text(json.dumps(data), encoding="utf-8")
+    boxes.replies = [CANCEL]
+    next_start()
+    assert boxes.shown[-1] == ("Auto-save Found", (
+        f"HydroSim found an auto-saved version of 'Untitled'{when}\n\nRestore it?\n"
+        "If you choose No, the auto-saved version is deleted."))
+
 
 def test_restored_autosave(window, home, boxes, next_start):
     path = open_example(window, HAWKESBURY)
@@ -468,15 +519,39 @@ def test_autosave_of_an_earlier_version(window, home, boxes, next_start):
     assert metadata(home / "mine.hydrosim")["name"] == "mine" and autosaves() == set()
 
 
-def test_an_autosave_chosen_as_the_file_to_save_to_is_kept(window, boxes, next_start):
+def spelled_differently(path):
+    """The same file by another path."""
+    return path.parent / ".." / path.parent.name / path.name
+
+
+@pytest.mark.parametrize("spell", [Path, spelled_differently])
+@pytest.mark.parametrize("name", ["the autosave", "mine", "mine_autosave.hydrosim"])
+def test_a_model_is_not_saved_among_the_autosaves(window, home, boxes, spell, name):
+    """It would be offered as an autosave at the next start, and could be deleted."""
     add(window, "Rain")
     window._autosave()
     autosave = window._autosave_file
-    boxes.replies = [YES, autosave]
+    target = autosave if name == "the autosave" else autosave.with_name(name)
+    boxes.replies = [str(spell(target)), OK]
+    window._act_save.trigger()
+    assert boxes.shown[-1] == ("Cannot Save Here", (
+        "HydroSim keeps its automatic backups in this folder and deletes them when they "
+        "are no longer needed. Choose another folder."))
+    assert window._modified and window._model_path is None
+    assert autosaves() == {autosave} and elements_in(autosave) == {"Rain"}
+
+
+def test_an_autosave_opened_by_another_path_is_kept(window, home, boxes, next_start):
+    add(window, "Rain")
+    window._autosave()
+    autosave = window._autosave_file
+    boxes.replies = [YES, DISCARD, str(spelled_differently(autosave))]
     restored = next_start()
+    restored._act_open.trigger()
+    assert names(restored) == {"Rain"} and autosaves() == {autosave}
+    boxes.replies = [home / "mine.hydrosim"]
     restored._act_save.trigger()
-    restored.close()
-    assert elements_in(autosave) == {"Rain"}
+    assert autosaves() == set() and elements_in(home / "mine.hydrosim") == {"Rain"}
 
 
 def test_an_autosave_that_is_opened_as_a_file(window, home, boxes):

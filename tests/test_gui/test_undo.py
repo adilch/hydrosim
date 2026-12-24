@@ -423,24 +423,38 @@ def test_the_edit_menu(window, qtbot):
     assert [menu.title() for menu in menus][:3] == ["File", "Edit", "Simulation"]
     entries = [action for action in menus[1].actions() if not action.isSeparator()]
     assert entries == [window._act_undo, window._act_redo, window._act_delete]
+    assert [entry.text() for entry in entries] == ["Undo", "Redo", "Delete\tDel"]
     keys = [[key.toString() for key in action.shortcuts()] for action in entries]
     assert keys == [["Ctrl+Z"], ["Ctrl+Y", "Ctrl+Shift+Z"], []]
 
     open_example(window, HAWKESBURY)
     before = state(window)
-    window._act_delete.trigger()   # nothing is selected
-    assert state(window) == before
+    assert not window._act_delete.isEnabled()   # nothing is selected
     assert not window._act_undo.isEnabled() and not window._act_redo.isEnabled()
 
     item(window, "PET").setSelected(True)
+    assert window._act_delete.isEnabled()
     window._act_delete.trigger()
     assert element(window, "PET") is None
+    assert not window._act_delete.isEnabled()
     assert window._act_undo.isEnabled() and not window._act_redo.isEnabled()
     window._act_undo.trigger()
     assert state(window) == before
     assert not window._act_undo.isEnabled() and window._act_redo.isEnabled()
     window._act_redo.trigger()
     assert element(window, "PET") is None
+
+
+def test_delete_is_active_while_something_is_selected(window):
+    open_example(window, HAWKESBURY)
+    link = next(iter(window._scene.connection_items.values()))
+    link.setSelected(True)
+    assert window._act_delete.isEnabled()
+    link.setSelected(False)
+    assert not window._act_delete.isEnabled()
+    item(window, "PET").setSelected(True)
+    window._act_new.trigger()
+    assert not window._act_delete.isEnabled()
 
 
 def test_all_keys_are_different(window):
@@ -684,13 +698,87 @@ def test_new_model_during_a_run(window, qtbot, boxes, monkeypatch, ending, start
     assert boxes.shown == []
 
 
+def pill(window):
+    """The text in the middle of the bottom line."""
+    return window._statusbar._pill.text()
+
+
+def test_the_bottom_line_agrees_with_the_results(window, qtbot):
+    open_example(window, HAWKESBURY)
+    assert pill(window) == "Model loaded"
+    item(window, "PET").setSelected(True)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    assert pill(window) == "Ready"
+    undo(window, qtbot)
+
+    run(window, qtbot)
+    complete = pill(window)
+    assert complete.startswith("Complete — 365 steps in ")
+    drag(window, qtbot, item(window, "PET"), 40)   # the results are still those of the model
+    assert results(window) == "current" and pill(window) == complete
+
+    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    assert results(window) == "out of date" and pill(window) == "Ready"
+    window._act_save.trigger()
+    assert pill(window) == "Saved"
+    undo(window, qtbot)
+    assert results(window) == "current" and pill(window) == complete
+    redo(window, qtbot)
+    assert pill(window) == "Ready"
+    undo(window, qtbot)
+    window._act_clear.trigger()
+    assert results(window) == "none" and pill(window) == "Ready"
+
+
+def test_the_bottom_line_during_a_run(window, qtbot, held_run):
+    open_example(window, HAWKESBURY)
+    assert window._act_clear.isEnabled()
+    press(window, qtbot, Qt.Key.Key_F5)
+    assert pill(window) == "Running…" and not window._act_clear.isEnabled()
+    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    assert pill(window) == "Running…"
+    window._act_save.trigger()
+    assert not starred(window) and pill(window) == "Running…"
+    undo(window, qtbot)
+    assert pill(window) == "Running…"
+    redo(window, qtbot)
+
+    held_run.set()
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert results(window) == "out of date" and pill(window) == "Ready"
+    assert window._act_clear.isEnabled()
+
+
+@pytest.mark.parametrize("end_time", [0.0, 0.4, -5.0])
+def test_a_run_without_a_timestep_is_refused(window, qtbot, boxes, end_time):
+    """Such settings can come from a file; the dialog does not accept them."""
+    open_example(window, HAWKESBURY)
+    run(window, qtbot)
+    window._sim_settings.end_time = end_time
+    window._after_edit()
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    press(window, qtbot, Qt.Key.Key_F5)
+    assert boxes.shown == [("Cannot Run", (
+        "The run settings give no timestep. Enter a later end time or a smaller "
+        "timestep in Simulation > Simulation Settings."))]
+    assert window._sim_thread is None and window._act_run.isEnabled()
+    assert results(window) == "out of date"   # those of the last run are not lost
+
+
+def test_a_run_of_one_timestep(window, qtbot):
+    open_example(window, HAWKESBURY)
+    change_settings(window, 1.0)
+    run(window, qtbot)
+    assert results(window) == "current" and pill(window).startswith("Complete — 1 step")
+
+
 def test_stopping_a_run(window, qtbot, boxes):
     open_example(window, HAWKESBURY)
     change_settings(window, 1e6)   # takes minutes
     press(window, qtbot, Qt.Key.Key_F5)
     press(window, qtbot, Qt.Key.Key_Escape)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert window._statusbar._pill.text() == "Stopped"
+    assert window._statusbar._pill.text() == "Stopped" and window._act_clear.isEnabled()
     assert results(window) == "none" and boxes.shown == []
     undo(window, qtbot)
     run(window, qtbot)

@@ -162,33 +162,33 @@ class SimulationThread(QThread):
         from hydrosim.engine.runner import SimulationRunner
         from hydrosim.model.base    import SimulationError
 
-        self._runner = SimulationRunner(self._graph, self._settings)
-
-        # ── Header ────────────────────────────────────────────────────────
-        self.log_msg.emit(
-            f"Starting simulation: {self._graph.element_count} elements, "
-            f"{self._settings.n_steps} steps  (dt={self._settings.dt} day)"
-        )
-
-        order = self._graph.get_execution_order()
-        self.log_msg.emit(
-            "Execution order: " + "  ►  ".join(el.name for el in order)
-        )
-
-        # ── Validation warnings ────────────────────────────────────────────
-        self._log_warnings()
-
-        # ── Debug: full model details ──────────────────────────────────────
-        if self._debug_mode:
-            self._log_model_details(order)
-
-        # ── Build debug callback ───────────────────────────────────────────
-        debug_cb = None
-        if self._debug_mode:
-            def debug_cb(state, exec_order, step_idx):
-                self._emit_step_snapshot(state, exec_order, step_idx)
-
         try:
+            self._runner = SimulationRunner(self._graph, self._settings)
+
+            # ── Header ────────────────────────────────────────────────────────
+            self.log_msg.emit(
+                f"Starting simulation: {self._graph.element_count} elements, "
+                f"{self._settings.n_steps} steps  (dt={self._settings.dt} day)"
+            )
+
+            order = self._graph.get_execution_order()
+            self.log_msg.emit(
+                "Execution order: " + "  ►  ".join(el.name for el in order)
+            )
+
+            # ── Validation warnings ────────────────────────────────────────────
+            self._log_warnings()
+
+            # ── Debug: full model details ──────────────────────────────────────
+            if self._debug_mode:
+                self._log_model_details(order)
+
+            # ── Build debug callback ───────────────────────────────────────────
+            debug_cb = None
+            if self._debug_mode:
+                def debug_cb(state, exec_order, step_idx):
+                    self._emit_step_snapshot(state, exec_order, step_idx)
+
             results = self._runner.run(
                 progress_callback=self._on_progress,
                 debug_callback=debug_cb,

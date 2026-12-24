@@ -52,6 +52,8 @@ def _fmt_value(v: float) -> str:
     import math
     if v == 0:
         return "0"
+    if not math.isfinite(v):
+        return str(v)
     av = abs(v)
     for suffix, threshold in [("G", 1e9), ("M", 1e6), ("k", 1e3)]:
         if av >= threshold:

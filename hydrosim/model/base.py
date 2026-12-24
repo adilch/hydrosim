@@ -196,8 +196,8 @@ class VersionMismatchError(HydroSimError):
         self.file_version    = file_version
         self.current_version = current_version
         super().__init__(
-            f"File requires HydroSim format v{file_version}; "
-            f"this version supports up to v{current_version}"
+            "The file was saved by a newer version of HydroSim. It has file format "
+            f"{file_version}, and this version can open formats up to {current_version}."
         )
 
 
