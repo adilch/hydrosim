@@ -217,17 +217,33 @@ def test_a_link_without_its_port_is_left_out(window):
 
 # ── Drawing a link ────────────────────────────────────────────────────────────
 
+def place(window, shown, x=0.0, y=0.0):
+    """Where a point of a card or a dot is in the view, for the mouse."""
+    return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
+
+
+def test_the_mouse_is_free_after_drawing_a_link(window, qtbot):
+    show_chart(window, n_links=0)
+    window._canvas.zoom_to_fit()
+    viewport, left = window._canvas.viewport(), Qt.MouseButton.LeftButton
+    end = place(window, dot(window, "Chart", "series_1"))
+    qtbot.mousePress(
+        viewport, left, pos=place(window, dot(window, "Rain", "value", PortType.OUTPUT)))
+    qtbot.mouseMove(viewport, end)
+    qtbot.mouseRelease(viewport, left, pos=end)
+    assert len(window._graph.connections) == 1
+
+    qtbot.mouseClick(viewport, left, pos=place(window, item(window, "Chart"), 100, 20))
+    assert item(window, "Chart").isSelected()
+
+
 @pytest.mark.parametrize("source_is_deleted", [False, True])
 def test_sync_cancels_a_link_drag(window, qtbot, source_is_deleted):
     show_chart(window, n_links=1)
     window._canvas.zoom_to_fit()
     viewport = window._canvas.viewport()
-
-    def place(port_item):
-        return window._canvas.mapFromScene(port_item.scene_centre())
-
-    start = place(dot(window, "Rain", "value", PortType.OUTPUT))
-    end   = place(dot(window, "Chart", "series_2"))
+    start = place(window, dot(window, "Rain", "value", PortType.OUTPUT))
+    end   = place(window, dot(window, "Chart", "series_2"))
     qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
     qtbot.mouseMove(viewport, end)
     assert any(isinstance(i, TempConnectionItem) for i in window._scene.items())

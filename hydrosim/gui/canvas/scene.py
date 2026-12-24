@@ -289,6 +289,10 @@ class HydroScene(QGraphicsScene):
         if self._temp_line:
             self.removeItem(self._temp_line)
             self._temp_line = None
+        # The dot took the mouse when it was pressed. Without a normal release it
+        # would keep it, and the next click anywhere would draw from it again.
+        if self._dragging and self.mouseGrabberItem() is self._drag_from_port:
+            self._drag_from_port.ungrabMouse()
         # Keep _drag_from_port so the caller can use it; reset after use
         self._dragging = False
         self._clear_port_highlights()
