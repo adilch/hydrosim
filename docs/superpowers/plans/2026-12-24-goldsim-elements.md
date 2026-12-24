@@ -114,7 +114,7 @@ class Field:
 - On `ElementBase`, all doing nothing by default:
   - `prepare_run(run: RunInfo) -> None`, once, before the first run. Time Series, Expression and Reservoir call their own `prepare` here; the runner no longer lists types.
   - `check_run(settings: SimulationSettings) -> list[ValidationError]`, reported with the other errors before a run.
-  - `initialise(state) -> None`, now called for every element at the start of each run. `state.run` tells which run it is.
+  - `initialise(state) -> None`, now called at the start of each run for every element that takes part in it. An element without any link takes no part: it is neither prepared nor checked, so it cannot stop a run. `state.run` tells which run it is.
   - `READY_AT_START: bool = False` and `start_step(state) -> None`: when true, the outputs are set in `start_step`, before any element computes. Links from such an element never make a loop: `ModelGraph.would_loop` and `_should_add_nx_edge` treat it like a stock, but without the warning that a value arrives one step late.
   - Whole-number fields accept `2.0` and keep it as `2`, table cells included, because an undo state holds every number as a decimal. `2.5` is refused by `validate`.
 - `RunInfo(settings, name_to_id, seed=1, run=0)` in `base.py`, frozen, with `dt`, `n_steps`, `date_at(t: float) -> date` and `random(element_id: str) -> numpy.random.Generator` (stream from seed, run and the CRC-32 of the id). `date_at`: with a calendar date, that date plus whole days; otherwise day 0 is 1 January of a year with 365 days, repeated.
@@ -171,6 +171,7 @@ def test_running_total():
   - `FieldForm(QWidget)` draws the fields and works from 300 px wide without a horizontal scroll bar, so that the details panel of the interface refresh can take it over unchanged. `FieldDialog(element, graph, parent)` only puts it in a window, and shows the first problem next to OK, where it is always visible: name, description, then the fields. Labels above, help text below in grey. Numbers in `QDoubleSpinBox` or `QSpinBox`, with the shared helper that keeps a value as it is while its box still shows the rounded form; an optional number has a check box "No limit"; a choice in a `QComboBox`; a table in a `QTableWidget` with Add row and Remove row, except with fixed rows. Fields that do not apply are hidden. Every change checks a copy of the element, shows the first message and disables OK.
   - `editing.set_parameters(graph, element_id: str, values: Mapping) -> list[str]`: raises `EditError` with the first message of `validate()` of a copy and then changes nothing; returns the removed links, worded as in `refresh_links`.
 - The canvas shows `summary()` for new elements, where a formula is shown today.
+- `MainWindow._on_run` passes the simulation settings to `validate_all`, so that a refusal by `check_run` is shown with its own message before the run, like every other error.
 - List rows are 28 px high: icon and label, with the description in the tooltip. Group headings 24 px.
 
 - [ ] **Step 1: Write the failing tests**
@@ -192,7 +193,7 @@ def test_catalogue_is_complete():
         assert (ICONS / f"{e.icon}.svg").exists() and e.group in catalogue.GROUPS
 ```
 
-  Also `test_list_rows_are_compact`: every row is 28 px high and all labels fit in a list 200 px wide. Also `test_dialog_refuses_a_bad_value`: a Lag with 0 days disables OK and shows the message. Also `test_set_parameters_refuses` in `test_editing.py`: the element is unchanged after an `EditError`.
+  Also `test_list_rows_are_compact`: every row is 28 px high and all labels fit in a list 200 px wide. Also `test_dialog_refuses_a_bad_value`: a Lag with 0 days disables OK and shows the message. Also `test_run_refusal_is_shown`: with a `check_run` that refuses, Run shows its message and starts nothing. Also `test_set_parameters_refuses` in `test_editing.py`: the element is unchanged after an `EditError`.
 
 - [ ] **Step 2: Run them.** Expected: fail, module missing.
 - [ ] **Step 3: Implement.** New elements get names from `editing.free_name` as before.
@@ -361,6 +362,7 @@ def cascade_weights(days, count, dt, n):          # exact for a flow that is ste
 - Test: `tests/test_elements/test_lookup_table.py`, `tests/test_elements/test_schedule.py` (new)
 
 **Interfaces:**
+- `run_element` in `tests/helpers.py` gets `steps: int | None = None`, for elements without inputs; with inputs, their length counts.
 - `LookupTable`: fields `read_with` (`input` "A linked value", `month` "The month (1 to 12)", `day_of_year` "The day of the year (1 to 366)", `elapsed` "Days since the start"), `points` (table: "Read at", "Value"), `between` (`line` "Straight line", `previous` "Previous value"), `outside` (`hold` "Hold the end value", `extend` "Continue the line"; only with `line`), `units`. Input `input`, required, exists only with `read_with = input`. Output `value`.
 - `Schedule`: fields `amount` (1), `other` (0, "Value at other times"), `first_day` (0), `lasts` (1, above 0), `repeats` (yes/no, no), `every` (7, above 0; when it repeats), `times` (whole number, optional "No limit"; when it repeats), `units`. No inputs. Outputs `value`, `on`, `count`.
 
