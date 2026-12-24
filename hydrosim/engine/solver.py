@@ -16,6 +16,7 @@ class TimeStepSolver:
 
     def __init__(self, graph: "ModelGraph"):  # type: ignore[name-defined]
         self.graph = graph
+        self._start_of_step_ids = graph.get_start_of_step_connection_ids()
 
     def resolve_inputs(
         self,
@@ -27,7 +28,8 @@ class TimeStepSolver:
 
         For each input port:
           - Find all connections feeding that port.
-          - Sum their source values from state (fan-in support).
+          - Sum their source values from state (fan-in support). Stock levels
+            and looped stock flows are read at their start-of-step value.
           - If no connections and port is optional: omit from dict (element
             uses its default of 0.0 via .get()).
           - Required unconnected ports are caught by the validator before we
@@ -44,7 +46,9 @@ class TimeStepSolver:
 
             total = 0.0
             for conn in connections:
-                total += state.get(conn.from_element_id, conn.from_port_name)
+                read = (state.get_step_start if conn.id in self._start_of_step_ids
+                        else state.get)
+                total += read(conn.from_element_id, conn.from_port_name)
 
             result[port_name] = total
 

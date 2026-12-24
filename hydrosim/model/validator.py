@@ -9,6 +9,7 @@ from hydrosim.model.base import (
     ERR_MISSING_REQUIRED_INPUT,
     ERR_NO_ELEMENTS,
     ERR_UNKNOWN_REFERENCE,
+    WARN_FEEDBACK_DELAY,
     WARN_MISSING_DESCRIPTION,
     WARN_UNITS_MISMATCH,
     WARN_TIMESERIES_SHORT,
@@ -56,6 +57,7 @@ class ModelValidator:
         """Non-blocking issues. Simulation proceeds but these are written to the log."""
         warnings: list[ValidationWarning] = []
         warnings.extend(self._warn_isolated_elements())
+        warnings.extend(self._warn_feedback_delay())
         warnings.extend(self._warn_units_mismatch())
         warnings.extend(self._warn_timeseries_too_short(settings))
         warnings.extend(self._warn_missing_descriptions())
@@ -201,6 +203,22 @@ class ModelValidator:
                 message=(
                     f"'{el.name}' ({el.__class__.__name__}) has no connections "
                     f"and will not be used in this simulation run."
+                ),
+            ))
+        return warnings
+
+    def _warn_feedback_delay(self) -> list[ValidationWarning]:
+        """Warn for each stock flow that a loop forces to arrive one step late."""
+        warnings: list[ValidationWarning] = []
+        for conn in self.graph.get_feedback_connections():
+            from_el = self.graph.get_element(conn.from_element_id)
+            to_el   = self.graph.get_element(conn.to_element_id)
+            warnings.append(ValidationWarning(
+                code=WARN_FEEDBACK_DELAY,
+                element_id=conn.to_element_id,
+                message=(
+                    f"'{from_el.name}.{conn.from_port_name}' → '{to_el.name}' is "
+                    f"part of a loop, so it arrives one timestep late."
                 ),
             ))
         return warnings

@@ -94,6 +94,20 @@ class SimState:
     step:    int
     values:  dict[str, dict[str, float]]  # values[element_id][port_name]
     storage: dict[str, float]             # storage[element_id] for stock elements
+    # Stock outputs as they stood when the current step began (see begin_step)
+    step_start: dict[str, dict[str, float]] = field(default_factory=dict)
+
+    def begin_step(self) -> None:
+        """Remember every stock's outputs before any element computes this step."""
+        self.step_start = {
+            eid: dict(self.values.get(eid, {})) for eid in self.storage
+        }
+
+    def get_step_start(self, element_id: str, port_name: str) -> float:
+        """Value at the start of this step; the current value if none was remembered."""
+        if element_id in self.step_start:
+            return self.step_start[element_id].get(port_name, 0.0)
+        return self.get(element_id, port_name)
 
     def get(self, element_id: str, port_name: str) -> float:
         """Safe read — returns 0.0 if the key is not yet present."""
@@ -137,6 +151,7 @@ WARN_UNITS_MISMATCH      = "UNITS_MISMATCH"
 WARN_TIMESERIES_SHORT    = "TIMESERIES_SHORT"
 WARN_MISSING_DESCRIPTION = "MISSING_DESCRIPTION"
 WARN_WATER_BALANCE_ERROR = "WATER_BALANCE_ERROR"
+WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
 
 
 # ── Exception hierarchy ────────────────────────────────────────────────────────
@@ -193,6 +208,10 @@ class ElementBase(ABC):
     Abstract base class for all HydroSim elements.
     Subclass this for each element type — never instantiate directly.
     """
+
+    # Output ports holding a stored level rather than a flow. Other elements read
+    # these at their start-of-step value, so they never affect execution order.
+    LEVEL_PORTS: frozenset[str] = frozenset()
 
     def __init__(
         self,

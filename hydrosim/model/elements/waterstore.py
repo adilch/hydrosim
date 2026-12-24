@@ -16,9 +16,12 @@ from hydrosim.model.base import (
 class WaterStore(ElementBase):
     """
     Integrates net flux (inflow - outflow) over time using forward Euler.
-    This is a STATE VARIABLE — its output at timestep t uses its stored
-    value from t-1. Call initialise() before the timestep loop.
+    This is a STATE VARIABLE — other elements read 'storage' at its value from
+    the start of the step, while 'overflow' and 'deficit' are flows that reach
+    them in the same step. Call initialise() before the timestep loop.
     """
+
+    LEVEL_PORTS = frozenset({"storage"})
 
     def __init__(
         self,

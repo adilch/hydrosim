@@ -539,7 +539,8 @@ class WaterStore(ElementBase):
 ```
 
 **Key behaviour:**
-- `is_stock()` returns `True` — the graph treats this element's OUTPUT as available from the PREVIOUS timestep, breaking what would otherwise be a circular dependency
+- `is_stock()` returns `True` — the graph leaves this element's outputs out of the circular dependency check
+- `LEVEL_PORTS` names the outputs (`storage`) that other elements read at their start-of-step value; the other outputs (`overflow`, `deficit`) are flows and reach other elements in the same timestep
 - `initialise()` must be called before the loop
 - `compute()` reads `state.storage[self.id]` for the previous value, not `state.get(self.id, "storage")` which would be the value just written this step
 
@@ -902,7 +903,7 @@ class ModelGraph:
         return not from_element.is_stock()
 ```
 
-**Key design:** The NetworkX graph only includes edges from non-stock elements. This means `WaterStore.storage → TimeHistoryResult` does NOT create an nx edge, allowing the graph to remain acyclic even when storage feeds back into calculations.
+**Key design:** The stored NetworkX graph only includes edges from non-stock elements; `get_execution_order()` adds stock flows (overflow, deficit) on top of it, except those that form a loop. This means `WaterStore.storage → TimeHistoryResult` does NOT create an nx edge, allowing the graph to remain acyclic even when storage feeds back into calculations.
 
 ---
 

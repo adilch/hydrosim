@@ -624,7 +624,7 @@ The simulation engine resolves the correct order to evaluate elements at each ti
 **Algorithm:**
 1. Build directed acyclic graph (DAG) of element dependencies from connections
 2. Apply Kahn's algorithm to produce a topologically sorted execution order
-3. Stock elements (WaterStore) are treated as state variables — their output at timestep `t` is their stored value from timestep `t-1`, so they do not create dependency cycles
+3. Stock elements (WaterStore, Reservoir) are treated as state variables. Their **levels** (storage, volume, level, area) are read by other elements at the start-of-step value, i.e. the stored value from timestep `t-1`, so they do not create dependency cycles. Their **flows** (overflow, deficit) reach other elements in the same timestep, so the stock is computed first. If such flows form a loop (A spills to B, B spills to A), every stock flow in the loop arrives one timestep late and a `FEEDBACK_DELAY` warning is logged
 4. If a circular dependency exists among non-stock elements, raise `CircularDependencyError`
 
 **Execution order example:**

@@ -213,6 +213,7 @@ class SimulationRunner:
 
             state.t    = t
             state.step = i
+            state.begin_step()
 
             for element in execution_order:
                 connections_in = solver.resolve_inputs(element, state)

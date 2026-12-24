@@ -26,8 +26,9 @@ class ModelGraph:
         self._elements:    dict[str, ElementBase] = {}
         self._connections: dict[str, Connection]  = {}
         # NetworkX graph for dependency analysis.
-        # Edges represent "must be computed after" relationships.
-        # Stock element outputs do NOT create edges (they provide prev-step values).
+        # Edges represent "must be computed after" relationships between elements,
+        # leaving out everything that comes from a stock. This graph must stay
+        # acyclic; _same_step_graph() adds the stock flows on top of it.
         self._nx_graph: nx.DiGraph = nx.DiGraph()
 
     # ── Element management ────────────────────────────────────────────────────
@@ -201,8 +202,15 @@ class ModelGraph:
         if conn is None:
             raise KeyError(f"Connection '{connection_id}' not found")
         del self._connections[connection_id]
-        # Remove the nx edge if it exists (stock outputs don't have edges)
-        if self._nx_graph.has_edge(conn.from_element_id, conn.to_element_id):
+        # Remove the nx edge if it exists (stock outputs don't have edges), unless
+        # another connection between the same two elements still needs it.
+        still_linked = any(
+            c.to_element_id == conn.to_element_id
+            for c in self.get_connections_from(conn.from_element_id)
+        )
+        if not still_linked and self._nx_graph.has_edge(
+            conn.from_element_id, conn.to_element_id
+        ):
             self._nx_graph.remove_edge(conn.from_element_id, conn.to_element_id)
 
     def get_connection(self, connection_id: str) -> Connection:
@@ -242,7 +250,7 @@ class ModelGraph:
             cycles = list(nx.simple_cycles(self._nx_graph))
             raise CircularDependencyError(cycles)
 
-        sorted_ids = list(nx.topological_sort(self._nx_graph))
+        sorted_ids = list(nx.topological_sort(self._same_step_graph()))
 
         # topological_sort only includes nodes reachable in the sort order;
         # isolated nodes (no edges) are included in the nx graph but may
@@ -262,9 +270,37 @@ class ModelGraph:
         """All elements that must be computed before this one."""
         return [
             self._elements[eid]
-            for eid in nx.ancestors(self._nx_graph, element_id)
+            for eid in nx.ancestors(self._same_step_graph(), element_id)
             if eid in self._elements
         ]
+
+    def get_feedback_connections(self) -> list[Connection]:
+        """
+        Stock flows (overflow, deficit) that are part of a loop, e.g. A spills to
+        B and B spills back to A. Neither end can be computed first, so every such
+        connection carries its value one timestep late.
+        """
+        flows = self._stock_flow_connections()
+        graph = self._nx_graph.copy()
+        graph.add_edges_from((c.from_element_id, c.to_element_id) for c in flows)
+        loop_of = {
+            eid: i
+            for i, members in enumerate(nx.strongly_connected_components(graph))
+            for eid in members
+        }
+        return [c for c in flows
+                if loop_of[c.from_element_id] == loop_of[c.to_element_id]]
+
+    def get_start_of_step_connection_ids(self) -> set[str]:
+        """
+        Connections whose value is read as it stood at the start of the step:
+        every stock level, plus any stock flow that is part of a loop.
+        """
+        levels = {
+            c.id for c in self._connections.values()
+            if c.from_port_name in self._elements[c.from_element_id].LEVEL_PORTS
+        }
+        return levels | {c.id for c in self.get_feedback_connections()}
 
     def build_name_to_id_map(self) -> dict[str, str]:
         """
@@ -277,8 +313,29 @@ class ModelGraph:
 
     def _should_add_nx_edge(self, from_element: ElementBase) -> bool:
         """
-        Stock elements provide their PREVIOUS timestep value, so their output
-        connections do NOT create a topological dependency.
+        Stock outputs may legitimately feed back into the stock itself, so they
+        are kept out of the graph that is checked for circular dependencies.
         All other elements (Input, Expression, Result) DO create dependency edges.
         """
         return not from_element.is_stock()
+
+    def _stock_flow_connections(self) -> list[Connection]:
+        """Connections carrying a flow (not a stored level) out of a stock."""
+        return [
+            c for c in self._connections.values()
+            if self._elements[c.from_element_id].is_stock()
+            and c.from_port_name not in self._elements[c.from_element_id].LEVEL_PORTS
+        ]
+
+    def _same_step_graph(self) -> nx.DiGraph:
+        """
+        Every "must be computed first" relationship within one timestep. Always
+        acyclic when _nx_graph is, because looped stock flows are left out.
+        """
+        delayed = {c.id for c in self.get_feedback_connections()}
+        graph   = self._nx_graph.copy()
+        graph.add_edges_from(
+            (c.from_element_id, c.to_element_id)
+            for c in self._stock_flow_connections() if c.id not in delayed
+        )
+        return graph

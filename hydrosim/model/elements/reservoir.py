@@ -40,7 +40,12 @@ class Reservoir(ElementBase):
         'level'  — present only when bathymetry has ≥2 valid [elevation, volume] rows
         'area'   — present only when bathymetry has ≥2 valid [elevation, area] rows
     Call rebuild_output_ports() after changing self.bathymetry.
+
+    Other elements read volume, level and area at their start-of-step values;
+    overflow and deficit are flows that reach them in the same step.
     """
+
+    LEVEL_PORTS = frozenset({"volume", "level", "area"})
 
     def __init__(
         self,
