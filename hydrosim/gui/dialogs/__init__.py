@@ -4,7 +4,7 @@ Base dialog class shared by all element property dialogs.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
-from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter
+from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
@@ -38,6 +38,43 @@ def _make_icon_px(type_name: str, size: int, cat: str) -> QPixmap | None:
     return _load_svg_icon(icon_kind, size, col)
 
 
+class _Reason(QLabel):
+    """One error in the footer, in two lines at most. If cut, the tooltip has all of it."""
+
+    def __init__(self):
+        super().__init__()
+        self._message = ""
+        self.setFont(QFont(FONT_UI, 10))
+        self.setStyleSheet("color: #E53935;")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def show_message(self, message: str) -> None:
+        self._message = message
+        self._fit()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        text   = " ".join(self._message.split())
+        layout = QTextLayout(text, self.font())
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(option)
+        layout.beginLayout()
+        line = layout.createLine()
+        line.setLineWidth(self.width())
+        layout.endLayout()
+
+        first, rest = text[:line.textLength()], text[line.textLength():]
+        second = self.fontMetrics().elidedText(
+            rest, Qt.TextElideMode.ElideRight, self.width())
+        self.setText(f"{first.rstrip()}\n{second}" if rest else first)
+        self.setToolTip(self._message if second != rest else "")
+
+
 class BaseElementDialog(QDialog):
     """
     Modal property dialog for any element type.
@@ -47,12 +84,16 @@ class BaseElementDialog(QDialog):
         ─────── 1px separator ───────────────────
         Body    (subclass fills this)
         ─────── 1px separator ───────────────────
-        Footer  (Cancel | OK)
+        Footer  (first error | Cancel | OK)
 
     Subclasses must implement:
         _build_body() -> QWidget
         apply_changes() -> None    (all of the changes: _validate() found no errors)
         _validate() -> list[str]   (return error strings; empty = valid)
+
+    The footer shows the first error, because the text beside the field can be out
+    of sight in the scrolling body. An error that _validate() only passes to
+    _show_error() is shown there as well, but does not disable OK.
 
     After OK, removed_links names the links that the change took with it, as
     "BlueReservoir.area → EvapLoss".
@@ -68,11 +109,11 @@ class BaseElementDialog(QDialog):
         super().__init__(parent)
         self.element   = element
         self.graph     = graph
-        self._errors:  list[str] = []
+        self._errors:  list[str] = []   # they disable OK
+        self._shown_errors: list[str] = []   # beside the fields
         self.removed_links: list[str] = []
 
         self.setModal(True)
-        self.setMinimumWidth(min_width)
         self.setStyleSheet(
             f"QDialog {{ background: {PANEL_BG}; border-radius: 14px; }}"
         )
@@ -95,6 +136,11 @@ class BaseElementDialog(QDialog):
         root.addWidget(self._separator())
         foot, self._ok_btn = self._build_footer()
         root.addWidget(foot)
+
+        # Wide enough for all the fields, so that the body never scrolls sideways
+        self.setMinimumWidth(max(min_width, (
+            self._body_widget.minimumSizeHint().width()
+            + scroll.verticalScrollBar().sizeHint().width())))
 
         self._run_validation()
 
@@ -162,7 +208,8 @@ class BaseElementDialog(QDialog):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(20, 0, 20, 0)
         lay.setSpacing(10)
-        lay.addStretch()
+        self._reason = _Reason()
+        lay.addWidget(self._reason, stretch=1)
 
         cancel_btn = QPushButton("Cancel")
         cancel_btn.setFixedSize(80, 34)
@@ -190,11 +237,13 @@ class BaseElementDialog(QDialog):
     # ── Validation ────────────────────────────────────────────────────────────
 
     def _run_validation(self) -> None:
-        """Run all validators; update OK button and any inline error labels."""
+        """Run all validators; update OK button, footer and any inline error labels."""
         if self._is_gone():
             return
+        self._shown_errors.clear()
         self._errors = self._validate()
         self._ok_btn.setEnabled(len(self._errors) == 0)
+        self._reason.show_message(next(iter(self._errors + self._shown_errors), ""))
 
     def _validate(self) -> list[str]:
         """Override in subclasses. Return list of error strings."""
@@ -244,11 +293,14 @@ class BaseElementDialog(QDialog):
         lbl.setStyleSheet("color: #E53935;")
         lbl.setVisible(False)
         lbl.setWordWrap(True)
+        lbl.setMinimumWidth(1)   # or a long word would widen the body
         return lbl
 
     def _show_error(self, lbl: QLabel, msg: str) -> None:
         lbl.setText(msg)
         lbl.setVisible(bool(msg))
+        if msg:
+            self._shown_errors.append(msg)
 
     @staticmethod
     def _body_layout() -> tuple[QWidget, QVBoxLayout]:

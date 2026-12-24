@@ -260,6 +260,7 @@ class ReservoirDialog(BaseElementDialog):
         s.setDecimals(4)
         s.setValue(float(value))
         s.setFont(QFont(FONT_MONO, 11))
+        s.setMinimumWidth(150)   # with room for hi, three in a row would be too wide
         return s
 
     def _add_table_row(self, elev="", vol="", area="") -> None:

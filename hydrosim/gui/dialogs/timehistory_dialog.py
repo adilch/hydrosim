@@ -114,6 +114,8 @@ class TimeHistoryDialog(BaseElementDialog):
         self._name_field.textChanged.connect(self._run_validation)
         self._ymin_auto.toggled.connect(lambda v: self._ymin_spin.setEnabled(not v))
         self._ymax_auto.toggled.connect(lambda v: self._ymax_spin.setEnabled(not v))
+        self._ymin_auto.toggled.connect(self._run_validation)
+        self._ymax_auto.toggled.connect(self._run_validation)
         self._ymin_spin.valueChanged.connect(self._run_validation)
         self._ymax_spin.valueChanged.connect(self._run_validation)
         return w

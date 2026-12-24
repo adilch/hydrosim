@@ -3,7 +3,7 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox, QScrollArea
 
 from hydrosim.model import editing
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
@@ -457,6 +457,115 @@ def test_dots_show_new_units(window, example, name, field, units):
     assert_in_step(window)
 
 
+# ── The reason why OK is grey ─────────────────────────────────────────────────
+
+def reason(dialog):
+    """
+    What the bottom bar of a dialog says, all of it, or "" if nothing. Fails if a
+    part of the text cannot be seen, or if not all of it is there and no tooltip has it.
+    """
+    QApplication.processEvents()
+    bar, ok = dialog._ok_btn.parentWidget(), dialog._ok_btn
+    said = [label for label in bar.findChildren(QLabel) if label.text()]
+    if not said:
+        return ""
+    label, = said
+    needed = label.fontMetrics().boundingRect(label.rect(), 0, label.text())
+    assert label.rect().contains(needed) and label.text().count("\n") <= 1
+    assert label.visibleRegion().boundingRect() == label.rect()
+    assert dialog.rect().contains(bar.geometry()) and label.geometry().right() < ok.x()
+    if label.toolTip():
+        assert label.text().endswith("…")
+        return label.toolTip()
+    return label.text().replace("\n", " ")
+
+
+def scrolls_sideways(dialog):
+    return dialog.findChild(QScrollArea).horizontalScrollBar().maximum() > 0
+
+
+def spoil_chart(dialog):
+    dialog._ymin_auto.setChecked(False)
+    dialog._ymax_auto.setChecked(False)
+    dialog._ymin_spin.setValue(dialog._ymax_spin.value())
+
+
+@pytest.mark.parametrize("example, name, spoil, repair, problem", [
+    (HAWKESBURY, "RunoffCoeff",
+     lambda dialog: dialog._name_field.setText("max"),
+     lambda dialog: dialog._name_field.setText("Coefficient"),
+     "Name 'max' has its own meaning in formulas and cannot be used"),
+    (HAWKESBURY, "PET",
+     lambda dialog: dialog._clear_all(),
+     lambda dialog: dialog._add_empty_row(),
+     "Time series must have at least one row"),
+    (HAWKESBURY, "SoilMoisture",
+     lambda dialog: dialog._upper_spin.setValue(-1),
+     lambda dialog: dialog._unbounded_cb.setChecked(True),
+     "Upper bound must be greater than lower bound"),
+    (BLUE_MOUNTAINS, "BlueReservoir",
+     lambda dialog: dialog._table.item(0, 1).setText("1e12"),
+     lambda dialog: dialog._clear_all(),
+     "Volumes must be non-decreasing with elevation"),
+    (HAWKESBURY, "RunoffRate",
+     lambda dialog: dialog._formula_edit.setPlainText("Rain * RunoffCoeff"),
+     lambda dialog: dialog._formula_edit.setPlainText("PET * RunoffCoeff"),
+     "Unknown element(s): Rain"),
+    (HAWKESBURY, "SoilMoisture_Plot",
+     spoil_chart,
+     lambda dialog: dialog._ymax_auto.setChecked(True),
+     "Y-axis minimum must be less than maximum"),
+], ids=["Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression", "Chart"])
+def test_the_reason_for_a_grey_ok_is_in_sight(window, example, name, spoil, repair, problem):
+    open_example(window, example)
+
+    def act(dialog):
+        assert reason(dialog) == "" and not scrolls_sideways(dialog)
+        spoil(dialog)
+        assert not dialog._ok_btn.isEnabled()
+        assert reason(dialog) == problem and not scrolls_sideways(dialog)
+        repair(dialog)
+        assert dialog._ok_btn.isEnabled()
+        assert reason(dialog) == ""
+
+    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
+
+
+def test_a_long_reason_is_in_the_tooltip(window):
+    open_example(window, HAWKESBURY)
+
+    def act(dialog):
+        names = [f"Unknown_{n}" for n in range(60)]
+        dialog._formula_edit.setPlainText(" + ".join(names))
+        assert reason(dialog) == f"Unknown element(s): {', '.join(names)}"
+        label = dialog._ok_btn.parentWidget().findChild(QLabel)
+        assert label.toolTip() and "Unknown_1, " in label.text()
+        before = len(label.text())
+        dialog.resize(dialog.width() * 2, dialog.height())
+        assert reason(dialog) == f"Unknown element(s): {', '.join(names)}"
+        assert len(label.text()) > before
+
+        dialog._name_field.setText("")   # the first of two errors
+        assert reason(dialog) == "Name is required" and not label.toolTip()
+
+    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
+
+
+def test_long_names_do_not_widen_a_dialog_without_end(window):
+    long_name = "Rain_" * 60
+    show(window, Constant("PET"), Constant(long_name), Expression(long_name + "2", "1"))
+    runoff = element(window, long_name + "2")
+
+    def act(dialog):
+        width = dialog.width()
+        for formula in (long_name + "3", f"{long_name}2 * 2"):   # the name last, and first
+            dialog._formula_edit.setPlainText(formula)
+            assert long_name in reason(dialog)
+            assert dialog.width() == width < 3000 and not scrolls_sideways(dialog)
+
+    in_dialog(lambda: window._open_property_dialog(runoff), act)
+
+
 # ── The formula dialog ────────────────────────────────────────────────────────
 
 def test_formula_in_the_dialog(window, boxes):
@@ -569,6 +678,7 @@ def test_an_unchanged_formula_blocks_nothing(window):
 
     def change(dialog):
         assert dialog._formula_err.text() == problem   # shown, but no obstacle
+        assert reason(dialog) == problem
         dialog._name_field.setText("Sum")
         dialog._desc_field.setText("Both")
         dialog._units_field.setText("mm")

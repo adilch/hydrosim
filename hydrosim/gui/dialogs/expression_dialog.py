@@ -260,24 +260,28 @@ class ExpressionDialog(BaseElementDialog):
 
 class _FlowLayout:
     """Wraps widgets in a flow — simple implementation using QHBoxLayout rows."""
+
+    ROW_WIDTH = 520   # what the dialog has room for at its default size
+
     def __init__(self, parent: QWidget):
         self._parent = parent
         self._outer  = QVBoxLayout(parent)
         self._outer.setContentsMargins(0, 0, 0, 0)
         self._outer.setSpacing(4)
         self._current_row: QHBoxLayout | None = None
-        self._row_count = 0
-        self._per_row   = 3
+        self._row_width = 0
 
     def setSpacing(self, s: int) -> None:
         self._outer.setSpacing(s)
 
     def addWidget(self, w: QWidget) -> None:
-        if self._current_row is None or self._row_count >= self._per_row:
+        w.setMaximumWidth(self.ROW_WIDTH)   # one with a very long text is cut
+        width = min(w.sizeHint().width(), self.ROW_WIDTH) + 6
+        if self._current_row is None or self._row_width + width > self.ROW_WIDTH + 6:
             self._current_row = QHBoxLayout()
             self._current_row.setSpacing(6)
             self._current_row.setContentsMargins(0,0,0,0)
             self._outer.addLayout(self._current_row)
-            self._row_count = 0
+            self._row_width = 0
         self._current_row.addWidget(w)
-        self._row_count += 1
+        self._row_width += width
