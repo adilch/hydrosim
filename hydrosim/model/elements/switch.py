@@ -9,9 +9,9 @@ from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, number_text
 
 # A store that gets to 80 in 365 equal steps ends 2e-13 below it, because a computer rounds
-# every number. In 87,600 steps this gets to 6e-12 of the highest level that the store had,
-# however low the level is that it falls to.
-_HAIR = 1e-11
+# every number. In the 525,600 minutes of a year this gets to 1.3e-11 of the highest level
+# that the store had, however low the level is that it falls to.
+_HAIR = 1e-10
 
 
 class Switch(FieldElement):

@@ -218,6 +218,8 @@ def test_another_month_or_shape_changes_only_what_it_says():
     (dict(months=by_month(Feb=[0.2, 0.6, ""])), "Months, February: Mean rain on a wet day needs a number"),
     (dict(months=[USUAL] * 11), "Months must have 12 rows"),
     (dict(shape=0), "Shape must be above 0"), (dict(shape=-1), "Shape must be 0 or more"),
+    (dict(months=by_month(Jul=[0.2, 0.6, 1e308])), "The values would be too large to calculate with"),
+    (dict(months=by_month(Jul=[0.2, 0.6, 1e307]), shape=1e-10), "The values would be too large to calculate with"),
 ])
 def test_refused_with_a_reason(parameters, message):
     assert messages(**parameters) == [message]
@@ -226,6 +228,17 @@ def test_refused_with_a_reason(parameters, message):
 @pytest.mark.parametrize("shape", [5e-324, 1e-300, 1e-3, 1e3, 1e300])
 def test_a_run_never_gets_a_value_that_is_no_number(shape):
     assert np.isfinite(days_of(300, shape=shape)).all()
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("shape", [1e-15, 1e-3, 0.75, EVEN])
+def test_the_largest_rain_that_is_not_refused(shape):
+    """Also in a step of many days, whose rain is added up."""
+    means = [10.0 ** power for power in range(280, 309)]
+    allowed = [mean for mean in means if not messages(months=[[0.2, 1, mean]] * 12, shape=shape)]
+    assert means[0] in allowed and means[-1] not in allowed
+    settings = run_settings(3, 10_000)
+    assert np.isfinite(rain_of(settings, months=[[0.2, 1, allowed[-1]]] * 12, shape=shape)).all()
 
 
 @pytest.mark.parametrize("steps, dt, start, is_refused", [

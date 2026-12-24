@@ -105,7 +105,8 @@ _BAD_CHARACTER = "The formula has a character that cannot be used"
 _COMMENT    = re.compile(r"#[^\r\n]*")
 _NEW_LINE   = re.compile(r"\r\n?|\n")
 _NEVER_USED = re.compile(r"[^\w\s.,()+\-*/%<>=!\\]")     # such as "$", "[" and quotes
-_LONE_EQUAL = re.compile(r"(?<![=!<>])=(?![=<>])")
+# The signs after a value, and any spaces between them, up to the one of a negative number
+_SIGNS      = re.compile(r"(?<=[\w.)]) *([=<>!*/%+-](?: *[=<>!*/%])*)")
 # At the end of a formula: a sign, a word, an open bracket, or a dot as in "Dam."
 _NEEDS_MORE = re.compile(
     r"(?:\*\*|//|[<>=!]=|[-+*/%<>(,]|\b(?:and|or|not|if|else)|(?<![\w.])[^\W\d]\w*\.)\Z")
@@ -127,6 +128,9 @@ def _unreadable(formula: str, error: SyntaxError) -> str:
         return "The formula must not begin with a space"
 
     text  = _COMMENT.sub(lambda comment: " " * len(comment.group()), formula)
+    apart = _signs_apart(text)
+    if apart:
+        return f'Write "{apart}" without a space between the two signs'
     start = _index(text, error.lineno, error.offset)
     never_used = _NEVER_USED.search(text)
     if never_used:
@@ -154,17 +158,20 @@ def _unreadable(formula: str, error: SyntaxError) -> str:
         while start and (text[start - 1].isalnum() or text[start - 1] in "_."):
             start -= 1
     rest = text[start:]
-    if not rest.strip():
-        return "The formula is not finished" if not rest else _BAD_CHARACTER
-    if rest[0].isspace() or not rest[0].isprintable():
-        return (f'There is a character that cannot be seen before "{_shown(rest[1:])}". '
+    if not rest:
+        return "The formula is not finished"
+    if not _can_be_seen(rest[0]):
+        after = next((rest[n:] for n, character in enumerate(rest) if _can_be_seen(character)), "")
+        if not after:
+            return "There is a character that cannot be seen at the end of the formula. Delete it"
+        return (f'There is a character that cannot be seen before "{_shown(after)}". '
                 "Put a space in its place")
     return f'The formula cannot be read from "{_shown(rest)}" on'
 
 
 def _what_is_missing(text: str) -> str:
     """A bracket, or what comes after the last sign. "" if it is neither."""
-    if _LONE_EQUAL.search(text):
+    if "=" in _signs(text):
         return 'To compare, write "==" and not "="'
     still_open = 0
     for n, sign in enumerate(text):
@@ -177,6 +184,21 @@ def _what_is_missing(text: str) -> str:
     if last:
         return f'The formula is not finished: something is missing after "{last.group()}"'
     return 'A closing bracket ")" is missing' if still_open else ""
+
+
+def _signs(text: str) -> list[str]:
+    """The signs after each value, as they are typed: ">=", "> =", "=", "**"."""
+    return _SIGNS.findall("".join(c if _can_be_seen(c) else " " for c in text))
+
+
+def _signs_apart(text: str) -> str:
+    """A comparison that is typed with a space between its two signs, without that space."""
+    return next((signs[0] + signs[-1] for signs in _signs(text)
+                 if " " in signs and signs.replace(" ", "") in (">=", "<=", "!=", "==")), "")
+
+
+def _can_be_seen(character: str) -> bool:
+    return character.isprintable() and not character.isspace()
 
 
 def _index(text: str, line: int, column: int) -> int:

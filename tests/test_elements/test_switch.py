@@ -123,6 +123,19 @@ def test_a_store_that_is_emptied_in_equal_steps(start, steps):
     assert fill(start, 0, steps, turns_on="below", on_at=0, off_at=0) == [steps]
 
 
+@pytest.mark.parametrize("first, last, turns_on", [(1000, 300, "below"), (1000, 0, "below"), (0, 1000, "above")])
+def test_a_year_of_minutes(first, last, turns_on):
+    """The rounding of 525,600 steps adds up to 1e-11 of the highest level."""
+    steps = 365 * 24 * 60
+    storage, flow, dt, levels = float(first), (last - first) / 365, 1 / (24 * 60), []
+    for _ in range(steps):
+        storage += flow * dt
+        levels.append(storage)
+    assert abs(levels[-1] - last) > 1e-9        # so there is something to forgive
+    switch = Switch("P", turns_on=turns_on, on_at=last, off_at=last)
+    assert compute_steps(switch, {"level": [first, *levels[-3:]]})["on"] == [0, 0, 0, 1]
+
+
 def test_a_little_water_is_not_an_empty_store():
     switch = Switch("P", turns_on="below", on_at=0, off_at=0)
     out = run_element(switch, {"level": [100, 0.000001, 0, 0.000001]})

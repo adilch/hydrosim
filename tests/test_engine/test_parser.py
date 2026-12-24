@@ -447,7 +447,25 @@ def test_a_root_that_does_no_harm(formula, expected):
     ("max(Rain Dam)", 'Something is missing in "Rain Dam", such as a comma or a sign'),
     ("if_(Rain = 3, 1, 0)", 'To compare, write "==" and not "="'),
     ("Rain = 3", 'To compare, write "==" and not "="'),
+    ("(Rain) = -3", 'To compare, write "==" and not "="'),
+    ("Rain > = 3", 'Write ">=" without a space between the two signs'),
+    ("Rain < = -3", 'Write "<=" without a space between the two signs'),
+    ("if_(Rain !  = 3, 1, 0)", 'Write "!=" without a space between the two signs'),
+    ("Rain = = 3", 'Write "==" without a space between the two signs'),
+    ("Rain >\u00a0= 3", 'Write ">=" without a space between the two signs'),
+    ("Rain >\u200b= 3", 'Write ">=" without a space between the two signs'),
+    ("x += 3", 'The formula cannot be read from "+= 3" on'),
+    ("Rain *= 2", 'The formula cannot be read from "*= 2" on'),
+    ("Rain * = 2", 'The formula cannot be read from "= 2" on'),
+    ("Rain => 3", 'The formula cannot be read from "=> 3" on'),
+    ("Rain > = = 3", 'The formula cannot be read from "= = 3" on'),
+    ("= Rain * 2", 'The formula cannot be read from "= Rain * 2" on'),
     ("Rain\u00a0* 2", 'There is a character that cannot be seen before "* 2". Put a space in its place'),
+    ("Rain\u200b\u200b* 2", 'There is a character that cannot be seen before "* 2". Put a space in its place'),
+    ("Rain\u200b", "There is a character that cannot be seen at the end of the formula. Delete it"),
+    ("Rain * 2\u200b \u200b ", "There is a character that cannot be seen at the end of the formula. Delete it"),
+    ("Rain * 2\u00a0", "There is a character that cannot be seen at the end of the formula. Delete it"),
+    ("Rain\ufeff  # per day", "There is a character that cannot be seen at the end of the formula. Delete it"),
     ("Rain\n+ 3", 'The new line before "+ 3" is only possible inside brackets'),
     ("Rain +\r\n3", 'The new line before "3" is only possible inside brackets'),
     ("Rain * * 3\n+ 2", 'The formula cannot be read from "* 3 + 2" on'),
@@ -480,6 +498,14 @@ def test_every_unfinished_formula_gets_plain_words():
         (message, *_) = ExpressionParser.validate_syntax(text)
         assert not {"syntax", "invalid", "position", "literal", "expression"} & set(message.lower().split())
         assert "  " not in message and '""' not in message
+
+
+@pytest.mark.parametrize("sign", [">", "<", "!", "="])
+def test_the_advice_about_a_sign_leads_to_a_formula_that_can_be_read(sign):
+    wrong = f"if_(Rain {sign} = 3, 1, 0)"
+    (message,) = ExpressionParser.validate_syntax(wrong)
+    advised = message.split('"')[1]
+    assert ExpressionParser.validate_syntax(wrong.replace(f"{sign} =", advised)) == []
 
 
 def test_all_places_say_the_same():
