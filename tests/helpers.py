@@ -30,12 +30,14 @@ def run_element(
     inputs:     dict[str, list[float]],
     dt:         float = 1.0,
     start_date: date | None = None,
+    steps:      int | None = None,
 ) -> dict[str, list[float]]:
     """
     Run one element, each input fed by a Time Series with one value per step, and
-    return all its outputs by name. All inputs have the same number of values.
+    return all its outputs by name. All inputs have the same number of values. `steps`
+    is for an element without inputs.
     """
-    (steps,) = {len(values) for values in inputs.values()}
+    (steps,) = {len(values) for values in inputs.values()} or {steps}
     settings = run_settings(steps, dt, start_date)
     graph = ModelGraph()
     graph.add_element(element)

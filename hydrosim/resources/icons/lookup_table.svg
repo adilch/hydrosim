@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A curve with one of its points, read across and up -->
+  <path d="M3 8.2h7.4V17H3z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M3 3v14h14M5.4 14C6.6 10.6 8.4 8.8 10.4 8.2c2-.7 3.8-1.5 6.2-4.2"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="10.4" cy="8.2" r="1.8" fill="currentColor"/>
+</svg>

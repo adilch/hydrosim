@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
+from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.styles.theme import (
     FONT_UI, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
     TEXT_SECONDARY,
@@ -396,7 +397,8 @@ def _from_text(field: Field, text: str) -> object:
 
 class _TableEditor(QWidget):
     """
-    A table of a field, with buttons to add and remove rows unless they are fixed.
+    A table of a field, with buttons to add and remove rows unless they are fixed. A
+    table of numbers can also come from a CSV file.
     Every row counts, also an empty one, so that messages have the row numbers that
     the user sees, and no row is left out without a word.
     """
@@ -430,7 +432,13 @@ class _TableEditor(QWidget):
             add.clicked.connect(self._add_row)
             self._remove_button = QPushButton("− Remove row")
             self._remove_button.clicked.connect(self._remove_row)
-            for button in (add, self._remove_button):
+            in_a_row = [add, self._remove_button]
+            if all(column.kind in ("number", "integer") for column in field.columns):
+                load = QPushButton("Import")
+                load.setToolTip("Take the rows from a CSV file, in place of those in the table")
+                load.clicked.connect(self._import_csv)
+                in_a_row.append(load)
+            for button in in_a_row:
                 button.setProperty("compact", True)
                 buttons.addWidget(button)
             buttons.addStretch()
@@ -509,6 +517,16 @@ class _TableEditor(QWidget):
         row = self._table.currentRow()
         del self._rows[row], self._old_rows[row]
         self._show_rows(current=min(row, len(self._rows) - 1))
+        self._store(self._rows)
+
+    def _import_csv(self) -> None:
+        count = len(self._field.columns)
+        import_csv(self, f"Import {self._field.label} CSV", count, count, self._replace_rows)
+
+    def _replace_rows(self, rows: list[list[float]]) -> None:
+        self._rows     = rows
+        self._old_rows = [None] * len(rows)
+        self._show_rows()
         self._store(self._rows)
 
 

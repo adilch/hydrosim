@@ -27,15 +27,16 @@ from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Lag, Pool, Reservoir, Routing, RunningTotal, Splitter,
-    Sum, TimeHistoryResult,
+    ELEMENT_TYPES, Constant, Expression, Lag, LookupTable, Pool, Reservoir, Routing, RunningTotal,
+    Splitter, Sum, TimeHistoryResult,
 )
 from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_elements.test_field_element import EMPTY_CELLS, ODD_VALUES, Reach, Sample
 from tests.test_gui.conftest import (
-    LEFT, WITHOUT_A_CHANGE, assert_in_step, edit, element, in_dialog, item, place, press, state,
+    LEFT, WITHOUT_A_CHANGE, assert_in_step, draw_link, edit, element, in_dialog, item, place, press,
+    state,
 )
 from tests.test_gui.test_editing import sources
 from tests.test_gui.test_undo import list_entry, results, undo
@@ -52,6 +53,8 @@ def test_catalogue_is_complete():
     for e in catalogue.ENTRIES:
         assert (ICONS / f"{e.icon}.svg").exists() and e.group in catalogue.GROUPS
         assert catalogue.entry(e.type_name) is e
+    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.INPUTS] == [
+        "Constant", "Time Series", "Lookup Table", "Schedule"]
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FLOWS] == [
         "Lag", "Sum", "Splitter", "Allocator", "Routing"]
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.STORES] == [
@@ -290,6 +293,43 @@ def test_removed_links_are_named(window, boxes, monkeypatch):
     (title, text), = boxes.shown
     assert title == "Links removed" and "Smp.out_3 → Chart" in text.splitlines()
     assert "curve" not in text
+    assert_in_step(window)
+
+
+def test_a_lookup_table_that_needs_no_input_any_more(window, qtbot, boxes):
+    """Its link goes and is named, undo brings it back, and a new input is free."""
+    graph = window._graph
+    stage, curve = Constant("Stage", 5.0), LookupTable("Curve", points=[[1, 10], [9, 90]])
+    chart = TimeHistoryResult("Chart")
+    for n, new in enumerate((stage, curve, chart)):
+        new.position = (260 * n, 0)
+        editing.add(graph, new)
+    editing.link(graph, stage.id, "value", curve.id, "input")
+    editing.link(graph, curve.id, "value", chart.id, "series_1")
+    window._after_edit()
+    before = state(window)
+
+    def read_with(label):
+        edit(window, "Curve", lambda dialog: choose(dialog, "read_with", label))
+
+    boxes.replies = [OK]
+    read_with("The month (1 to 12)")
+    (title, text), = boxes.shown
+    assert title == "Links removed" and "Stage.value → Curve" in text.splitlines()
+    assert list(curve.input_ports) == [] and len(window._graph.connections) == 1
+    assert_in_step(window)
+    undo(window, qtbot)
+    assert state(window) == before
+    assert_in_step(window)
+
+    boxes.replies = [OK]
+    read_with("Days since the start")
+    read_with("A linked value")
+    assert list(element(window, "Curve").input_ports) == ["input"]
+    assert len(window._graph.connections) == 1 and len(boxes.shown) == 2
+    assert_in_step(window)
+    draw_link(window, qtbot, "Stage", "value", "Curve", "input")
+    assert state(window) != before and len(window._graph.connections) == 2
     assert_in_step(window)
 
 
@@ -1030,6 +1070,51 @@ def test_rows_of_a_table(form, qtbot):
     assert form.values()["users"] == [] and not remove.isEnabled()
     qtbot.mouseClick(add, LEFT)
     assert cells(users) == [["", "1", "0"]]
+
+
+@pytest.fixture
+def import_text(tmp_path, boxes, qtbot):
+    """Click "Import" below a table, and return the boxes after that for the file."""
+    def run(editor, text, *replies):
+        path = tmp_path / "data.csv"
+        path.write_text(text, encoding="utf-8")
+        boxes.shown.clear()
+        boxes.replies = [path, *replies]
+        qtbot.mouseClick(button(editor, "Import"), LEFT)
+        assert boxes.replies == []
+        return boxes.shown[1:]
+    return run
+
+
+def test_a_table_from_a_file(qtbot, import_text):
+    """In place of the rows that were there, as in the curve of a Reservoir."""
+    form = FieldForm(LookupTable("Curve", points=[[7, 7], [8, 8]]))
+    qtbot.addWidget(form)
+    form.show()
+    points = form._editors["points"]
+    assert import_text(points, "Stage,Flow\n0,0\n1.5,20\n\n3,80\n") == []
+    assert form.values()["points"] == [[0, 0], [1.5, 20], [3, 80]] and form.problem() == ""
+    assert cells(points) == [["0", "0"], ["1.5", "20"], ["3", "80"]]
+
+    assert import_text(points, "4,5\n6,?\n", OK) == [
+        ("Rows Left Out", "1 row was left out, because a number in it is missing or cannot be read.")]
+    assert form.values()["points"] == [[4, 5]]
+    (title, _), = import_text(points, "a,b\nc,d\n", OK)
+    assert title == "Import Error" and form.values()["points"] == [[4, 5]]
+
+
+def test_a_table_with_one_column_from_a_file(qtbot, import_text):
+    form = FieldForm(Routing("Reach", method="unit_hydrograph"))
+    qtbot.addWidget(form)
+    form.show()
+    assert import_text(form._editors["shares"], "Share\n1\n3\n1\n") == []
+    assert form.values()["shares"] == [[1], [3], [1]] and form.problem() == ""
+
+
+def test_only_tables_of_numbers_come_from_a_file(form):
+    """Not one with names or choices, nor one with fixed rows."""
+    for editor in (form._editors["users"], FieldForm(Weather("W"))._editors["months"]):
+        assert not [b for b in editor.findChildren(QPushButton) if "Import" in b.text()]
 
 
 def test_the_form_says_which_row_was_which(qtbot):

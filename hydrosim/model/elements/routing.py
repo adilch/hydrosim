@@ -14,7 +14,7 @@ from hydrosim.model.base import (
     ValidationError,
 )
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, number_text
+from hydrosim.model.fields import Field, days_text, number_text
 
 # What is only rounding, each as a part of 1
 _WHOLE_STEPS   = 1e-9       # a delay this near to a whole number of steps is one
@@ -164,17 +164,17 @@ class Routing(FieldElement):
             return []
         low, high = muskingum_steps(self.days, self.x)
         if number_text(low) == number_text(high):
-            needed = f"of {_days(low)}"
+            needed = f"of {days_text(low)}"
         elif low == 0:
-            needed = f"of at most {_days(high)}"
+            needed = f"of at most {days_text(high)}"
         else:
-            needed = f"from {number_text(low)} to {_days(high)}"
+            needed = f"from {number_text(low)} to {days_text(high)}"
         return [ValidationError(
             code=ERR_INVALID_PARAMETER,
             element_id=self.id,
-            message=(f"'{self.name}': With a travel time of {_days(self.days)} and a weight X of "
+            message=(f"'{self.name}': With a travel time of {days_text(self.days)} and a weight X of "
                      f"{number_text(self.x)}, Muskingum needs a time step {needed}. "
-                     f"It is {_days(settings.dt)}"),
+                     f"It is {days_text(settings.dt)}"),
             suggestion=self._advice(settings.dt),
         )]
 
@@ -184,8 +184,8 @@ class Routing(FieldElement):
             return f"unit hydrograph, {count} {'step' if count == 1 else 'steps'}"
         if self.method == "reservoirs":
             reservoirs = "reservoir" if self.count == 1 else "reservoirs"
-            return f"{_days(self.days)}, {number_text(self.count)} {reservoirs}"
-        return f"{_days(self.days)}{', Muskingum' if self.method == 'muskingum' else ''}"
+            return f"{days_text(self.days)}, {number_text(self.count)} {reservoirs}"
+        return f"{days_text(self.days)}{', Muskingum' if self.method == 'muskingum' else ''}"
 
     def initialise(self, state: SimState) -> None:
         weights, travel_time = self._weights(state.dt, state.run.n_steps)
@@ -217,11 +217,11 @@ class Routing(FieldElement):
             for count in (fewest, fewest + 1):
                 each = float(number_text(self.days / count))    # as people will type it
                 if muskingum_takes(each, self.x, dt):
-                    return f"Use {count} Routings in a row, each with a travel time of {_days(each)}"
+                    return f"Use {count} Routings in a row, each with a travel time of {days_text(each)}"
         # The longest step with as few decimals as possible. The run settings take six.
         steps = (math.floor(high * 10 ** n + 1e-6) / 10 ** n for n in range(10))
         step  = next((step for step in steps if step and muskingum_takes(self.days, self.x, step)), high)
-        return f"Use a time step of {_days(step)}"
+        return f"Use a time step of {days_text(step)}"
 
     def _weights(self, dt: float, n: int) -> tuple[np.ndarray, float]:
         """The weights for n steps, and their mean delay in days, also if it is longer than that."""
@@ -290,7 +290,3 @@ class _WaterOnItsWay:
         """The water that is in transit at the end of this step."""
         coming = self._outflows[step + 1:step + 1 + self._window]
         return float(coming.sum()) * self._dt + self._later
-
-
-def _days(number: object) -> str:
-    return f"{number_text(number)} {'day' if number == 1 else 'days'}"

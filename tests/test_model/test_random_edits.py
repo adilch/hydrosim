@@ -10,8 +10,8 @@ import pytest
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, Pool, Reservoir, Routing, Splitter, Sum,
-    TimeHistoryResult, TimeSeries,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, Reservoir, Routing, Schedule,
+    Splitter, Sum, TimeHistoryResult, TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -29,6 +29,8 @@ OUTLETS = ["Town", "town", "Farm", "Mill", "real", "remainder", "inflow", "Town_
 # Tables of a Routing. The bad ones are allowed only while they do not apply
 GOOD_SHARES = [[[1], [2]], [[1]], [[0.5], [2], [0]]]
 BAD_SHARES  = [[], [[0]], [[-1]], [[None]], [["x"]], "x", None]
+# Points of a Lookup Table: the first two can be read by the month, and the last by nothing
+POINTS = [[[1, 0.1], [12, 0.5]], [[3, 0.2]], [[0, 0.1], [20, 0.4]], []]
 CURVE = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0], [2.0, 30.0, 9.0]]
 TYPES = [*ELEMENT_TYPES.values(), Dam]
 
@@ -42,12 +44,14 @@ def model_with_outlets():
     pool = Pool("Lake", outlets=[["Town", 1, 0.1], ["Farm", 2, 0.2]])
     share = Allocator("Share", demands=[["Town", 1, 0.1], ["Mill", 1, 0.1]])
     river = Routing("River", method="unit_hydrograph", shares=GOOD_SHARES[0])
+    gate, curve = Schedule("Gate", repeats=True), LookupTable("Curve", points=POINTS[0])
     x = Expression("X", "Dam.Town + Dam . farm - Weir.Town")
     y = Expression("Y", "max(Weir, Weir.mill) + Dam.Farm")
     z = Expression("Z", "Weir.Town + weir - Dam + Dam.Town")
     v = Expression("V", "Lake.Town + Lake - Share.Mill")
     w = Expression("W", "max(Share, Share.town) + Lake.Farm + Lake.unmet + River + River.in_transit")
-    for element in (rain, chart, total, dam, weir, pool, share, river, x, y, z, v, w):
+    u = Expression("U", "Curve * Gate.on + Curve.value - Gate.count")
+    for element in (rain, chart, total, dam, weir, pool, share, river, gate, curve, x, y, z, v, w, u):
         editing.add(graph, element)
     for element in (dam, pool):
         for port in ("inflow_1", "Town_demand", "Farm_demand", "inflow_2"):
@@ -58,6 +62,8 @@ def model_with_outlets():
     editing.link(graph, weir.id, "Town", pool.id, "inflow_3")
     editing.link(graph, share.id, "Town", river.id, "inflow")
     editing.link(graph, river.id, "outflow", pool.id, "inflow_4")
+    editing.link(graph, gate.id, "value", curve.id, "input")
+    editing.link(graph, curve.id, "value", pool.id, "inflow_5")
     for sources, target in (((dam, pool), chart), ((weir, share), total)):
         ports = [(source.id, port) for source in sources for port in source.output_ports]
         for source_id, port in ports:
@@ -302,10 +308,35 @@ def change_method(rng, graph, river):
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
+def change_reading(rng, graph, table):
+    """
+    Only a linked value needs the input: its link goes with it and is named, and no other
+    one does. Refused if the table has no points, or some that are none of a year.
+    """
+    links = all_links(graph)
+    values = {"read_with": rng.choice(["input", "input", "month", "day_of_year", "elapsed"])}
+    if rng.random() < 0.5:
+        values["points"] = rng.choice(POINTS)
+    points  = values.get("points", table.points)
+    is_good = points in POINTS[:2] or (points == POINTS[2] and values["read_with"] in ("input", "elapsed"))
+    lost    = {} if values["read_with"] == "input" else {
+        link: ends for link, ends in links.items() if ends[2] == table.id}
+    try:
+        removed = editing.set_parameters(graph, table.id, values)
+        assert is_good
+    except editing.EditError:
+        assert not is_good
+        raise
+    assert removed == [f"{graph.get_element(source).name}.{output} → {table.name}"
+                       for source, output, *_ in lost.values()]
+    assert all_links(graph) == {link: ends for link, ends in links.items() if link not in lost}
+    assert list(table.input_ports) == (["input"] if values["read_with"] == "input" else [])
+
+
 def random_edit(rng, graph):
     action = rng.choice(["add", "add", "delete", "rename", "set_formula",
                          "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units",
-                         "method"])
+                         "method", "reading"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -347,7 +378,7 @@ def random_edit(rng, graph):
             random_outlets(rng, graph, rng.choice(elements))
     elif action == "units":
         element = pick_element(rng, graph, FieldElement)
-        if element is not None:     # refused for a Splitter or an Allocator without outlets
+        if element is not None:     # refused for one that still needs outlets or points
             formulas = what_formulas_read(graph)
             editing.set_parameters(graph, element.id, {"units": rng.choice(["-", "ML", "mm"])})
             assert what_formulas_read(graph) == formulas
@@ -355,6 +386,10 @@ def random_edit(rng, graph):
         river = pick_element(rng, graph, Routing)
         if river is not None:
             change_method(rng, graph, river)
+    elif action == "reading":
+        table = pick_element(rng, graph, LookupTable)
+        if table is not None:
+            change_reading(rng, graph, table)
     elif action == "move":
         editing.move(graph, {element.id: (rng.uniform(0, 500), rng.uniform(0, 500))})
     else:   # clear a reservoir's curve, or give it one
@@ -407,6 +442,22 @@ def test_random_edits(seed):
     for _ in range(steps):
         history.undo()
     assert history.current == first
+
+
+def test_random_edits_reach_the_linked_input_of_a_lookup_table(monkeypatch):
+    """Or the check of what becomes of its link would prove nothing."""
+    removed, change = [], editing.set_parameters
+
+    def set_parameters(graph, element_id, values, *rows):
+        result = change(graph, element_id, values, *rows)
+        if "read_with" in values:
+            removed.append(len(result))
+        return result
+
+    monkeypatch.setattr(editing, "set_parameters", set_parameters)
+    for seed in range(60):
+        test_random_edits(seed)
+    assert removed.count(1) > 5 and removed.count(0) > 5
 
 
 @pytest.mark.parametrize("seed", range(100))

@@ -13,12 +13,13 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
+from hydrosim.gui.dialogs.field_dialog import FieldDialog
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
 from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
 from hydrosim.gui.results.hydrograph_widget import ResultsDashboard
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import ELEMENT_TYPES, Expression, Reservoir, TimeSeries
+from hydrosim.model.elements import ELEMENT_TYPES, Expression, LookupTable, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
 from tests.test_gui.conftest import edit, element, open_example
 from tests.test_gui.test_undo import HAWKESBURY, results, run
@@ -60,6 +61,7 @@ def test_run_now_on_the_yellow_line_can_be_read(look, window, qtbot):
     (TimeSeriesDialog, TimeSeries,
      ["+ Add Row", "− Delete Row", "Import CSV…", "Clear All"]),
     (ExpressionDialog, Expression, ["Test at t=0"]),
+    (FieldDialog, LookupTable, ["+ Add row", "− Remove row", "Import"]),
 ])
 def test_buttons_in_the_dialogs_can_be_read(look, qtbot, dialog, made, texts):
     graph, of = ModelGraph(), made("A")

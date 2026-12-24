@@ -141,6 +141,11 @@ def number_text(value: object) -> str:
     return f"{value:.10g}"
 
 
+def days_text(value: object) -> str:
+    """"1 day" or "2.5 days"."""
+    return f"{number_text(value)} {'day' if value == 1 else 'days'}"
+
+
 def _is_finite(value: float) -> bool:
     try:
         return math.isfinite(value)

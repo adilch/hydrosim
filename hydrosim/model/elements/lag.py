@@ -6,7 +6,7 @@ from collections import deque
 
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, number_text
+from hydrosim.model.fields import Field, days_text
 
 
 class Lag(FieldElement):
@@ -35,7 +35,7 @@ class Lag(FieldElement):
         return [] if self.days > 0 else ["Delay (days) must be above 0"]
 
     def summary(self) -> str:
-        return f"{number_text(self.days)} {'day' if self.days == 1 else 'days'}"
+        return days_text(self.days)
 
     def initialise(self, state: SimState) -> None:
         # A delay longer than the run is as good as one of the whole run
