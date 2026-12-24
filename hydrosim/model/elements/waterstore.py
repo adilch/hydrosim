@@ -11,6 +11,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.rounding import without_rounding
 
 
 class WaterStore(ElementBase):
@@ -121,17 +122,18 @@ class WaterStore(ElementBase):
         outflow = connections_in.get("outflow", 0.0)
 
         s_new = s_prev + (inflow - outflow) * state.dt
+        moved = (abs(inflow) + abs(outflow)) * state.dt
 
         # Upper bound — compute overflow before clamping
         if self.upper_bound is not None and s_new > self.upper_bound:
-            overflow = (s_new - self.upper_bound) / state.dt
+            overflow = without_rounding(s_new - self.upper_bound, self.upper_bound, moved) / state.dt
             s_new    = self.upper_bound
         else:
             overflow = 0.0
 
         # Lower bound — compute deficit before clamping
         if s_new < self.lower_bound:
-            deficit = (self.lower_bound - s_new) / state.dt
+            deficit = without_rounding(self.lower_bound - s_new, self.lower_bound, moved) / state.dt
             s_new   = self.lower_bound
         else:
             deficit = 0.0

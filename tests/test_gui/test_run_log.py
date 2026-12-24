@@ -1,7 +1,7 @@
 """What the run log says about the water in the stores."""
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
-from hydrosim.model.elements import Pool, Sum, WaterStore
+from hydrosim.model.elements import Pool, Reservoir, Sum, WaterStore
 from tests.helpers import run_settings
 from tests.test_engine.test_water_balance import Tank, dam, model
 
@@ -33,6 +33,22 @@ def test_the_log_reports_every_store(qapp):
         "-40.000 Town, -50.000 Farm, +0.000 River, -120.000 overflow, 60.000 at the end",
         "[DEBUG]   Overflow in 2 of 2 steps (100.0%)",
     ]
+
+
+def test_the_log_reports_a_reservoir(qapp):
+    lake = Reservoir("Lake", initial_volume=50, max_volume=60, volume_units="ML", flow_units="ML/day")
+    assert balance_lines(run_log(model(lake, inflow=20, outflow=5), run_settings(2))) == [
+        "[DEBUG] Water balance of 'Lake' in ML: 50.000 at the start, +40.000 inflow, -10.000 outflow, "
+        "-20.000 overflow, +0.000 deficit, 60.000 at the end",
+        "[DEBUG]   Overflow in 2 of 2 steps (100.0%)",
+    ]
+
+
+def test_the_log_counts_no_overflow_of_rounding_size(qapp):
+    """0.1 + 0.2 is a hair more than 0.3."""
+    for lake in (WaterStore("Lake", 0.1, upper_bound=0.3), Reservoir("Lake", 0.1, max_volume=0.3)):
+        lines = balance_lines(run_log(model(lake, inflow=0.2), run_settings(1)))
+        assert len(lines) == 1 and "0.000 overflow" in lines[0]
 
 
 def test_the_log_says_that_a_balance_does_not_close(qapp, monkeypatch):

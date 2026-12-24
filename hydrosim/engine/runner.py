@@ -6,6 +6,7 @@ Zero PyQt6 dependencies (progress callback is a plain callable).
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Callable
 
@@ -230,6 +231,8 @@ class SimulationRunner:
         )
 
         for element_id, balance in results.balances.items():
-            if not balance.closes:
-                log.warning("The water balance of '%s' does not close: error %g",
-                            self.graph.get_element(element_id).name, balance.error)
+            name = self.graph.get_element(element_id).name
+            if not math.isfinite(balance.error):
+                log.warning("The water balance of '%s' is unknown, since a flow was not a number", name)
+            elif not balance.closes:
+                log.warning("The water balance of '%s' does not close: error %g", name, balance.error)

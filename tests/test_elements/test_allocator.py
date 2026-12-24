@@ -56,6 +56,24 @@ def test_no_water_is_made_or_lost(sharing, dt):
             assert parts["unused"] == 0 or unmet == 0
 
 
+def test_rounding_is_no_shortage():
+    """Flows with one decimal add up to just what the users need. Nothing is missing, or left."""
+    rng = random.Random(1)
+    for _ in range(5000):
+        flows, users = ([rng.randint(0, 500) for _ in range(3)] for _ in range(2))
+        users.append(max(0, sum(flows) - sum(users)))
+        flows.append(sum(users) - sum(flows))
+        share = Allocator("Share", demands=[[f"U{n}", n, need / 10] for n, need in enumerate(users, 1)])
+        out = after_one_step(share, supply=sum(flow / 10 for flow in flows))
+        assert (out["unused"], out["unmet"]) == (0, 0), (flows, users)
+
+
+@pytest.mark.parametrize("small", [1e-6, -1e-6])
+def test_a_small_shortage_is_a_shortage(small):
+    out = after_one_step(Allocator("Share", demands=[["Town", 1, 1], ["Farm", 2, 2]]), supply=3 + small)
+    assert out["unused"] - out["unmet"] == pytest.approx(small, rel=1e-6)
+
+
 @pytest.mark.parametrize("parameters, message", [
     (dict(), "Demands must have at least one row"),
     (dict(demands=[["Town", 0, 5]]), "Demands, row 1: Priority must be 1 or more"),
@@ -113,15 +131,16 @@ def test_a_new_one_names_what_is_missing():
         "'Share': Demands must have at least one row"]
 
 
-def after_one_step(**inputs):
-    share, state = Allocator("Share", demands=[["Town", 1, 40], ["Farm", 2, 50]]), SimState(0, 1, 0, {}, {})
+def after_one_step(share, **inputs):
+    state = SimState(0, 1, 0, {}, {})
     share.compute(state, inputs)
     return state.values[share.id]
 
 
 def test_what_is_no_number_stays_visible():
     """As in a Splitter it reaches one output, and not the users."""
-    out = after_one_step(supply=math.nan)
+    share = Allocator("Share", demands=[["Town", 1, 40], ["Farm", 2, 50]])
+    out = after_one_step(share, supply=math.nan)
     assert math.isnan(out.pop("unused")) and out == {"Town": 0, "Farm": 0, "unmet": 90}
-    out = after_one_step(supply=60, Town_demand=math.nan)
+    out = after_one_step(share, supply=60, Town_demand=math.nan)
     assert math.isnan(out.pop("unmet")) and out == {"Town": 0, "Farm": 50, "unused": 10}

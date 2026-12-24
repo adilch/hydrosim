@@ -23,6 +23,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.rounding import without_rounding
 
 # Common unit presets shown in the dialog dropdowns
 VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
@@ -222,17 +223,18 @@ class Reservoir(ElementBase):
         outflow = connections_in.get("outflow", 0.0)
 
         V_new = V_prev + (inflow - outflow) * state.dt
+        moved = (abs(inflow) + abs(outflow)) * state.dt
 
         # Upper bound → spill
         if self.max_volume is not None and V_new > self.max_volume:
-            overflow = (V_new - self.max_volume) / state.dt
+            overflow = without_rounding(V_new - self.max_volume, self.max_volume, moved) / state.dt
             V_new    = self.max_volume
         else:
             overflow = 0.0
 
         # Lower bound → deficit
         if V_new < self.min_volume:
-            deficit = (self.min_volume - V_new) / state.dt
+            deficit = without_rounding(self.min_volume - V_new, self.min_volume, moved) / state.dt
             V_new   = self.min_volume
         else:
             deficit = 0.0
@@ -248,6 +250,10 @@ class Reservoir(ElementBase):
             if "area" in self._output_ports:
                 area = float(self._ea_interp(level)) if self._ea_interp else 0.0
                 state.set(self.id, "area", area)
+
+    def balance_ports(self) -> tuple[str, dict[str, int]]:
+        # The outflow is what was asked for, so the deficit makes up for a part of it
+        return "volume", {"inflow": 1, "outflow": -1, "overflow": -1, "deficit": 1}
 
     # ── Validation ────────────────────────────────────────────────────────────
 

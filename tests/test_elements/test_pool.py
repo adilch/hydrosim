@@ -165,6 +165,29 @@ def test_a_store_filled_in_a_day_is_full(dt):
 
 
 @pytest.mark.parametrize("dt", STEPS)
+@pytest.mark.parametrize("steps", [7, 24, 48, 168])
+def test_a_store_that_a_steady_loss_empties(steps, dt):
+    """The rounding of all the steps adds up here too, and the last one moves only a small part."""
+    for limit in (0, 0.3):
+        for depth in (n / 10 for n in range(1, 400)):
+            dam = Pool("Dam", initial=limit + depth, lower=limit)
+            storage = run_element(dam, {"inflow_1": [-depth / steps / dt] * steps}, dt)["storage"]
+            assert storage[-1] == limit, (limit, depth)
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_nobody_gets_a_hair_of_water(dt):
+    """Two losses take all there is above the limit. What rounding leaves of it is no delivery."""
+    for lower in (0, 0.1, 0.3):
+        for initial in (n / 10 for n in range(4, 400)):
+            dam = Pool("Dam", initial=initial, lower=lower, outlets=[["Town", 1, 5]])
+            dam.set_input_count(2)
+            losses = {f"inflow_{n}": -part * (initial - lower) / dt for n, part in ((1, 0.3), (2, 0.7))}
+            out = after_one_step(dam, dt, **losses)
+            assert out == {"storage": lower, "Town": 0, "overflow": 0, "unmet": 5}, (lower, initial)
+
+
+@pytest.mark.parametrize("dt", STEPS)
 def test_several_losses_at_the_limits(dt):
     """Stores of all sizes. Two losses take the water above the limit and what flows in."""
     rng = random.Random(1)
@@ -202,8 +225,8 @@ def test_below_the_lower_limit():
                    "overflow": [0] * 5, "unmet": [90, 90, 90, 70, 0]}
 
 
-def after_one_step(dam, **inputs):
-    state = SimState(0, 1, 0, {}, {})
+def after_one_step(dam, dt=1, **inputs):
+    state = SimState(0, dt, 0, {}, {})
     dam.initialise(state)
     dam.compute(state, inputs)
     return state.values[dam.id]
@@ -211,7 +234,9 @@ def after_one_step(dam, **inputs):
 
 def test_what_is_no_number_stays_visible():
     """An inflow makes the storage unknown, as in a Water Store. The users get nothing."""
-    out = after_one_step(pool(initial=50, upper=60), inflow_1=math.nan, inflow_2=5)
+    dam = pool(initial=50, upper=60)
+    dam.set_input_count(2)
+    out = after_one_step(dam, inflow_1=math.nan, inflow_2=5)
     assert math.isnan(out.pop("storage")) and out == {"Town": 0, "Farm": 0, "overflow": 0, "unmet": 90}
     out = after_one_step(pool(initial=80), Town_demand=math.nan)
     assert math.isnan(out.pop("unmet")) and out == {"storage": 30, "Town": 0, "Farm": 50, "overflow": 0}

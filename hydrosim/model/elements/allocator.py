@@ -7,6 +7,7 @@ from hydrosim.model.allocation import allocate
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import Field
+from hydrosim.model.rounding import without_rounding
 
 
 class SharingElement(FieldElement):
@@ -34,10 +35,12 @@ class SharingElement(FieldElement):
         for name in self.outlet_names():
             self._add_output_port(name, units, "What this user gets")
 
-    def _serve(self, state: SimState, available: float, connections_in: Mapping[str, float]) -> float:
+    def _serve(self, state: SimState, available: float, connections_in: Mapping[str, float],
+               limit: float = 0.0, moved: float = 0.0) -> float:
         """
         Share this flow among the users, and set their outputs and "unmet". Returns what
-        they get together, which is never more than there is.
+        they get together, which is never more than there is. `limit` and `moved` are what
+        the flow was calculated from, as without_rounding() takes them.
         """
         users = getattr(self, self.OUTLETS)
         asked = [connections_in.get(name + DEMAND, demand) for name, _, demand in users]
@@ -45,10 +48,11 @@ class SharingElement(FieldElement):
                          self.sharing == "proportional")
         for (name, *_), amount in zip(users, given):
             state.set(self.id, name, amount)
+        demand = sum(max(0.0, want) for want in asked)
         # A demand that is no number gets nothing. Here it stays one, for everybody to see.
-        state.set(self.id, "unmet", sum(
-            (0.0 if want <= 0 else want - got for want, got in zip(asked, given)), 0.0))
-        return min(available, sum(max(0.0, want) for want in asked))
+        unmet = sum((0.0 if want <= 0 else want - got for want, got in zip(asked, given)), 0.0)
+        state.set(self.id, "unmet", without_rounding(unmet, limit, moved + demand))
+        return min(available, demand)
 
 
 class Allocator(SharingElement):
@@ -85,4 +89,5 @@ class Allocator(SharingElement):
         supply = connections_in["supply"]
         given  = self._serve(state, max(0.0, supply), connections_in)
         # A supply that is no number stays one here
-        state.set(self.id, "unused", 0.0 if supply <= 0 else supply - given)
+        unused = 0.0 if supply <= 0 else supply - given
+        state.set(self.id, "unused", without_rounding(unused, 0, supply))
