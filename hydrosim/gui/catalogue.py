@@ -72,6 +72,8 @@ ENTRIES: tuple[Entry, ...] = (
           FLOWS, "splitter", FieldDialog),
     Entry("Allocator", "Allocator", "Shares a supply by priority",
           FLOWS, "allocator", FieldDialog),
+    Entry("Routing", "Routing", "Delays and spreads a flow downstream",
+          FLOWS, "routing", FieldDialog),
     Entry("Expression", "Expression", "Formula using other elements",
           FORMULAS, "expression", ExpressionDialog),
     Entry("TimeHistoryResult", "Time History", "Hydrograph result viewer",

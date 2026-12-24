@@ -11,14 +11,15 @@ from hydrosim.model.elements.sum           import Sum
 from hydrosim.model.elements.splitter      import Splitter
 from hydrosim.model.elements.allocator     import Allocator
 from hydrosim.model.elements.pool          import Pool
+from hydrosim.model.elements.routing       import Routing
 
 # Every element there is, by the name of its type in a file
 ELEMENT_TYPES: dict[str, type[ElementBase]] = {
     cls.__name__: cls
     for cls in (Constant, TimeSeries, WaterStore, Reservoir, Expression,
-                TimeHistoryResult, Lag, RunningTotal, Sum, Splitter, Allocator, Pool)
+                TimeHistoryResult, Lag, RunningTotal, Sum, Splitter, Allocator, Pool, Routing)
 }
 
 __all__ = ["Constant", "TimeSeries", "WaterStore", "Reservoir",
            "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "Sum", "Splitter",
-           "Allocator", "Pool", "ELEMENT_TYPES"]
+           "Allocator", "Pool", "Routing", "ELEMENT_TYPES"]

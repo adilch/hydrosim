@@ -10,8 +10,8 @@ import pytest
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, Pool, Reservoir, Splitter, Sum, TimeHistoryResult,
-    TimeSeries,
+    ELEMENT_TYPES, Allocator, Constant, Expression, Pool, Reservoir, Routing, Splitter, Sum,
+    TimeHistoryResult, TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -23,9 +23,12 @@ from tests.test_model.test_examples import EXAMPLES
 # New names: ordinary ones, other spellings of them, and ones that are refused
 NAMES = ["A", "a", "B", "Rain", "S", "Lake", "value", "overflow", "max", "t", "if", "2x", ""]
 PORTS = ["value", "storage", "volume", "overflow", "deficit", "level", "area", "total", "Overflow", "nothing",
-         "Town", "town", "Farm", "real", "remainder", "unused", "unmet"]
+         "Town", "town", "Farm", "real", "remainder", "unused", "unmet", "outflow", "in_transit"]
 OUTLETS = ["Town", "town", "Farm", "Mill", "real", "remainder", "inflow", "Town_demand", "max", "2x", "",
            "storage", "supply", "unmet", "inflow_2"]
+# Tables of a Routing. The bad ones are allowed only while they do not apply
+GOOD_SHARES = [[[1], [2]], [[1]], [[0.5], [2], [0]]]
+BAD_SHARES  = [[], [[0]], [[-1]], [[None]], [["x"]], "x", None]
 CURVE = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0], [2.0, 30.0, 9.0]]
 TYPES = [*ELEMENT_TYPES.values(), Dam]
 
@@ -38,12 +41,13 @@ def model_with_outlets():
     weir = Splitter("Weir", outlets=[["Town", 0.1], ["Mill", 0.1]])
     pool = Pool("Lake", outlets=[["Town", 1, 0.1], ["Farm", 2, 0.2]])
     share = Allocator("Share", demands=[["Town", 1, 0.1], ["Mill", 1, 0.1]])
+    river = Routing("River", method="unit_hydrograph", shares=GOOD_SHARES[0])
     x = Expression("X", "Dam.Town + Dam . farm - Weir.Town")
     y = Expression("Y", "max(Weir, Weir.mill) + Dam.Farm")
     z = Expression("Z", "Weir.Town + weir - Dam + Dam.Town")
     v = Expression("V", "Lake.Town + Lake - Share.Mill")
-    w = Expression("W", "max(Share, Share.town) + Lake.Farm + Lake.unmet")
-    for element in (rain, chart, total, dam, weir, pool, share, x, y, z, v, w):
+    w = Expression("W", "max(Share, Share.town) + Lake.Farm + Lake.unmet + River + River.in_transit")
+    for element in (rain, chart, total, dam, weir, pool, share, river, x, y, z, v, w):
         editing.add(graph, element)
     for element in (dam, pool):
         for port in ("inflow_1", "Town_demand", "Farm_demand", "inflow_2"):
@@ -52,6 +56,8 @@ def model_with_outlets():
     for port in ("supply", "Town_demand", "Mill_demand"):
         editing.link(graph, rain.id, "value", share.id, port)
     editing.link(graph, weir.id, "Town", pool.id, "inflow_3")
+    editing.link(graph, share.id, "Town", river.id, "inflow")
+    editing.link(graph, river.id, "outflow", pool.id, "inflow_4")
     for sources, target in (((dam, pool), chart), ((weir, share), total)):
         ports = [(source.id, port) for source in sources for port in source.output_ports]
         for source_id, port in ports:
@@ -279,9 +285,27 @@ def random_outlets(rng, graph, element):
                   links, formulas, removed)
 
 
+def change_method(rng, graph, river):
+    """Refused if the new method cannot work with the table. No method changes a link."""
+    links, formulas = all_links(graph), what_formulas_read(graph)
+    values = {"method": rng.choice(["delay", "reservoirs", "muskingum", "unit_hydrograph"])}
+    if rng.random() < 0.7:
+        values["shares"] = rng.choice(GOOD_SHARES + BAD_SHARES)
+    applies = values["method"] == "unit_hydrograph"
+    is_good = values.get("shares", river.shares) in GOOD_SHARES
+    try:
+        assert editing.set_parameters(graph, river.id, values) == []
+        assert is_good or not applies
+    except editing.EditError:
+        assert applies and not is_good
+        raise
+    assert all_links(graph) == links and what_formulas_read(graph) == formulas
+
+
 def random_edit(rng, graph):
     action = rng.choice(["add", "add", "delete", "rename", "set_formula",
-                         "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units"])
+                         "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units",
+                         "method"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -327,6 +351,10 @@ def random_edit(rng, graph):
             formulas = what_formulas_read(graph)
             editing.set_parameters(graph, element.id, {"units": rng.choice(["-", "ML", "mm"])})
             assert what_formulas_read(graph) == formulas
+    elif action == "method":
+        river = pick_element(rng, graph, Routing)
+        if river is not None:
+            change_method(rng, graph, river)
     elif action == "move":
         editing.move(graph, {element.id: (rng.uniform(0, 500), rng.uniform(0, 500))})
     else:   # clear a reservoir's curve, or give it one

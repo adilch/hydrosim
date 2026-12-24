@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A wave upstream, and later the flatter one downstream -->
+  <path d="M8.7 13.5c1-1.8 2-3.5 4-3.5 2.5 0 2.5 6.5 5 6.5H8.7z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.3 16.5h15.4M2.3 16.5c2.2 0 1.9-13 3.9-13 1.5 0 1.7 6.6 2.5 10 1-1.8 2-3.5 4-3.5 2.5 0 2.5 6.5 5 6.5"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
