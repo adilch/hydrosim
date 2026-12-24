@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import copy
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 
 from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
+    QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -146,7 +147,11 @@ class FieldForm(QWidget):
 # ── The dialog ────────────────────────────────────────────────────────────────
 
 class FieldDialog(BaseElementDialog):
-    """The form of an element in a window, with its name and description."""
+    """
+    The form of an element in a window, with its name and description. The window is as
+    high as the fields, also when a choice shows others. It is never lower than the user
+    made it, nor higher than the screen, where the fields scroll if there is no room.
+    """
 
     def __init__(self, element: FieldElement, graph, parent: QWidget | None = None):
         self._name        = element.name
@@ -165,6 +170,7 @@ class FieldDialog(BaseElementDialog):
         self._desc_field = _line(self._description, self._on_description)
         self._form = FieldForm(self.element)
         self._form.changed.connect(self._run_validation)
+        self._form.changed.connect(self._follow_fields)
         layout.addWidget(_labelled("Name", self._name_field))
         layout.addWidget(_labelled("Description", self._desc_field))
         layout.addWidget(self._form)
@@ -172,27 +178,66 @@ class FieldDialog(BaseElementDialog):
         return body
 
     def sizeHint(self) -> QSize:
-        """As high as the fields. If the screen has no room for that, they scroll."""
-        hint, scroll = super().sizeHint(), self.findChild(QScrollArea)
-        width = max(hint.width(), self.minimumWidth())
-        around_the_body = hint.height() - scroll.sizeHint().height()
-        return QSize(width, around_the_body + self._body_widget.heightForWidth(width))
+        """As high as the fields, also if the screen has no room for that."""
+        width = max(super().sizeHint().width(), self.minimumWidth())
+        return QSize(width, self._height_of_all(width))
 
     def setVisible(self, visible: bool) -> None:
         """
         Open as high as needed, because Qt would give a new window at most two thirds of
-        the screen. The scroll bar is off until the window has its size. Else it can stay
-        though everything fits, if beside it the texts need one more line.
+        the screen.
         """
         if not visible or self.isVisible():
             super().setVisible(visible)
             return
-        hint, scroll = self.sizeHint(), self.findChild(QScrollArea)
+        hint = self.sizeHint()
+        with self._without_scroll_bar():
+            self.resize(hint.width(), min(hint.height(), self._room()))
+            super().setVisible(True)
+        self._fields_height, self._own_height = hint.height(), self.height()
+        self._least_height = 0      # none that the user chose
+
+    def _follow_fields(self) -> None:
+        """To call after every change. If the fields need another height, so does the window."""
+        if not self.isVisible():
+            return
+        # Now, and not after the window was drawn, the layouts notice which fields there are
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        needed = self.sizeHint().height()
+        if needed == self._fields_height:
+            return
+        if self.height() != self._own_height:
+            self._least_height = self.height()
+        height = max(self._height_of_all(self.width()), self._least_height)
+        with self._without_scroll_bar():
+            self.resize(self.width(), min(height, self._room()))
+        self._fields_height, self._own_height = needed, self.height()
+
+        screen = self.screen().availableGeometry()
+        below  = self.frameGeometry().bottom() - screen.bottom()
+        if below > 0:
+            self.move(self.x(), max(screen.top(), self.y() - below))
+
+    def _height_of_all(self, width: int) -> int:
+        """The height of a window of this width in which nothing has to scroll."""
+        around_the_body = super().sizeHint().height() - self.findChild(QScrollArea).sizeHint().height()
+        return around_the_body + self._body_widget.heightForWidth(width)
+
+    def _room(self) -> int:
+        """The most height that the screen has for the window. Its frame is known once it is shown."""
         title = self.style().pixelMetric(QStyle.PixelMetric.PM_TitleBarHeight)
-        room  = self.screen().availableGeometry().height() - title
-        self.resize(hint.width(), min(hint.height(), room))
+        frame = self.frameGeometry().height() - self.height()
+        return self.screen().availableGeometry().height() - max(title, frame)
+
+    @contextmanager
+    def _without_scroll_bar(self) -> Iterator[None]:
+        """
+        For the time in which the window gets its size. Else the bar can stay though
+        everything fits, if beside it the texts need one more line.
+        """
+        scroll = self.findChild(QScrollArea)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        super().setVisible(True)
+        yield
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def _on_name(self, text: str) -> None:

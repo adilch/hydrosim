@@ -16,8 +16,13 @@ from hydrosim.model.base import (
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, number_text
 
-# A part of a step, or of a flow, that is smaller than this is only rounding
-_ROUNDING = 1e-9
+# What is only rounding, each as a part of 1
+_WHOLE_STEPS   = 1e-9       # a delay this near to a whole number of steps is one
+_NO_DELAY      = 1e-9       # a travel time below this part of a step is none
+_NO_SHARE      = 1e-9       # a share of Muskingum below this is 0
+_AT_THE_LIMIT  = 1e-9       # a step may be this far beyond a limit of Muskingum
+_NOTHING_LATER = 1e-12      # a smaller share that leaves after the run is none
+_NOTHING_LEFT  = 1e-16      # a smaller share that is still on its way is none
 
 
 # ── The shares that leave in each step ────────────────────────────────────────
@@ -28,7 +33,7 @@ _ROUNDING = 1e-9
 def delay_weights(days: float, dt: float, n: int) -> np.ndarray:
     """All of it leaves after this time, divided between two steps if the time ends in a step."""
     steps = min(days / dt, n)           # a longer delay is as good as one of n steps
-    if abs(steps - round(steps)) < _ROUNDING:
+    if abs(steps - round(steps)) < _WHOLE_STEPS:
         steps = round(steps)            # 0.3 / 0.1 is a hair less than 3
     whole = math.floor(steps)
     weights = np.zeros(n + 2)
@@ -41,7 +46,7 @@ def cascade_weights(days: float, count: int, dt: float, n: int) -> np.ndarray:
     Reservoirs in series: each gives off its content / (days / count) per day. Exact for a
     flow that is steady within a step.
     """
-    if days / dt < _ROUNDING:
+    if days / dt < _NO_DELAY:
         return delay_weights(0, dt, n)
     from scipy.special import gammainc, gammaincc
 
@@ -64,7 +69,7 @@ def muskingum_weights(days: float, x: float, dt: float, n: int) -> np.ndarray:
     weights would be below 0.
     """
     def share(part: float) -> float:
-        return 0.0 if abs(part) < _ROUNDING else part       # at the limits of the step
+        return 0.0 if abs(part) < _NO_SHARE else part       # at the limits of the step
 
     d  = 2 * days * (1 - x) + dt
     c0 = share((dt - 2 * days * x) / d)
@@ -73,6 +78,17 @@ def muskingum_weights(days: float, x: float, dt: float, n: int) -> np.ndarray:
     weights = np.full(n, c0)
     weights[1:] = (c0 * c2 + c1) * c2 ** np.arange(len(weights[1:]))
     return weights
+
+
+def muskingum_steps(days: float, x: float) -> tuple[float, float]:
+    """The shortest and the longest step for which no weight is below 0."""
+    return 2 * days * x, 2 * days * (1 - x)
+
+
+def muskingum_takes(days: float, x: float, dt: float) -> bool:
+    """True also a hair beyond a limit such as 0.8, which must be allowed as people write it."""
+    low, high = muskingum_steps(days, x)
+    return low * (1 - _AT_THE_LIMIT) <= dt <= high * (1 + _AT_THE_LIMIT)
 
 
 def table_weights(shares: Sequence[float], n: int) -> np.ndarray:
@@ -144,10 +160,9 @@ class Routing(FieldElement):
         """Muskingum works only for steps that fit the reach. Else water would flow upstream."""
         if self.method != "muskingum":
             return []
-        low, high = 2 * self.days * self.x, 2 * self.days * (1 - self.x)
-        # A limit such as 0.8 can be a hair off, and must be allowed as people write it
-        if low * (1 - _ROUNDING) <= settings.dt <= high * (1 + _ROUNDING):
+        if muskingum_takes(self.days, self.x, settings.dt):
             return []
+        low, high = muskingum_steps(self.days, self.x)
         if number_text(low) == number_text(high):
             needed = f"of {_days(low)}"
         elif low == 0:
@@ -160,6 +175,7 @@ class Routing(FieldElement):
             message=(f"'{self.name}': With a travel time of {_days(self.days)} and a weight X of "
                      f"{number_text(self.x)}, Muskingum needs a time step {needed}. "
                      f"It is {_days(settings.dt)}"),
+            suggestion=self._advice(settings.dt),
         )]
 
     def summary(self) -> str:
@@ -189,6 +205,24 @@ class Routing(FieldElement):
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
+    def _advice(self, dt: float) -> str:
+        """What to do if Muskingum does not take this step."""
+        low, high = muskingum_steps(self.days, self.x)
+        if not math.isfinite(high / dt):
+            return ""
+        if dt < low:
+            # A reach cut into parts takes shorter steps. Near an X of 0.5 there can be a gap
+            # between the steps for one number of parts and those for the next.
+            fewest = max(2, math.floor(low / dt))
+            for count in (fewest, fewest + 1):
+                each = float(number_text(self.days / count))    # as people will type it
+                if muskingum_takes(each, self.x, dt):
+                    return f"Use {count} Routings in a row, each with a travel time of {_days(each)}"
+        # The longest step with as few decimals as possible. The run settings take six.
+        steps = (math.floor(high * 10 ** n + 1e-6) / 10 ** n for n in range(10))
+        step  = next((step for step in steps if step and muskingum_takes(self.days, self.x, step)), high)
+        return f"Use a time step of {_days(step)}"
+
     def _weights(self, dt: float, n: int) -> tuple[np.ndarray, float]:
         """The weights for n steps, and their mean delay in days, also if it is longer than that."""
         if self.method == "unit_hydrograph":
@@ -215,13 +249,13 @@ class _WaterOnItsWay:
     def __init__(self, weights: np.ndarray, travel_time: float, starting_flow: float, dt: float):
         n     = len(weights)
         after = max(0.0, 1.0 - float(weights.sum()))    # the share that leaves after the run
-        if after < _ROUNDING:
+        if after < _NOTHING_LATER:
             weights, after = weights / weights.sum(), 0.0
 
         # The share that is still on its way after each step, and leaves during the run
         still = np.cumsum(np.append(weights, 0.0)[:0:-1])[::-1]
         # A run can have thousands of steps after the last share that counts
-        used  = np.flatnonzero(weights[:np.count_nonzero(still > 1e-16) + 1])
+        used  = np.flatnonzero(weights[:np.count_nonzero(still > _NOTHING_LEFT) + 1])
         first, end = (int(used[0]), int(used[-1]) + 1) if len(used) else (0, 0)
 
         self._dt, self._after  = dt, after
@@ -241,7 +275,11 @@ class _WaterOnItsWay:
         self._window = n + end if after else end
 
     def add(self, step: int, inflow: float) -> None:
-        self._outflows[step + self._first:step + self._end] += inflow * self._weights
+        coming = self._outflows[step + self._first:step + self._end]
+        if math.isfinite(inflow):
+            coming += inflow * self._weights
+        else:
+            coming[self._weights > 0] += inflow     # 0 x unknown would be unknown
         if self._after:
             self._later += inflow * self._after * self._dt
 

@@ -62,8 +62,9 @@ class SimulationThread(QThread):
             lines.append(f"    {el.name:<22s}  {parts}")
         # Also show storage for stock elements
         for el in execution_order:
-            if el.is_stock() and el.id in state.storage:
-                stored, _ = el.balance_ports()
+            balance = el.balance_ports()
+            if balance and el.id in state.storage:
+                stored, _ = balance
                 self._dbg(f"  [STOCK] {el.name}.storage = {state.get(el.id, stored):.4g}")
         self.log_msg.emit("\n".join(lines))
 

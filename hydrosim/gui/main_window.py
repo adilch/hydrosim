@@ -1001,7 +1001,8 @@ class MainWindow(QMainWindow):
         validator = ModelValidator(graph)
         errors    = validator.validate_all(settings)
         if errors:
-            msgs = "\n".join(f"  • {e.message}" for e in errors[:8])
+            msgs = "\n".join(f"  • {e.message}" + (f"\n     {e.suggestion}" if e.suggestion else "")
+                             for e in errors[:8])
             if self._debug_mode:
                 # In debug mode: log each error with full detail, no popup
                 self.log(f"Model validation failed — {len(errors)} error(s):")

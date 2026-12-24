@@ -3,6 +3,7 @@ import copy
 import itertools
 import math
 import random
+import re
 
 import numpy as np
 import pytest
@@ -206,6 +207,15 @@ def test_the_reach_before_the_first_step(method):
         "outflow": 8, "in_transit": pytest.approx(8 * travel_time(method, 1))}
 
 
+@pytest.mark.parametrize("steps", range(5, 45))
+def test_the_reach_starts_full_however_long_the_run(steps):
+    """Also with the part, however small, that leaves after the run."""
+    river = Routing("Reach", method="reservoirs", days=1, count=1, starting_flow=8)
+    state = SimState(0, 1, 0, {}, {}, run=RunInfo(run_settings(steps), {}))
+    river.initialise(state)
+    assert state.get(river.id, "in_transit") == pytest.approx(8, rel=1e-10)
+
+
 @EVERY_METHOD
 def test_the_starting_flow_runs_out(method):
     """Without inflow just the water that was in the reach leaves it."""
@@ -277,6 +287,17 @@ def test_what_is_no_number_stays_visible(days, unknown):
     assert np.isnan(out["outflow"]).tolist() == [False] * 3 + [True] * unknown + [False] * (4 - unknown)
     assert np.isnan(out["in_transit"]).tolist() == [False] + [True] * (1 + unknown) + [False] * (5 - unknown)
     assert (out["outflow"][-1], out["in_transit"][-1]) == (1, days)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("unknown", [math.nan, math.inf])
+def test_what_is_no_number_stays_out_of_steps_without_a_share(unknown):
+    """Half of it leaves at once, half two steps later, and nothing between."""
+    river = Routing("Reach", method="unit_hydrograph", shares=[[1], [0], [1]])
+    out = step_by_step(river, [1, unknown, 1, 1, 1, 1])
+    assert np.isfinite(out["outflow"]).tolist() == [True, False, True, False, True, True]
+    assert np.isfinite(out["in_transit"]).tolist() == [True, False, False, True, True, True]
+    assert (out["outflow"][2], out["outflow"][-1], out["in_transit"][-1]) == (1, 1, 1)
 
 
 @EVERY_METHOD
@@ -389,6 +410,57 @@ def test_the_limits_of_a_step_are_not_missed_by_rounding():
 def test_muskingum_at_the_ends_of_x(x, dt, needs):
     (error,) = Routing("Reach", method="muskingum", days=3, x=x).check_run(run_settings(10, dt))
     assert error.message.endswith(f"Muskingum needs {needs}")
+
+
+def advice(river, dt):
+    (error,) = river.check_run(run_settings(10, dt))
+    return error.suggestion
+
+
+@pytest.mark.parametrize("days, x, dt, text", [
+    (3, 0.2, 1, "Use 2 Routings in a row, each with a travel time of 1.5 days"),
+    (10, 0.3, 1, "Use 6 Routings in a row, each with a travel time of 1.666666667 days"),
+    (2, 0.5, 1, "Use 2 Routings in a row, each with a travel time of 1 day"),
+    (3, 0.2, 7, "Use a time step of 4 days"),               # 4.8 is the largest
+    (0.05, 0.2, 1, "Use a time step of 0.08 days"),
+    (3, 0.5, 7, "Use a time step of 3 days"),               # the only one
+    (3, 0.45, 2, "Use a time step of 3 days"),              # 1.35 to 1.65 days for two of them
+])
+def test_advice_for_muskingum(days, x, dt, text):
+    assert advice(Routing("Reach", method="muskingum", days=days, x=x), dt) == text
+
+
+def test_the_advice_for_muskingum_works():
+    """What it says is accepted, and no smaller number of Routings would be."""
+    rng, seen = random.Random(1), set()
+    for _ in range(4000):
+        days, x = float(f"{10 ** rng.uniform(-2, 2):.3g}"), round(rng.choice([rng.uniform(0, 0.5), 0.5]), 2)
+        dt = rng.choice([1 / 24, 0.1, 0.25, 0.5, 1, 2, 7, 30])
+
+        def fits(travel_time, step=dt):
+            river = Routing("Reach", method="muskingum", days=travel_time, x=x)
+            return not river.check_run(run_settings(10, step))
+
+        if fits(days):
+            continue
+        too_small = dt < 2 * days * x
+        text = advice(Routing("Reach", method="muskingum", days=days, x=x), dt)
+        in_a_row = re.fullmatch(r"Use (\d+) Routings in a row, each with a travel time of (\S+) days?", text)
+        if in_a_row:
+            count, each = int(in_a_row[1]), float(in_a_row[2])
+            assert too_small and fits(each) and each * count == pytest.approx(days)
+            assert not any(fits(days / n) for n in range(1, count))
+        else:
+            step = float(re.fullmatch(r"Use a time step of (\S+) days?", text)[1])
+            assert fits(days, step) and (step > dt) == too_small
+            assert not any(fits(days / n) for n in range(1, 100))
+        seen.add((bool(in_a_row), too_small))
+    assert seen == {(True, True), (False, True), (False, False)}
+
+
+@pytest.mark.parametrize("days, dt", [(1e308, 1), (1e300, 1e-6), (1e-300, 1)])
+def test_a_travel_time_of_any_size_is_refused_without_an_error(days, dt):
+    assert Routing("Reach", method="muskingum", days=days, x=0.3).check_run(run_settings(10, dt))
 
 
 @pytest.mark.parametrize("method", ["delay", "reservoirs", "unit_hydrograph"])

@@ -27,8 +27,8 @@ from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Lag, Pool, Reservoir, RunningTotal, Splitter, Sum,
-    TimeHistoryResult,
+    ELEMENT_TYPES, Constant, Expression, Lag, Pool, Reservoir, Routing, RunningTotal, Splitter,
+    Sum, TimeHistoryResult,
 )
 from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
@@ -257,9 +257,10 @@ def test_canvas_shows_the_beginning_of_a_long_outlet(real_font, window):
     assert picture(f"West_{common}") != picture(f"East_{common}")
 
 
-def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch):
+@pytest.mark.parametrize("advice, shown", [("", ""), ("Use half of it", "\n     Use half of it")])
+def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch, advice, shown):
     def check_run(self, settings):
-        return [ValidationError("X", self.id, f"'{self.name}' needs steps below {settings.dt} days")]
+        return [ValidationError("X", self.id, f"'{self.name}' needs steps below {settings.dt} days", advice)]
 
     monkeypatch.setattr(Lag, "check_run", check_run)
     graph = window._graph
@@ -271,7 +272,7 @@ def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch):
     window._after_edit()
     boxes.replies = [OK]
     press(window, qtbot, Qt.Key.Key_F5)
-    assert boxes.shown == [("Model has 1 error(s)", "  • 'Late' needs steps below 1.0 days")]
+    assert boxes.shown == [("Model has 1 error(s)", f"  • 'Late' needs steps below 1.0 days{shown}")]
     assert window._sim_thread is None and window._act_run.isEnabled()
     assert results(window) == "none"
 
@@ -1336,6 +1337,63 @@ def test_a_dialog_takes_the_room_that_the_screen_has(real_font, dialog_of):
     assert dialog.findChild(QScrollArea).verticalScrollBar().maximum() == 0
     dialog = of(12)
     assert room * 0.9 < dialog.height() < room < dialog.sizeHint().height()
+
+
+def choose(dialog, key, label):
+    dialog._form._editors[key].setCurrentText(label)
+
+
+def shows_all(dialog):
+    return (dialog.height() == dialog.sizeHint().height()
+            and dialog.findChild(QScrollArea).verticalScrollBar().maximum() == 0)
+
+
+def test_an_open_dialog_is_always_as_high_as_its_fields(real_font, dialog_of, qtbot):
+    dialog = dialog_of(Routing("Reach"))
+    heights = [dialog.height()]
+    for label in ("Reservoirs in series", "Muskingum", "Unit hydrograph", "Delay"):
+        choose(dialog, "method", label)
+        assert shows_all(dialog), label
+        heights.append(dialog.height())
+    assert min(heights[1:3]) > heights[0] == heights[4]
+
+    choose(dialog, "method", "Unit hydrograph")
+    for _ in range(3):      # the table has room for one row from the start
+        qtbot.mouseClick(button(dialog, "+ Add row"), LEFT)
+        assert shows_all(dialog)
+    assert dialog.height() > heights[3]
+
+
+def test_a_dialog_grows_only_as_far_as_the_screen(real_font, dialog_of):
+    """One at the lower end of the screen moves up, and what has no room scrolls."""
+    screen = QApplication.primaryScreen().availableGeometry()
+    dialog = dialog_of(Routing("Reach", shares=[[1]] * 12))
+    dialog.move(30, screen.bottom() - dialog.height() + 1)
+    choose(dialog, "method", "Muskingum")
+    assert shows_all(dialog) and dialog.x() == 30
+    assert dialog.frameGeometry().bottom() == screen.bottom()
+
+    choose(dialog, "method", "Unit hydrograph")
+    assert screen.contains(dialog.frameGeometry()) and dialog.height() > screen.height() * 0.9
+    assert dialog.height() < dialog.sizeHint().height()
+    assert dialog.findChild(QScrollArea).verticalScrollBar().maximum() > 0
+
+
+def test_a_dialog_keeps_the_height_that_the_user_gave_it(real_font, dialog_of):
+    dialog = dialog_of(Routing("Reach"))
+    chosen = dialog.height() + 45
+    dialog.resize(dialog.width() + 20, chosen)
+    choose(dialog, "method", "Muskingum")
+    assert dialog.height() > chosen and dialog.width() == dialog.sizeHint().width() + 20
+    choose(dialog, "method", "Delay")
+    assert dialog.height() == chosen
+
+    # One that was made too small stays so while its fields are the same
+    dialog.resize(dialog.width(), chosen - 150)
+    dialog._form._editors["days"].setValue(4)
+    assert dialog.height() == chosen - 150
+    choose(dialog, "method", "Reservoirs in series")
+    assert dialog.findChild(QScrollArea).verticalScrollBar().maximum() == 0
 
 
 def test_dialog_has_room_for_long_headings(real_font, dialog_of):

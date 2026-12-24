@@ -108,5 +108,12 @@ def test_the_log_of_a_flow_that_is_no_number(qapp):
         "[DEBUG] Water balance of 'Dam': unknown, since a flow was not a number"]
 
 
+def test_the_log_of_a_store_without_a_balance(qapp, monkeypatch):
+    monkeypatch.setattr(WaterStore, "balance_ports", lambda self: None)
+    lines = run_log(model(WaterStore("Lake", 5), inflow=3), run_settings(4))
+    assert balance_lines(lines) == [] and not any("[STOCK]" in line for line in lines)
+    assert any("Lake" in line and "storage=8" in line for line in lines)
+
+
 def test_the_short_log_has_no_balance(qapp):
     assert balance_lines(run_log(model(dam(), inflow_1=20), run_settings(2), debug=False)) == []
