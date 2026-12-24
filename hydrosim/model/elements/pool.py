@@ -1,9 +1,16 @@
 """Pool element — a store with several inflows, whose users are served by priority."""
 from __future__ import annotations
 
+import sys
+
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.allocator import SharingElement
 from hydrosim.model.fields import Field, number_text
+
+# What counts as rounding, relative to the numbers of a step. A step with inflows and
+# losses from formulas is off by less than 2 times the precision of a number, and a
+# store that fills up in 24 equal steps by less than 4 times.
+ROUNDING = 4 * sys.float_info.epsilon
 
 
 class Pool(SharingElement):
@@ -60,19 +67,31 @@ class Pool(SharingElement):
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         before    = state.storage[self.id]
-        inflow    = sum(connections_in.get(name, 0.0) for name in self.growing_inputs())
+        inflows   = [connections_in.get(name, 0.0) for name in self.growing_inputs()]
+        inflow    = sum(inflows)
         available = max(0.0, (before - self.lower) / state.dt + inflow)
         given     = self._serve(state, available, connections_in)
 
         after = before + (inflow - given) * state.dt
-        if available > 0:           # rounding must not leave a hair above or below the limit
+        if available > 0:
             after = self.lower if given >= available else max(self.lower, after)
+        after = self._without_rounding(after, (sum(map(abs, inflows)) + given) * state.dt)
         overflow = 0.0
         if self.upper is not None and after > self.upper:
             overflow = (after - self.upper) / state.dt
             after    = self.upper
         self._set_storage(state, after)
         state.set(self.id, "overflow", overflow)
+
+    def _without_rounding(self, storage: float, moved: float) -> float:
+        """
+        The limit, if only rounding keeps the storage off it. This is judged by the size
+        of the limit and of the volume moved in the step, so a small real loss remains.
+        """
+        limits  = [self.lower] if self.upper is None else [self.lower, self.upper]
+        nearest = min(limits, key=lambda limit: abs(storage - limit))
+        is_rounding = abs(storage - nearest) < ROUNDING * (abs(nearest) + moved)
+        return nearest if is_rounding else storage
 
     def balance_ports(self) -> tuple[str, dict[str, int]]:
         inflows  = dict.fromkeys(self.growing_inputs(), 1)

@@ -81,23 +81,28 @@ def test_pool_keeps_every_drop(dt):
     rng = random.Random(1)
     for _ in range(50):
         dam, size, count = random_pool(rng)
-        feeds = {f"inflow_{n}": [rng.choice([0, 0.1, size * rng.random()]) for _ in range(30)]
-                 for n in range(1, count + 1)}
+        feeds = {f"inflow_{n}": [rng.choice([0, 0.1, size * rng.random(), -size * rng.random()])
+                                 for _ in range(30)] for n in range(1, count + 1)}
         if dam.outlets:
             feeds["U0_demand"] = [size * rng.uniform(-0.5, 2) for _ in range(30)]
         out = run_element(dam, feeds, dt)
         storage, overflow, unmet = (out.pop(name) for name in ("storage", "overflow", "unmet"))
         for step, (before, after) in enumerate(zip([dam.initial, *storage], storage)):
-            inflow = sum(feeds[f"inflow_{n}"][step] for n in range(1, count + 1))
-            given  = [series[step] for series in out.values()]
-            change = (inflow - sum(given) - overflow[step]) * dt
+            inflows = [feeds[f"inflow_{n}"][step] for n in range(1, count + 1)]
+            inflow  = sum(inflows)
+            given   = [series[step] for series in out.values()]
+            change  = (inflow - sum(given) - overflow[step]) * dt
             # Relative to the water that is moved or held
-            scale = before + after + (inflow + sum(given) + overflow[step]) * dt
+            scale = abs(before) + abs(after) + (sum(map(abs, inflows)) + sum(given) + overflow[step]) * dt
             assert after - before == pytest.approx(change, rel=1e-9, abs=1e-9 * scale)
-            # Never a hair outside the limits, and no flow a hair below 0
-            assert after >= dam.lower and (dam.upper is None or after <= dam.upper)
+            # Never a hair off the limits, and no flow a hair below 0. Below the lower
+            # limit only after a real loss, and then nobody gets anything.
+            for limit in (dam.lower, dam.upper):
+                assert limit is None or after == limit or abs(after - limit) > 1e-12 * scale
+            assert dam.upper is None or after <= dam.upper
+            assert after >= dam.lower or sum(given) == 0 and before + inflow * dt < dam.lower
             assert min([*given, overflow[step], unmet[step]]) >= 0
-            assert unmet[step] == 0 or after == dam.lower
+            assert unmet[step] == 0 or after <= dam.lower
             assert overflow[step] == 0 or after == dam.upper
 
 
@@ -110,6 +115,81 @@ def test_never_a_hair_off_the_lower_limit(initial, lower, inflow, demand, dt):
     out = run_element(dam, {"inflow_1": [inflow] * 2}, dt)
     assert out["storage"] == pytest.approx([lower, lower]) and min(out["storage"]) >= lower
     assert out["Town"] == pytest.approx([demand, inflow])
+
+
+STEPS = [1, 0.25, 0.1, 1 / 24]
+
+
+def run_with_flows(dam, dt, *formulas, steps=2):
+    """
+    The storage and the overflow of a Pool whose inflows are these formulas. In them,
+    LOWER, UPPER and DT are the numbers of this run.
+    """
+    graph = model(dam)
+    for n, formula in enumerate(formulas, 1):
+        for name, number in (("LOWER", dam.lower), ("UPPER", dam.upper), ("DT", dt)):
+            formula = formula.replace(name, f"({number!r})")
+        flow = Expression(f"Flow_{n}", formula)
+        editing.add(graph, flow)
+        editing.link(graph, flow.id, "value", dam.id, f"inflow_{n}")
+    return run_graph(graph, run_settings(steps, dt), [(dam, "storage"), (dam, "overflow")])
+
+
+@pytest.mark.parametrize("dt", STEPS)
+@pytest.mark.parametrize("lower", [0, 0.1, 0.3])
+def test_never_a_hair_off_the_lower_limit_after_a_loss(lower, dt):
+    """Evaporation that takes all there is. The limit is reached exactly, as in a Water Store."""
+    for initial in (n / 10 for n in range(3, 400)):
+        dam = Pool("Dam", initial=initial, lower=lower)
+        storage, _ = run_with_flows(dam, dt, "-min(1000, (Dam.storage - LOWER) / DT)")
+        assert storage == [lower, lower], initial
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_never_a_hair_off_the_upper_limit(dt):
+    """Filled up to it, or full while losses and a user take what comes in. Nothing flows over."""
+    for upper in (n / 10 for n in range(3, 400)):
+        dam = Pool("Dam", initial=0.2, upper=upper)
+        assert run_with_flows(dam, dt, "(UPPER - Dam.storage) / DT") == [[upper, upper], [0, 0]], upper
+        dam = Pool("Dam", initial=upper, upper=upper, outlets=[["Town", 1, 0.2]])
+        assert run_with_flows(dam, dt, "0.3", "-0.1") == [[upper, upper], [0, 0]], upper
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_a_store_filled_in_a_day_is_full(dt):
+    """The rounding of all the steps adds up."""
+    steps = round(1 / dt)
+    for limit in (n / 10 for n in range(3, 400)):
+        storage, overflow = run_with_flows(Pool("Dam", upper=limit), dt, "UPPER", steps=steps)
+        assert (storage[-1], overflow[-1]) == (limit, 0), limit
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_several_losses_at_the_limits(dt):
+    """Stores of all sizes. Two losses take the water above the limit and what flows in."""
+    rng = random.Random(1)
+    for _ in range(50):
+        size  = 10 ** rng.uniform(-3, 9)
+        lower = rng.choice([0, size * rng.random(), -size * rng.random()])
+        dam = Pool("Dam", initial=lower + size * rng.random(), lower=lower)
+        rain = f"{size * rng.random()!r}"
+        storage, _ = run_with_flows(dam, dt, rain, "-0.3 * (Dam.storage - LOWER) / DT",
+                                    f"-0.7 * (Dam.storage - LOWER) / DT - {rain}")
+        assert storage == [lower, lower]
+
+
+@pytest.mark.parametrize("dt", STEPS)
+@pytest.mark.parametrize("lower, room", [
+    (0, 1e9), (0, 1), (0, 0.001), (0.1, 0.3), (1e9, 1e9), (1e9, 1), (-5, 3)])
+def test_a_small_loss_is_a_loss(lower, room, dt):
+    """0.001 % of the water shows, whatever the size: below the lower limit and below the upper one."""
+    full, small = lower + room, 1e-5 * room
+    rounding = dict(rel=0, abs=0.05 * small)
+    dam = Pool("Dam", initial=full, lower=lower, upper=full)
+    (after,), _ = run_with_flows(dam, dt, "-1.00001 * (Dam.storage - LOWER) / DT", steps=1)
+    assert after - lower == pytest.approx(-small, **rounding)
+    (after,), _ = run_with_flows(dam, dt, "-0.00001 * (Dam.storage - LOWER) / DT", steps=1)
+    assert after - full == pytest.approx(-small, **rounding)
 
 
 def test_below_the_lower_limit():
