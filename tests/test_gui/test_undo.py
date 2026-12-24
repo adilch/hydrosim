@@ -1,4 +1,5 @@
 """Undo and redo, the unsaved mark, and whether the results belong to the model."""
+import json
 import random
 import threading
 
@@ -561,6 +562,43 @@ def test_new_model_starts_clean(window, qtbot, boxes):
     assert window._statusbar._model_name_lbl.text() == "Untitled"
     assert window._statusbar._element_count_lbl.text() == "0 elements"
     assert window._toolbar._meta_label.text() == "Δt = 1 day · 365 steps"
+    assert boxes.shown == []
+
+
+@pytest.mark.parametrize("stored, dt, shown", [
+    (0.041666, 1 / 24, "0.041667 days"), (0.333333, 1 / 3, "0.333333 days"), (0.5, 0.5, "0.5 days")])
+def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown):
+    """The model is not changed by it, but the next time that it is saved, the file has the exact step."""
+    path = open_example(window, HAWKESBURY)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["simulation_settings"].update(dt=stored, end_time=3)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    window._load_file(path)
+    steps, before = round(3 / dt), state(window)
+    label = window._toolbar._meta_label
+
+    def assert_unchanged():
+        assert not starred(window) and not window._act_undo.isEnabled() and state(window) == before
+        assert window._sim_settings.dt == dt and label.text() == f"Δt = {shown} · {steps} steps"
+
+    assert_unchanged()
+    change_settings(window, 3)      # OK without a change
+    assert_unchanged()
+    in_dialog(window._act_sim_settings.trigger, lambda dialog: (
+        dialog._dt_spin.setValue(9), dialog._dt_spin.setValue(stored), dialog.accept()))    # typed again
+    assert_unchanged()
+
+    run(window, qtbot)
+    assert f"Run: {steps} steps, Δt = {shown}" in window._log_dock._text.toPlainText()
+    window._toolbar._btn_results.click()
+    assert f"  Δt = {shown}  " in window._result_mgr._dashboard._status.currentMessage()
+
+    change_settings(window, 4)
+    undo(window, qtbot)
+    assert state(window) == before and not starred(window)
+    window._act_save.trigger()
+    assert json.loads(path.read_text(encoding="utf-8"))["simulation_settings"] == {
+        **data["simulation_settings"], "dt": dt}
     assert boxes.shown == []
 
 

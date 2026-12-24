@@ -22,11 +22,11 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.gui import catalogue
-from hydrosim.gui.dialogs import number_text
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
+from hydrosim.model.fields import step_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 
@@ -240,7 +240,7 @@ class _Toolbar(QWidget):
         self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
 
     def update_meta(self, dt: float, n_steps: int) -> None:
-        self._meta_label.setText(f"Δt = {number_text(dt)} day · {n_steps} steps")
+        self._meta_label.setText(f"Δt = {step_text(dt)} · {n_steps} steps")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -1026,7 +1026,7 @@ class MainWindow(QMainWindow):
                 f"(snapshots every {self._debug_interval}%,  "
                 f"{max(1, settings.n_steps // self._debug_interval)} step interval)"
             )
-        self.log(f"Run: {settings.n_steps} steps, dt={settings.dt}")
+        self.log(f"Run: {settings.n_steps} steps, Δt = {step_text(settings.dt)}")
 
         self._run_count += 1
         self._sim_thread = SimulationThread(

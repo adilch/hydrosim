@@ -146,6 +146,11 @@ def days_text(value: object) -> str:
     return f"{number_text(value)} {'day' if value == 1 else 'days'}"
 
 
+def step_text(dt: float) -> str:
+    """A time step with the six decimals that its box takes: 1/24 as "0.041667 days"."""
+    return days_text(round(dt, 6) or dt)
+
+
 def _is_finite(value: float) -> bool:
     try:
         return math.isfinite(value)

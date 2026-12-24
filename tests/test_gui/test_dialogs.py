@@ -233,13 +233,16 @@ def test_settings_say_up_to_when_the_run_goes(settings_dialog, start, end, dt, t
     assert settings_dialog(start, end, dt, "elapsed", None)._computed_lbl.text() == f"Computed: {text}"
 
 
-@pytest.mark.parametrize("typed, dt, count", [("0.0416666667", 0.041666, "8,760"), ("0.333333333", 0.333333, "1,095")])
-def test_a_rounded_time_step_does_not_change_the_end_of_the_run(settings_dialog, qtbot, typed, dt, count):
-    """The box takes no more than six decimals."""
-    dialog = settings_dialog(0.0, 365.0, 1.0, "elapsed", None)
+@pytest.mark.parametrize("typed, dt, count", [
+    ("0.0416666667", 1 / 24, "87,600"), ("0.041667", 1 / 24, "87,600"), ("0.333333333", 1 / 3, "10,950"),
+    ("0.0006944", 1 / 1440, "5,256,000"), ("0.142857", 0.142857, "25,550 timesteps, up to day 3649.99635"),
+])
+def test_a_typed_time_step_is_a_whole_number_of_minutes(settings_dialog, qtbot, typed, dt, count):
+    """The box takes no more than six decimals, and cuts off the others."""
+    dialog = settings_dialog(0.0, 3650.0, 1.0, "elapsed", None)
     type_into(qtbot, dialog._dt_spin, typed)
     assert dialog.get_settings().dt == dt
-    assert dialog._computed_lbl.text() == f"Computed: {count} timesteps"
+    assert dialog._computed_lbl.text() == f"Computed: {count}{'' if 'day' in count else ' timesteps'}"
 
 
 def test_settings_say_up_to_when_a_run_with_dates_goes(settings_dialog, qtbot):

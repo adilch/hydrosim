@@ -29,15 +29,15 @@ def test_schedule(kw, dt, value, on, count):
     assert out == {"value": value, "on": on, "count": count}
 
 
-@pytest.mark.parametrize("dt", [0.041666, 0.333333, 0.083333, 0.020833, 0.041667])
+@pytest.mark.parametrize("typed, a_day", [
+    (0.041666, 24), (0.333333, 3), (0.083333, 12), (0.020833, 48), (0.041667, 24)])
 @pytest.mark.parametrize("first_day, lasts", [(1, 1), (1.3, 0.45)])
-def test_volume_at_a_rounded_time_step(dt, first_day, lasts):
-    """It is right but for the rounding: every volume of the run counts this time step."""
+def test_volume_at_a_rounded_time_step(typed, a_day, first_day, lasts):
     graph    = ModelGraph()
     schedule = Schedule("Release", amount=10, first_day=first_day, lasts=lasts, repeats=True, every=2)
     graph.add_element(schedule)
-    (value,) = run_graph(graph, SimulationSettings(0.0, 365.0, dt, "elapsed", None), [(schedule, "value")])
-    assert sum(value) * dt == pytest.approx(10 * lasts * 182, rel=1e-6 / dt)
+    (value,) = run_graph(graph, SimulationSettings(0.0, 365.0, typed, "elapsed", None), [(schedule, "value")])
+    assert sum(value) / a_day == pytest.approx(10 * lasts * 182, rel=1e-9)
 
 
 def test_several_times_in_one_step():

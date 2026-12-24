@@ -380,6 +380,16 @@ def test_load_wrong_value(name, field, value, reason):
     assert str(error.value) == f"Could not load element '{shown}': {reason}"
 
 
+def test_a_rounded_time_step_of_a_file_is_saved_exactly():
+    data = ModelSerialiser.to_dict(ModelGraph(), _default_settings())
+    for stored, dt in ((0.041666, 1 / 24), (0.333333, 1 / 3), (0.1, 0.1), (0.142857, 0.142857)):
+        data["simulation_settings"]["dt"] = stored
+        graph, settings, _ = ModelSerialiser.from_dict(data)
+        assert settings.dt == dt
+        assert ModelSerialiser.to_dict(graph, settings)["simulation_settings"] == {
+            **data["simulation_settings"], "dt": dt}
+
+
 @pytest.mark.parametrize("start, dt", [
     (float("nan"), 1.0), (float("inf"), 1.0), (0.0, float("nan")), (0.0, 1e-320),
 ])

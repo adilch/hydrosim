@@ -64,7 +64,7 @@ def test_the_times_of_a_whole_number_of_steps(start, end, dt):
 
 @pytest.mark.parametrize("start, end, dt, count, runs_to", [
     (0, 365, 7, 52, 364), (0, 365, 30, 12, 360), (0, 11, 4, 3, 12), (100, 465, 30, 12, 460),
-    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022),
+    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022), (0, 365, 0.142857, 2555, 364.999635),
 ])
 def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     """Also if the end time is no whole number of steps away. The run then ends before or after it."""
@@ -73,17 +73,24 @@ def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     assert settings.n_steps == count and settings.runs_to == pytest.approx(runs_to, rel=0, abs=1e-9)
 
 
-@pytest.mark.parametrize("start, end, dt", [
-    (0, 365, 0.041666), (0, 365, 0.333333), (0, 365, 0.083333), (0, 365, 0.020833),
-    (0, 365, 0.041667), (0, 365, 0.166667), (0, 365, 0.04166666667), (100, 465, 0.041666),
-    (0, 36500, 0.333333), (0, 36500, 0.041666),
+@pytest.mark.parametrize("typed, minutes", [
+    (0.041666, 60), (0.041667, 60), (0.04166666667, 60), (0.333333, 480), (0.083333, 120),
+    (0.020833, 30), (0.166667, 240), (0.666667, 960), (0.010417, 15), (0.208333, 300), (0.000694, 1),
+    (0.999999, 1440), (1.000001, 1440), (1.999999, 2880), (2.000001, 2880),
 ])
-def test_a_time_step_with_six_decimals(start, end, dt):
-    """Only the time step is rounded, and not the run: it has the times that it always had."""
-    settings = SimulationSettings(start, end, dt, "elapsed", None)
-    before   = np.linspace(start, end, round((end - start) / dt), endpoint=False)
-    assert settings.timesteps.tobytes() == before.tobytes() and settings.runs_to == end
-    assert np.diff(settings.timesteps) == pytest.approx(dt, rel=0, abs=1e-6)
+def test_a_rounded_time_step_is_a_whole_number_of_minutes(typed, minutes):
+    """The box takes six decimals, and none of them say 1/24."""
+    settings = SimulationSettings(0.0, 3650.0, typed, "elapsed", None)
+    assert settings.dt == minutes / 1440
+    assert settings.n_steps == round(3650 * 1440 / minutes)     # 87,600 hours, and not 87,601
+    assert SimulationSettings(0.0, 3650.0, settings.dt, "elapsed", None) == settings
+
+
+def test_every_other_time_step_is_kept():
+    """No number with up to five decimals is as near to a minute, unless it is one."""
+    typed = [n / 10 ** places for places in range(1, 6) for n in range(1, 4000)]
+    typed += [n / 100 for n in range(1, 3001)] + [7, 30, 365, 0.142857, 0.000347, 1e-6, 1e-320, 1e300, 1e308, float("inf")]
+    assert [SimulationSettings(0.0, 1.0, dt, "elapsed", None).dt for dt in typed] == typed
 
 
 def test_connection_auto_id():

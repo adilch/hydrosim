@@ -425,9 +425,48 @@ def advice(river, dt):
     (0.05, 0.2, 1, "Use a time step of 0.08 days"),
     (3, 0.5, 7, "Use a time step of 3 days"),               # the only one
     (3, 0.45, 2, "Use a time step of 3 days"),              # 1.35 to 1.65 days for two of them
+    (1.041667, 0.5, 7, "Use a time step of 1.041667 days"),     # 25 hours
+    (1 / 24, 0.5, 1, "Use a time step of 0.041666 days"),
+    (1 / 7, 0.5, 1, "Use a time step and a travel time of 0.142857 days"),  # no box takes 1/7
+    (2e-7, 0.5, 1, ""),
 ])
 def test_advice_for_muskingum(days, x, dt, text):
     assert advice(Routing("Reach", method="muskingum", days=days, x=x), dt) == text
+
+
+def test_the_advice_for_muskingum_can_be_typed():
+    """The box for the time step cuts off after six decimals, and what it takes for minutes is minutes."""
+    rng, seen = random.Random(2), set()
+    for _ in range(4000):
+        days = rng.choice([rng.randint(1, 60) / 24, rng.randint(1, 300) / 288, 10 ** rng.uniform(-2, 1.5)])
+        days = rng.choice([days, round(days, 6), math.floor(days * 1e6) / 1e6, float(f"{days:.3g}")])
+        x    = rng.choice([0, 0.2, 1 / 3, 0.45, 0.49, 0.5, 0.5])
+        dt   = rng.choice([0.041666, 0.333333, 0.25, 1, 7])
+        river = Routing("Reach", method="muskingum", days=days, x=x)
+        for error in river.check_run(run_settings(10, dt)):
+            how = re.fullmatch(r"Use (\d+ Routings.* time|a time step|a time step and a travel time) of (\S+) days?",
+                               error.suggestion)
+            typed = float(re.match(r"\d+(\.\d{1,6})?", how[2])[0])
+            if how[1] != "a time step":
+                river.days = float(how[2])
+            assert river.check_run(run_settings(10, dt if "Routings" in how[1] else typed)) == [], (days, x, dt)
+            seen.add(how[1].split(" ", 1)[1].partition(",")[0])
+    assert seen == {"Routings in a row", "time step", "time step and a travel time"}
+
+
+@pytest.mark.parametrize("days", [1 / 24, 0.041666, 0.041667])
+@pytest.mark.parametrize("dt", [0.041666, 0.041667])
+def test_an_hour_of_travel_in_steps_of_an_hour(days, dt):
+    """An X of 0.5 takes no other step, so it must not matter how the hour was rounded."""
+    out = run_element(Routing("Reach", method="muskingum", days=days, x=0.5, starting_flow=24),
+                      {"inflow": [48, 0, 0]}, dt)
+    assert out["outflow"] == [24, 48, 0]
+    assert out["in_transit"] == [pytest.approx(2, rel=1e-12), 0, 0]
+
+
+def test_the_time_step_in_a_message_can_be_read():
+    (error,) = Routing("Reach", method="muskingum", days=3, x=0.5).check_run(run_settings(10, 1 / 24))
+    assert error.message.endswith("Muskingum needs a time step of 3 days. It is 0.041667 days")
 
 
 def test_the_advice_for_muskingum_works():

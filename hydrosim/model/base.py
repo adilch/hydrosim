@@ -71,13 +71,29 @@ class Connection:
             self.id = str(uuid.uuid4())
 
 
+def whole_minutes(days: float) -> float:
+    """
+    The same time, or the whole number of minutes that it was rounded from. The box for the
+    time step takes six decimals, and none of them say an hour: 0.041666 is 1/24.
+    """
+    if not math.isfinite(days * 1440):
+        return days
+    minutes = round(days * 1440)
+    # Rounded, as 1.000001 - 1 is a hair less than 1e-6, and 2.000001 - 2 a hair more
+    is_near = round(abs(minutes / 1440 - days), 9) <= 1e-6
+    return minutes / 1440 if minutes and is_near else days
+
+
 @dataclass
 class SimulationSettings:
     start_time: float
     end_time:   float
-    dt:         float
+    dt:         float        # see whole_minutes
     time_mode:  str          # "elapsed" | "calendar"
     start_date: date | None  # only used when time_mode == "calendar"
+
+    def __post_init__(self) -> None:
+        self.dt = whole_minutes(self.dt)
 
     @property
     def n_steps(self) -> int:
@@ -88,20 +104,16 @@ class SimulationSettings:
         """
         The end of the last step. It is the end time, unless that is no whole number of
         steps away: a run to day 365 in steps of 7 days ends on day 364.
-
-        Each step may miss by 1e-6 day, because the box for the time step takes six
-        decimals and cuts off the rest: 1/24 becomes 0.041666. Without this, the steps
-        would begin a little earlier every day, and read the data of the day before.
         """
         end = self.start_time + self.n_steps * self.dt
-        return self.end_time if abs(end - self.end_time) <= self.n_steps * 1e-6 else end
+        is_whole = math.isclose(end, self.end_time, rel_tol=1e-15, abs_tol=1e-9)
+        return self.end_time if is_whole else end
 
     @property
     def timesteps(self) -> np.ndarray:
         """
-        Array of time values at the start of each step. They are dt apart, or up to 1e-6
-        day more or less (see runs_to). start + i * dt would have other last digits, with
-        which a step can miss the point of data that it is on.
+        Array of time values at the start of each step. They are dt apart. (start + i * dt
+        has other last digits, with which a step can miss the point of data that it is on.)
         """
         return np.linspace(self.start_time, self.runs_to, self.n_steps, endpoint=False)
 

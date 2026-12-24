@@ -115,5 +115,12 @@ def test_the_log_of_a_store_without_a_balance(qapp, monkeypatch):
     assert any("Lake" in line and "storage=8" in line for line in lines)
 
 
+@pytest.mark.parametrize("dt, shown", [(1, "1 day"), (0.5, "0.5 days"), (0.041666, "0.041667 days")])
+def test_the_log_says_how_long_a_step_is(qapp, dt, shown):
+    lines = run_log(model(dam()), run_settings(3, dt))
+    assert lines[0].endswith(f"elements, 3 steps  (Δt = {shown})")
+    assert any(line.endswith(f"  Δt = {shown}  (3 steps)") for line in lines)
+
+
 def test_the_short_log_has_no_balance(qapp):
     assert balance_lines(run_log(model(dam(), inflow_1=20), run_settings(2), debug=False)) == []

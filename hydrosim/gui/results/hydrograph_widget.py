@@ -37,6 +37,7 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI,
     PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
+from hydrosim.model.fields import step_text
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -1129,7 +1130,7 @@ class ResultsDashboard(QMainWindow):
             self._status.showMessage(
                 f"  Tab {self._tab_widget.currentIndex()+1} of {tab_n}  "
                 f"•  {n:,} steps  "
-                f"•  Δt = {dt} day  "
+                f"•  Δt = {step_text(dt)}  "
                 f"•  {ms:.0f} ms"
             )
 

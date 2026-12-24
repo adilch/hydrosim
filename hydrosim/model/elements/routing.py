@@ -12,9 +12,10 @@ from hydrosim.model.base import (
     SimState,
     SimulationSettings,
     ValidationError,
+    whole_minutes,
 )
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, days_text, number_text
+from hydrosim.model.fields import Field, days_text, number_text, step_text
 
 # What is only rounding, each as a part of 1
 _WHOLE_STEPS   = 1e-9       # a delay this near to a whole number of steps is one
@@ -71,6 +72,7 @@ def muskingum_weights(days: float, x: float, dt: float, n: int) -> np.ndarray:
     def share(part: float) -> float:
         return 0.0 if abs(part) < _NO_SHARE else part       # at the limits of the step
 
+    days = whole_minutes(days)
     d  = 2 * days * (1 - x) + dt
     c0 = share((dt - 2 * days * x) / d)
     c2 = share((2 * days * (1 - x) - dt) / d)
@@ -86,8 +88,12 @@ def muskingum_steps(days: float, x: float) -> tuple[float, float]:
 
 
 def muskingum_takes(days: float, x: float, dt: float) -> bool:
-    """True also a hair beyond a limit such as 0.8, which must be allowed as people write it."""
-    low, high = muskingum_steps(days, x)
+    """
+    True also a hair beyond a limit such as 0.8, which must be allowed as people write it.
+    With an x of 0.5 only the travel time itself is a step that fits. One of 0.041666 is an
+    hour then, since such a step is one.
+    """
+    low, high = muskingum_steps(whole_minutes(days), x)
     return low * (1 - _AT_THE_LIMIT) <= dt <= high * (1 + _AT_THE_LIMIT)
 
 
@@ -174,7 +180,7 @@ class Routing(FieldElement):
             element_id=self.id,
             message=(f"'{self.name}': With a travel time of {days_text(self.days)} and a weight X of "
                      f"{number_text(self.x)}, Muskingum needs a time step {needed}. "
-                     f"It is {days_text(settings.dt)}"),
+                     f"It is {step_text(settings.dt)}"),
             suggestion=self._advice(settings.dt),
         )]
 
@@ -219,9 +225,13 @@ class Routing(FieldElement):
                 if muskingum_takes(each, self.x, dt):
                     return f"Use {count} Routings in a row, each with a travel time of {days_text(each)}"
         # The longest step with as few decimals as possible. The run settings take six.
-        steps = (math.floor(high * 10 ** n + 1e-6) / 10 ** n for n in range(10))
-        step  = next((step for step in steps if step and muskingum_takes(self.days, self.x, step)), high)
-        return f"Use a time step of {days_text(step)}"
+        for n in range(7):
+            step = math.floor(high * 10 ** n + 1e-6) / 10 ** n
+            if step and muskingum_takes(self.days, self.x, whole_minutes(step)):
+                return f"Use a time step of {days_text(step)}"
+        # An X of 0.5 or nearly so, and a travel time with more decimals
+        step = round(self.days, 6)
+        return f"Use a time step and a travel time of {days_text(step)}" if step else ""
 
     def _weights(self, dt: float, n: int) -> tuple[np.ndarray, float]:
         """The weights for n steps, and their mean delay in days, also if it is longer than that."""
@@ -232,7 +242,7 @@ class Routing(FieldElement):
         if self.method == "reservoirs":
             return cascade_weights(self.days, self.count, dt, n), self.days
         if self.method == "muskingum":
-            return muskingum_weights(self.days, self.x, dt, n), self.days
+            return muskingum_weights(self.days, self.x, dt, n), whole_minutes(self.days)
         return delay_weights(self.days, dt, n), self.days
 
 

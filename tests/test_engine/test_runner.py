@@ -327,29 +327,65 @@ def test_data_is_read_at_the_start_of_each_step():
 
 # ── A time step that is rounded, since its box takes six decimals ─────────────
 
-@pytest.mark.parametrize("dt, a_day, start, days, first_date", [
-    (dt, a_day, start, 365, first_date)
-    for dt, a_day in ((0.041666, 24), (0.333333, 3), (0.083333, 12), (0.020833, 48))
-    for start, first_date in ((0, None), (100, None), (0, date(2023, 1, 1)))
-] + [(0.333333, 3, 0, 36500, date(1950, 1, 1))])
-def test_a_rounded_time_step_begins_every_day_on_time(dt, a_day, start, days, first_date):
+ROUNDED = {0.041666: 60, 0.041667: 60, 0.333333: 480, 0.083333: 120, 0.020833: 30, 0.166667: 240,
+           0.666667: 960, 0.010417: 15, 0.208333: 300, 0.000694: 1}     # in minutes
+STARTS  = [(0, None), (100, None), (0, date(2021, 3, 1))]
+
+
+def _run_days(first_date, years):
+    return (first_date.replace(year=first_date.year + years) - first_date).days if first_date else 365 * years
+
+
+@pytest.mark.parametrize("typed, years", [(typed, 1) for typed in ROUNDED if typed != 0.000694] + [
+    (0.041666, 10), (0.041667, 10), (0.333333, 100), (0.666667, 100)])
+@pytest.mark.parametrize("start, first_date", STARTS)
+def test_a_rounded_time_step_begins_every_day_on_time(typed, years, start, first_date):
     """Step 24 at 0.041666 is on day 1, and not a hair before it, where the data of day 0 still hold."""
-    g = ModelGraph()
+    g     = ModelGraph()
+    days  = _run_days(first_date, years)
     daily = TimeSeries(name="Daily", data=[[d, d] for d in range(start, start + days + 1)])
     month = LookupTable("Month", read_with="month", points=[[m, m] for m in range(1, 13)])
-    gate  = Schedule("Gate", first_day=1, repeats=True, every=2)
+    pump  = Schedule("Pump", first_day=start, lasts=0.25, repeats=True, every=1)
+    gate  = Schedule("Gate", first_day=start + 2, lasts=1, repeats=True, every=7)
     chart = TimeHistoryResult(name="Plot")
-    for element in (daily, month, gate, chart): g.add_element(element)
-    ports = [(daily, "value"), (month, "value"), (gate, "value"), (gate, "on"), (gate, "count")]
+    for element in (daily, month, pump, gate, chart): g.add_element(element)
+    ports = [(daily, "value"), (month, "value")] + [
+        (schedule, port) for schedule in (pump, gate) for port in ("value", "on", "count")]
     for n, (element, port) in enumerate(ports, 1):
         g.add_connection(_conn(element, port, chart, f"series_{n}"))
     mode    = "calendar" if first_date else "elapsed"
-    results = SimulationRunner(g, SimulationSettings(start, start + days, dt, mode, first_date)).run()
+    results = SimulationRunner(g, SimulationSettings(start, start + days, typed, mode, first_date)).run()
     shown   = [results.get_series(element.id, port) for element, port in ports]
 
-    day = start + np.arange(days * a_day) // a_day
-    dates = [(first_date or date(2001, 1, 1)) + timedelta(int(d if first_date else d % 365)) for d in day[::a_day]]
-    is_on = day % 2 == 1
-    for series, expected in zip(shown, (
-            day, np.repeat([d.month for d in dates], a_day), is_on, is_on, (day + 1) // 2)):
-        assert np.array_equal(series, expected)
+    # What it must be, in minutes since the start, which are whole numbers and so exact
+    minutes = ROUNDED[typed]
+    begin   = np.arange(round(days * 1440 / minutes)) * minutes
+    end     = begin + minutes
+    day     = begin // 1440
+    dates   = [first_date + timedelta(d) if first_date else date(2001, 1, 1) + timedelta((start + d) % 365)
+               for d in range(days)]
+
+    def on_time(first, lasts, every):
+        """The minutes of each step in which it is on, and how often it has begun."""
+        times   = np.maximum(0, (begin - first) // every)
+        covered = sum(np.maximum(0, np.minimum(end, at + lasts) - np.maximum(begin, at))
+                      for at in (first + times * every, first + (times + 1) * every))
+        return covered / minutes, covered > 0, np.maximum(0, (end - 1 - first) // every + 1)
+
+    expected = [start + day, np.array([d.month for d in dates])[day],
+                *on_time(0, 360, 1440), *on_time(2 * 1440, 1440, 7 * 1440)]
+    for (element, port), series, right in zip(ports, shown, expected):
+        # Only the value of a schedule is a quotient, which can have other last digits
+        miss = 1e-9 if element in (pump, gate) and port == "value" else 0
+        assert len(series) == len(right) and np.abs(series - right).max() <= miss, (element.name, port)
+
+
+@pytest.mark.parametrize("typed", ROUNDED)
+@pytest.mark.parametrize("start, first_date", STARTS)
+def test_every_step_of_a_long_run_is_in_its_day(typed, start, first_date):
+    """Not one of 876,000 hours is before the day that it is in, so no data are read too early."""
+    for years in (1, 10) if typed == 0.000694 else (1, 10, 100):
+        days  = _run_days(first_date, years)
+        times = SimulationSettings(start, start + days, typed, "elapsed", None).timesteps
+        assert len(times) == round(days * 1440 / ROUNDED[typed])
+        assert np.array_equal(np.floor(times), start + np.arange(len(times)) * ROUNDED[typed] // 1440)

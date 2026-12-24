@@ -10,6 +10,7 @@ import math
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from hydrosim.model.base import SimulationSettings, SimulationAborted
+from hydrosim.model.fields import step_text
 
 
 class SimulationThread(QThread):
@@ -127,7 +128,7 @@ class SimulationThread(QThread):
                 )
         self._dbg(
             f"Settings: t={self._settings.start_time}..{self._settings.end_time}"
-            f"  dt={self._settings.dt}  ({self._settings.n_steps} steps)"
+            f"  Δt = {step_text(self._settings.dt)}  ({self._settings.n_steps} steps)"
         )
         self._dbg("────────────────────────────────────────────────")
 
@@ -165,7 +166,7 @@ class SimulationThread(QThread):
             # ── Header ────────────────────────────────────────────────────────
             self.log_msg.emit(
                 f"Starting simulation: {self._graph.element_count} elements, "
-                f"{self._settings.n_steps} steps  (dt={self._settings.dt} day)"
+                f"{self._settings.n_steps} steps  (Δt = {step_text(self._settings.dt)})"
             )
 
             order = self._graph.get_execution_order()
