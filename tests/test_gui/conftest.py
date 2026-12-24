@@ -97,9 +97,9 @@ def window(qtbot, home, boxes) -> MainWindow:
     The main window, shown, with an empty model.
 
     The welcome question of the first start does not come up, though the home
-    folder is new: hydrosim.__main__.main() asks it, and the offer to restore an
-    autosave, before it shows the window. The fixture makes the window itself. A
-    test that calls main() must put the answer in boxes.replies.
+    folder is new: hydrosim.__main__.offer_a_model() asks it, or offers to restore
+    an autosave, before the window is shown. The fixture makes the window itself. A
+    test that calls offer_a_model() must put the answer in boxes.replies.
     """
     main_window = MainWindow()
     main_window.show()

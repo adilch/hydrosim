@@ -22,8 +22,8 @@
       "name": "RunoffCoeff",
       "description": "Runoff fraction",
       "position": [
-        0.0,
-        0.0
+        60.0,
+        60.0
       ],
       "parameters": {
         "value": 0.3,
@@ -36,8 +36,8 @@
       "name": "Daily_Rainfall",
       "description": "Synthetic daily rainfall",
       "position": [
-        0.0,
-        0.0
+        60.0,
+        220.0
       ],
       "parameters": {
         "units": "mm/day",
@@ -1517,8 +1517,8 @@
       "name": "RunoffRate",
       "description": "Proportional runoff",
       "position": [
-        0.0,
-        0.0
+        340.0,
+        140.0
       ],
       "parameters": {
         "formula": "Daily_Rainfall * RunoffCoeff",
@@ -1531,8 +1531,8 @@
       "name": "SoilMoisture",
       "description": "Root zone",
       "position": [
-        0.0,
-        0.0
+        620.0,
+        140.0
       ],
       "parameters": {
         "initial_storage": 80,
@@ -1547,8 +1547,8 @@
       "name": "Storage_Plot",
       "description": "Result viewer",
       "position": [
-        0.0,
-        0.0
+        900.0,
+        140.0
       ],
       "parameters": {
         "title": "Soil Moisture Storage",

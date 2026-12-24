@@ -1,5 +1,6 @@
 """Tests for ModelSerialiser — save/load round-trips."""
 import json
+import os
 import pytest
 from pathlib import Path
 from datetime import date
@@ -204,6 +205,73 @@ def test_save_load_roundtrip_calendar_settings(tmp_path):
     g2, s2, _ = ModelSerialiser.load(path)
     assert s2.time_mode  == "calendar"
     assert s2.start_date == date(2020, 1, 1)
+
+
+@pytest.mark.parametrize("problem", ["replacing", "writing"])
+def test_failed_save_keeps_the_old_file(tmp_path, monkeypatch, problem):
+    def fail(*_):
+        raise OSError("no room")
+
+    g, *_ = _full_graph()
+    path = tmp_path / "model.hydrosim"
+    ModelSerialiser.save(g, _default_settings(), path)
+    before = path.read_bytes()
+    g.add_element(Constant(name="Another", value=1.0))
+    monkeypatch.setattr(os, "replace" if problem == "replacing" else "fsync", fail)
+    with pytest.raises(OSError, match="no room"):
+        ModelSerialiser.save(g, _default_settings(), path)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_save_replaces_the_file_and_leaves_no_other(tmp_path):
+    g, *_ = _full_graph()
+    path = tmp_path / "model.hydrosim"
+    path.write_text("old and much longer" * 1000, encoding="utf-8")
+    ModelSerialiser.save(g, _default_settings(), path)
+    assert ModelSerialiser.load(path)[0].element_count == 5
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_save_does_not_replace_a_write_protected_file(tmp_path):
+    g, *_ = _full_graph()
+    path = tmp_path / "model.hydrosim"
+    path.write_text("protected", encoding="utf-8")
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError):
+            ModelSerialiser.save(g, _default_settings(), path)
+        assert path.read_text(encoding="utf-8") == "protected"
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        path.chmod(0o644)
+
+
+def test_save_keeps_links_and_permissions(tmp_path):
+    g, *_ = _full_graph()
+    path, link = tmp_path / "model.hydrosim", tmp_path / "link.hydrosim"
+    path.write_text("old", encoding="utf-8")
+    path.chmod(0o600)
+    mode = path.stat().st_mode
+    try:
+        link.symlink_to(path)
+    except OSError:
+        link = path   # Windows makes links only in developer mode
+    ModelSerialiser.save(g, _default_settings(), link)
+    assert link.is_symlink() == (link != path)
+    assert path.stat().st_mode == mode
+    assert ModelSerialiser.load(path)[0].element_count == 5
+
+
+def test_metadata_survives_load_and_save(tmp_path):
+    g, *_ = _full_graph()
+    path = tmp_path / "model.hydrosim"
+    given = {"name": "N", "description": "D", "author": "A", "created": "2020-01-01",
+             "modified": "2020-01-01", "client": "a field of another program"}
+    ModelSerialiser.save(g, _default_settings(), path, given)
+    _, _, meta = ModelSerialiser.load(path)
+    assert meta.pop("modified") > given.pop("modified")
+    assert meta == given
 
 
 # ── Error handling ────────────────────────────────────────────────────────────

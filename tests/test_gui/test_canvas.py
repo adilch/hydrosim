@@ -315,7 +315,7 @@ def test_the_window_keeps_its_files_in_the_temporary_home(window, home):
     window._autosave()
     assert Path.home() == home and path.parent == home
     kept = {p.name for p in (home / ".hydrosim").rglob("*") if p.is_file()}
-    assert kept == {"preferences.json", f"{HAWKESBURY}_autosave.hydrosim"}
+    assert kept == {"preferences.json", window._autosave_file.name}
 
 
 def test_boxes_answer_from_the_replies(window, boxes):

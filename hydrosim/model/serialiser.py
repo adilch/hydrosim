@@ -6,6 +6,9 @@ Zero PyQt6 dependencies.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import uuid
 from datetime import datetime, date, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -125,12 +128,31 @@ class ModelSerialiser:
         metadata: dict | None = None,
         canvas_state: dict | None = None,
     ) -> None:
-        """Serialise graph + settings to a .hydrosim JSON file."""
+        """
+        Serialise graph + settings to a .hydrosim JSON file.
+        If that fails it raises, and a file that was there before is unchanged.
+        """
         data = ModelSerialiser.to_dict(graph, settings, metadata, canvas_state)
+        text = json.dumps(data, indent=2, ensure_ascii=False)
         filepath = Path(filepath)
         filepath.parent.mkdir(parents=True, exist_ok=True)
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        replaces = filepath.exists()
+        if replaces:
+            open(filepath, "r+b").close()   # raises if it is write-protected
+            if filepath.is_symlink():
+                filepath = filepath.resolve()
+        # Written beside the file, so that it can take its place in one step
+        temporary = filepath.with_name(f"{filepath.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            with open(temporary, "x", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if replaces:
+                shutil.copymode(filepath, temporary)
+            os.replace(temporary, filepath)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @staticmethod
     def to_dict(
@@ -139,13 +161,17 @@ class ModelSerialiser:
         metadata: dict | None = None,
         canvas_state: dict | None = None,
     ) -> dict:
-        """Serialise to a plain dict (without writing to disk)."""
+        """
+        Serialise to a plain dict (without writing to disk).
+        All of metadata is kept, except that "modified" becomes the present time.
+        """
         now = datetime.now(timezone.utc).isoformat()
         meta = {
-            "name":        metadata.get("name",        "Untitled") if metadata else "Untitled",
-            "description": metadata.get("description", "")         if metadata else "",
-            "author":      metadata.get("author",      "")         if metadata else "",
-            "created":     metadata.get("created",     now)        if metadata else now,
+            "name":        "Untitled",
+            "description": "",
+            "author":      "",
+            "created":     now,
+            **(metadata or {}),
             "modified":    now,
         }
 

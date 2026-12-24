@@ -74,6 +74,30 @@ def _apply_light_palette(app) -> None:
     app.setPalette(p)
 
 
+def offer_a_model(window) -> None:
+    """
+    To call before the window is shown: offer to restore an autosave. Without one,
+    offer the example model, as long as no model was ever opened or saved.
+    """
+    if window.check_autosave_recovery():
+        return
+    prefs_path   = Path.home() / ".hydrosim" / "preferences.json"
+    example_path = Path(__file__).parent / "resources" / "examples" / "simple_water_balance.hydrosim"
+    if prefs_path.exists():
+        return
+
+    from PyQt6.QtWidgets import QMessageBox
+    reply = QMessageBox.question(
+        window,
+        "Welcome to HydroSim v0.1.0",
+        "Welcome!\n\nWould you like to open the example water balance model to get started?",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Yes,
+    )
+    if reply == QMessageBox.StandardButton.Yes and example_path.exists():
+        window._load_file(example_path)
+
+
 def main() -> None:
     os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "1"
 
@@ -107,33 +131,7 @@ def main() -> None:
 
     from hydrosim.gui.main_window import MainWindow
     window = MainWindow()
-
-    prefs_path   = Path.home() / ".hydrosim" / "preferences.json"
-    example_path = Path(__file__).parent / "resources" / "examples" / "simple_water_balance.hydrosim"
-
-    if not prefs_path.exists():
-        # First launch — offer the example model
-        from PyQt6.QtWidgets import QMessageBox
-        reply = QMessageBox.question(
-            window,
-            "Welcome to HydroSim v0.1.0",
-            "Welcome!\n\nWould you like to open the example water balance model to get started?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply == QMessageBox.StandardButton.Yes and example_path.exists():
-            window._load_file(example_path)
-    else:
-        # Returning user — check for autosave recovery
-        autosave_dir = Path.home() / ".hydrosim" / "autosave"
-        if autosave_dir.exists():
-            saves = sorted(autosave_dir.glob("*_autosave.hydrosim"),
-                           key=lambda p: p.stat().st_mtime, reverse=True)
-            if saves:
-                window.check_autosave_recovery(
-                    saves[0].stem.replace("_autosave", "")
-                )
-
+    offer_a_model(window)
     window.show()
     sys.exit(app.exec())
 

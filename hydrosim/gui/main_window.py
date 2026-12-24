@@ -4,6 +4,9 @@ Contains menu bar, toolbar, palette + canvas body, and status bar.
 """
 from __future__ import annotations
 
+import re
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
@@ -422,6 +425,8 @@ class MainWindow(QMainWindow):
 
         # Model state
         self._model_path:   Path | None = None
+        self._metadata:     dict        = {}     # as in the file, empty for a new model
+        self._autosave_file: Path | None = None  # of this model, if there is one
         self._results_store = None
         self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
         self._sim_thread:   SimulationThread | None = None   # only during a run
@@ -748,15 +753,31 @@ class MainWindow(QMainWindow):
         return self._history.current != self._saved_state
 
     def _start_model(
-        self, graph: ModelGraph, settings: SimulationSettings, saved: bool
+        self,
+        graph:         ModelGraph,
+        settings:      SimulationSettings,
+        saved:         bool,
+        path:          Path | None = None,
+        metadata:      dict | None = None,
+        autosave_file: Path | None = None,
     ) -> None:
         """
-        Show another model, with a new history and without results. Set _model_path
-        first. saved=False: it was never saved in this form, so it stays marked as
-        unsaved until it is.
+        Show another model, with a new history and without results. The one shown
+        before is given up, and its autosave with it.
+
+        saved:         False if it was never saved in this form, so it stays marked as
+                       unsaved until it is
+        path:          its file, if it has one
+        metadata:      that of its file
+        autosave_file: the autosave that it was restored from
         """
         self._end_run()
         self.set_simulation_running(False)
+        if self._autosave_file != autosave_file:
+            self._remove_autosave()
+        self._model_path    = path
+        self._metadata      = metadata or {}
+        self._autosave_file = autosave_file
         # Empty first: this model can have the ids of the one that was open, and its
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
@@ -803,7 +824,6 @@ class MainWindow(QMainWindow):
     def _on_new(self) -> None:
         if not self._confirm_discard_changes():
             return
-        self._model_path = None
         self._start_model(ModelGraph(), self._default_settings(), saved=True)
 
     def _on_open(self) -> None:
@@ -815,43 +835,79 @@ class MainWindow(QMainWindow):
         if path:
             self._load_file(Path(path))
 
-    def _on_save(self) -> None:
-        if self._model_path is None:
-            self._on_save_as()
-        else:
-            self._save_to(self._model_path)
+    def _on_open_recent(self, path: Path) -> None:
+        if self._confirm_discard_changes():
+            self._load_file(path)
 
-    def _on_save_as(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
+    def _on_save(self) -> bool:
+        """Returns False if the model was not saved: cancelled or failed."""
+        if self._model_path is None:
+            return self._on_save_as()
+        return self._save_to(self._model_path)
+
+    def _on_save_as(self) -> bool:
+        """Returns False if the model was not saved: cancelled or failed."""
+        chosen, _ = QFileDialog.getSaveFileName(
             self, "Save Model As",
-            str(self._model_path or "Untitled.hydrosim"),
+            str(self._model_path or f"{self._get_model_name()}.hydrosim"),
             "HydroSim files (*.hydrosim);;All files (*)"
         )
-        if path:
-            if not path.endswith(".hydrosim"):
-                path += ".hydrosim"
-            self._save_to(Path(path))
+        if not chosen:
+            return False
+        path = Path(chosen)
+        if not chosen.endswith(".hydrosim"):
+            path = Path(chosen + ".hydrosim")
+            # The file dialog has only asked about the name as it was typed
+            if path.exists() and not self._confirm_replace(path):
+                return False
+        return self._save_to(path)
 
-    def _save_to(self, path: Path) -> None:
+    def _confirm_replace(self, path: Path) -> bool:
+        reply = QMessageBox.question(
+            self,
+            "Replace File",
+            f"{path.name} already exists.\nDo you want to replace it?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _save_to(self, path: Path) -> bool:
+        """Returns False, after a message, if it failed. Then nothing has changed."""
         from hydrosim.model.serialiser import ModelSerialiser
+        metadata = {
+            "name":    path.stem,
+            "created": datetime.now(timezone.utc).isoformat(),
+            **self._metadata,
+        }
         try:
-            ModelSerialiser.save(
-                self._graph, self._sim_settings, path,
-                metadata={"name": path.stem}
-            )
-            self._model_path  = path
-            self._saved_state = self._history.current
-            self._add_recent_file(path)
-            self._show_model_state()
-            self._statusbar.set_sim_state("idle", "Saved")
+            ModelSerialiser.save(self._graph, self._sim_settings, path, metadata)
         except Exception as exc:
-            self._error("Save Error", str(exc))
+            reason = getattr(exc, "strerror", None) or exc
+            self._error("Save Error", f"{path.name} could not be saved: {reason}")
+            return False
+
+        self._model_path  = path
+        self._metadata    = metadata
+        self._saved_state = self._history.current
+        if self._autosave_file == path:
+            self._autosave_file = None   # the user has chosen it as the model's own file
+        self._remove_autosave()
+        self._add_recent_file(path)
+        self._show_model_state()
+        self._statusbar.set_sim_state("idle", "Saved")
+        return True
 
     def _load_file(self, path: Path) -> None:
+        """
+        Open a model file in place of the present model, which stays if that fails.
+        An autosave opens as a model without a file, so that Save asks where to put it.
+        """
         from hydrosim.model.serialiser import ModelSerialiser
         from hydrosim.model.base import ModelFileError, VersionMismatchError
+        repairs: list[str] = []
         try:
-            graph, settings, meta = ModelSerialiser.load(path)
+            graph, settings, metadata = ModelSerialiser.load(path, repairs)
         except FileNotFoundError:
             self._error("File Not Found", f"Could not find:\n{path}")
             return
@@ -869,11 +925,23 @@ class MainWindow(QMainWindow):
             self._error("Could Not Open", str(exc))
             return
 
-        self._model_path = path
-        self._start_model(graph, settings, saved=True)
-        self._add_recent_file(path)
+        if self._is_autosave(path):
+            if metadata.get("name") == path.name:
+                metadata = {}   # of a model that was never saved, see _autosave
+            self._start_model(
+                graph, settings, saved=False, metadata=metadata, autosave_file=path)
+        else:
+            self._start_model(
+                graph, settings, saved=not repairs, path=path, metadata=metadata)
+            self._add_recent_file(path)
         self._statusbar.set_sim_state("idle", "Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
+        if repairs:
+            self._warn("Some links were left out", "\n".join((
+                "These links pointed at inputs or outputs that no longer exist:",
+                *repairs,
+                "The file is unchanged until you save.",
+            )))
 
     # ── Simulation ────────────────────────────────────────────────────────────
 
@@ -1044,7 +1112,7 @@ class MainWindow(QMainWindow):
         for p in recent:
             act = QAction(Path(p).name, self)
             act.setData(p)
-            act.triggered.connect(lambda checked, path=p: self._load_file(Path(path)))
+            act.triggered.connect(lambda checked, path=p: self._on_open_recent(Path(path)))
             self._recent_menu.addAction(act)
         if not recent:
             empty = QAction("(empty)", self)
@@ -1070,8 +1138,11 @@ class MainWindow(QMainWindow):
     def _save_prefs(self, prefs: dict) -> None:
         import json
         p = self._prefs_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+        except OSError as exc:
+            self.log(f"The list of recent models could not be saved: {exc}")
 
     def _on_zoom_in(self)    -> None:
         if hasattr(self, "_canvas"): self._canvas.zoom_in()
@@ -1191,8 +1262,11 @@ class MainWindow(QMainWindow):
         self._after_edit()
 
     def _get_model_name(self) -> str:
+        """The name of its file. A restored model has it from the autosave."""
         if self._model_path:
             return self._model_path.stem
+        if self._autosave_file:
+            return self._name_in_autosave(self._autosave_file)
         return "Untitled"
 
     def _on_toggle_log(self, checked: bool) -> None:
@@ -1252,30 +1326,63 @@ class MainWindow(QMainWindow):
         if not self._modified or self._graph.element_count == 0:
             return
         from hydrosim.model.serialiser import ModelSerialiser
-        autosave_dir = Path.home() / ".hydrosim" / "autosave"
-        autosave_dir.mkdir(parents=True, exist_ok=True)
-        name = (self._model_path.stem if self._model_path else "Untitled") + "_autosave.hydrosim"
-        path = autosave_dir / name
+        path = self._autosave_file or self._new_autosave_file()
+        # A model that was never saved gets its name and time of creation when it is.
+        # Until then it has the name of the autosave, by which _load_file knows it.
+        metadata = self._metadata or {"name": path.name}
         try:
-            ModelSerialiser.save(
-                self._graph, self._sim_settings,
-                path, metadata={"name": name}
-            )
+            ModelSerialiser.save(self._graph, self._sim_settings, path, metadata)
         except Exception:
-            pass   # autosave failures are silent
+            return   # autosave failures are silent
+        self._autosave_file = path
 
     @staticmethod
-    def autosave_path_for(model_name: str) -> Path:
-        return Path.home() / ".hydrosim" / "autosave" / f"{model_name}_autosave.hydrosim"
+    def _autosave_folder() -> Path:
+        return Path.home() / ".hydrosim" / "autosave"
 
-    def check_autosave_recovery(self, model_name: str = "Untitled") -> None:
+    def _new_autosave_file(self) -> Path:
         """
-        Called at startup. If an autosave exists for this model name, offer
-        to restore it.
+        A file for the autosaves of this model alone: another of the same name can be
+        open in another window, or have an autosave left from a crash.
         """
-        path = self.autosave_path_for(model_name)
-        if not path.exists():
-            return
+        unique = uuid.uuid4().hex[:8]
+        return self._autosave_folder() / f"{self._get_model_name()}_autosave_{unique}.hydrosim"
+
+    @staticmethod
+    def _name_in_autosave(path: Path) -> str:
+        """The name of the model that an autosave file was made for."""
+        # Files of earlier versions end in _autosave
+        return re.sub(r"_autosave(_[0-9a-f]{8})?$", "", path.stem)
+
+    def _is_autosave(self, path: Path) -> bool:
+        return (path.resolve().parent == self._autosave_folder().resolve()
+                and self._name_in_autosave(path) != path.stem)
+
+    def _remove_autosave(self) -> None:
+        """The model on screen was saved or is given up, so its autosave has no use."""
+        if self._autosave_file is not None:
+            self._delete_autosave(self._autosave_file)
+            self._autosave_file = None
+
+    @staticmethod
+    def _delete_autosave(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass   # in use by another program: it is offered again at the next start
+
+    def check_autosave_recovery(self) -> bool:
+        """
+        Called at startup. Offers to restore the newest autosave, and deletes it if
+        the user does not want it. Returns False if there is none.
+        Cancel, which is also Escape and closing the question, leaves it for the next
+        start. Without that button Escape would be No.
+        """
+        saves = [path for path in self._autosave_folder().glob("*.hydrosim")
+                 if self._is_autosave(path)]
+        if not saves:
+            return False
+        path = max(saves, key=lambda save: save.stat().st_mtime)
         import json
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -1286,33 +1393,39 @@ class MainWindow(QMainWindow):
         reply = QMessageBox.question(
             self,
             "Auto-save Found",
-            f"HydroSim found an auto-saved version of '{model_name}'\n"
-            f"from {modified_str}.\n\nRestore it?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            f"HydroSim found an auto-saved version of '{self._name_in_autosave(path)}'\n"
+            f"from {modified_str}.\n\nRestore it?\n"
+            "If you choose No, the auto-saved version is deleted.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Yes,
         )
         if reply == QMessageBox.StandardButton.Yes:
             self._load_file(path)
+        elif reply == QMessageBox.StandardButton.No:
+            self._delete_autosave(path)
+        return True
 
-    def _confirm_discard_changes(self) -> bool:
-        """Returns True if it's OK to proceed (discard or save first)."""
+    def _confirm_discard_changes(self, before: str = "continuing") -> bool:
+        """
+        Returns True if it's OK to proceed: nothing to save, saved now, or discarded.
+        The autosave stays until the model is really given up, which can still fail.
+        """
         if not self._modified:
             return True
         reply = QMessageBox.question(
             self,
             "Unsaved Changes",
-            "You have unsaved changes.\nDo you want to save before continuing?",
+            f"You have unsaved changes.\nDo you want to save before {before}?",
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save,
         )
         if reply == QMessageBox.StandardButton.Save:
-            self._on_save()
-            return True
-        elif reply == QMessageBox.StandardButton.Discard:
-            return True
-        return False  # Cancel
+            return self._on_save()
+        return reply == QMessageBox.StandardButton.Discard
 
     # ── Window events ──────────────────────────────────────────────────────────
 
@@ -1324,24 +1437,9 @@ class MainWindow(QMainWindow):
         return super().event(event)
 
     def closeEvent(self, event) -> None:
-        if self._modified:
-            reply = QMessageBox.question(
-                self,
-                "Unsaved Changes",
-                "You have unsaved changes.\nDo you want to save before closing?",
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Save,
-            )
-            if reply == QMessageBox.StandardButton.Save:
-                self._on_save()
-                event.accept()
-            elif reply == QMessageBox.StandardButton.Discard:
-                event.accept()
-            else:
-                event.ignore()
-        else:
-            event.accept()
-        if event.isAccepted():
-            self._end_run()
+        if not self._confirm_discard_changes(before="closing"):
+            event.ignore()
+            return
+        self._end_run()
+        self._remove_autosave()
+        event.accept()

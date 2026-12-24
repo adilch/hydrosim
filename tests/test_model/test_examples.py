@@ -1,4 +1,5 @@
 """Pins the results of the example models, so later changes cannot alter them unnoticed."""
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -34,3 +35,12 @@ def test_example_results_are_unchanged(path):
         series = results.get_series_by_name(name, port)
         assert series.sum() == pytest.approx(total, rel=1e-8)
         assert series[-1] == pytest.approx(last, rel=1e-6, abs=1e-9)
+
+
+def test_first_example_is_laid_out():
+    """No card covers another."""
+    path = next(path for path in EXAMPLES if path.stem == "simple_water_balance")
+    graph, _, _ = ModelSerialiser.load(path)
+    for one, other in combinations(graph.elements.values(), 2):
+        dx, dy = (a - b for a, b in zip(one.position, other.position))
+        assert abs(dx) >= 200 or abs(dy) >= 140, (one.name, other.name)

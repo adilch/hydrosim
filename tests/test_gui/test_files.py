@@ -1,0 +1,511 @@
+"""Saving, closing, opening another file and restoring an autosave lose no work."""
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QMessageBox
+
+from hydrosim import __main__ as app
+from hydrosim.gui.main_window import MainWindow
+from hydrosim.model.elements import Constant
+from hydrosim.model.serialiser import ModelSerialiser
+from tests.test_gui.conftest import (
+    _close_without_question, element, in_dialog, open_example, press,
+)
+
+HAWKESBURY = "Hawkesbury_Water_Balance_2020"
+YES, NO = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+SAVE, DISCARD = QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard
+CANCEL, OK = QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Ok
+REAL_QUESTION = QMessageBox.question   # before the fixture `boxes` replaces it
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def add(window, name):
+    """Add a constant, which leaves the model unsaved."""
+    window._graph.add_element(Constant(name))
+    window._after_edit()
+
+
+def names(window):
+    return {shown.name for shown in window._graph.elements.values()}
+
+
+def metadata(path):
+    return json.loads(path.read_text(encoding="utf-8"))["metadata"]
+
+
+def autosaves():
+    """All files in the autosave folder."""
+    return set((Path.home() / ".hydrosim" / "autosave").glob("*"))
+
+
+def elements_in(path):
+    graph, _, _ = ModelSerialiser.load(path)
+    return {shown.name for shown in graph.elements.values()}
+
+
+def recent_files(window):
+    return window._load_prefs().get("recent_files", [])
+
+
+def choose_recent(window, path):
+    """Choose a file from the Recent list."""
+    entry = next(entry for entry in window._recent_menu.actions() if entry.data() == str(path))
+    entry.trigger()
+
+
+def fail_to_replace(monkeypatch):
+    """Every save fails at its last step."""
+    def replace(*_):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(os, "replace", replace)
+
+
+@pytest.fixture
+def next_start(qtbot, home, boxes):
+    """
+    A function that starts HydroSim again, after a crash of the window before: it
+    returns a new window, after the questions of the start and before it is shown.
+    """
+    windows = []
+
+    def start():
+        windows.append(MainWindow())
+        app.offer_a_model(windows[-1])
+        return windows[-1]
+
+    yield start
+    for started in windows:
+        _close_without_question(started)
+
+
+# ── Leaving a model with unsaved work ─────────────────────────────────────────
+
+LEAVE = {
+    "close":  lambda window, other: window.close(),
+    "new":    lambda window, other: window._act_new.trigger(),
+    "open":   lambda window, other: window._act_open.trigger(),
+    "recent": choose_recent,
+}
+
+
+@pytest.fixture
+def other(window):
+    """Another model, in the Recent list. The window has a new, empty one again."""
+    path = open_example(window, HAWKESBURY)
+    window._act_new.trigger()
+    return path
+
+
+@pytest.mark.parametrize("problem", ["cancelled", "failed"])
+@pytest.mark.parametrize("leave", LEAVE)
+def test_cancelled_save_keeps_the_window(window, other, boxes, home, monkeypatch, leave, problem):
+    add(window, "Rain")
+    graph, target = window._graph, home / "mine.hydrosim"
+    if problem == "failed":
+        fail_to_replace(monkeypatch)
+    boxes.replies = [SAVE, ""] if problem == "cancelled" else [SAVE, target, OK]
+    if leave == "close":
+        assert window.close() is False
+    else:
+        LEAVE[leave](window, other)
+
+    titles = [title for title, _ in boxes.shown]
+    assert titles == ["Unsaved Changes", "Save Model As", "Save Error"][:len(titles)]
+    assert boxes.replies == []
+    assert window.isVisible() and window._graph is graph and names(window) == {"Rain"}
+    assert window._modified and window.windowTitle() == "HydroSim — Untitled*"
+    assert window._model_path is None and not target.exists()
+
+
+def test_failed_save_of_a_model_with_a_file(window, boxes, monkeypatch):
+    path = open_example(window, HAWKESBURY)
+    before = path.read_bytes()
+    add(window, "Rain")
+    fail_to_replace(monkeypatch)
+    boxes.replies = [SAVE, OK]
+    assert window.close() is False
+    assert boxes.shown[-1] == ("Save Error", f"{path.name} could not be saved: Permission denied")
+    assert window._modified and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("leave", LEAVE)
+def test_saved_before_leaving(window, other, boxes, home, leave):
+    add(window, "Rain")
+    boxes.replies = [SAVE, home / "mine.hydrosim", *([other] if leave == "open" else [])]
+    LEAVE[leave](window, other)
+    assert boxes.replies == []
+    assert elements_in(home / "mine.hydrosim") == {"Rain"}
+    assert window.isVisible() == (leave != "close")
+    assert window._graph.element_count == {"close": 1, "new": 0, "open": 11, "recent": 11}[leave]
+
+
+def test_recent_file_asks_first(window, other, boxes):
+    add(window, "Rain")
+    boxes.replies = [CANCEL]
+    choose_recent(window, other)
+    assert [title for title, _ in boxes.shown] == ["Unsaved Changes"]
+    assert names(window) == {"Rain"} and window._modified
+
+    boxes.replies = [DISCARD]
+    choose_recent(window, other)
+    assert window._graph.element_count == 11 and not window._modified
+
+
+def test_a_run_goes_on_when_leaving_is_cancelled(window, qtbot, boxes):
+    path = open_example(window, HAWKESBURY)
+    in_dialog(window._act_sim_settings.trigger, lambda dialog: (
+        dialog._end_spin.setValue(1e6), dialog.accept()))   # takes minutes
+    press(window, qtbot, Qt.Key.Key_F5)
+    thread = window._sim_thread
+    qtbot.waitSignal(thread.progress, timeout=20_000).wait()
+    for leave in LEAVE:
+        boxes.replies = [CANCEL]
+        LEAVE[leave](window, path)
+        assert window._sim_thread is thread and thread.isRunning()
+        assert window._act_stop.isEnabled()
+
+    boxes.replies = [DISCARD]
+    assert window.close() is True
+    assert thread.isFinished()
+
+
+# ── What a save writes ────────────────────────────────────────────────────────
+
+def test_saving_keeps_the_description(window, home):
+    path = open_example(window, HAWKESBURY)
+    before = metadata(path)
+    assert before["description"] and before["author"]
+    add(window, "Rain")
+    window._act_undo.trigger()
+    window._act_redo.trigger()
+    window._act_save.trigger()
+    after = metadata(path)
+    assert after.pop("modified") > before.pop("modified")
+    assert after == before
+
+
+def test_metadata_does_not_reach_the_next_model(window, home, boxes):
+    open_example(window, HAWKESBURY)
+    window._act_new.trigger()
+    boxes.replies = [home / "mine.hydrosim"]
+    window._act_save.trigger()
+    saved = metadata(home / "mine.hydrosim")
+    assert (saved["name"], saved["description"], saved["author"]) == ("mine", "", "")
+
+
+def test_new_model_keeps_the_time_of_its_first_save(window, home, boxes, monkeypatch):
+    path = home / "mine.hydrosim"
+    add(window, "Rain")
+    with monkeypatch.context() as broken:
+        fail_to_replace(broken)
+        boxes.replies = [home / "failed.hydrosim", OK]
+        window._act_save.trigger()
+    boxes.replies = [path]
+    window._act_save.trigger()
+    first = metadata(path)
+    assert first["name"] == "mine"
+    add(window, "Snow")
+    window._act_save.trigger()
+    second = metadata(path)
+    assert second["modified"] > first["modified"]
+    assert (second["name"], second["created"]) == (first["name"], first["created"])
+
+
+@pytest.mark.parametrize("answer", [YES, NO])
+def test_a_name_without_its_ending_replaces_no_other_file(window, home, boxes, answer):
+    """The file dialog asked about "mine", not about "mine.hydrosim"."""
+    path = home / "mine.hydrosim"
+    path.write_text("another model", encoding="utf-8")
+    add(window, "Rain")
+    boxes.replies = [home / "mine", answer]
+    window._act_save_as.trigger()
+    assert boxes.shown[-1] == (
+        "Replace File", "mine.hydrosim already exists.\nDo you want to replace it?")
+    if answer == YES:
+        assert elements_in(path) == {"Rain"} and not window._modified
+    else:
+        assert path.read_text(encoding="utf-8") == "another model" and window._modified
+
+
+def test_saved_although_the_recent_list_is_not(window, home, boxes):
+    (home / ".hydrosim").write_text("not a folder", encoding="utf-8")
+    add(window, "Rain")
+    boxes.replies = [home / "mine.hydrosim"]
+    assert window._on_save() is True
+    assert elements_in(home / "mine.hydrosim") == {"Rain"} and not window._modified
+
+
+# ── Damaged files ─────────────────────────────────────────────────────────────
+
+def test_damaged_file_opens(window, home, boxes):
+    path = open_example(window, HAWKESBURY)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rate = element(window, "RunoffRate").id
+    link = next(link for link in data["connections"]
+                if (link["to_element_id"], link["to_port_name"]) == (rate, "RunoffCoeff"))
+    link["to_port_name"] = "Gone"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+
+    boxes.replies = [OK]
+    choose_recent(window, path)
+    assert boxes.shown == [("Some links were left out", (
+        "These links pointed at inputs or outputs that no longer exist:\n"
+        "RunoffCoeff.value → RunoffRate.Gone\n"
+        "The file is unchanged until you save."))]
+    assert (window._graph.element_count, len(window._graph.connections)) == (11, 13)
+    assert window.windowTitle() == f"HydroSim — {HAWKESBURY}*"
+    assert path.read_bytes() == before
+
+    add(window, "Rain")
+    window._act_undo.trigger()
+    assert window._modified   # no undo leads back to what is in the file
+    boxes.replies = [SAVE]
+    assert window.close() is True
+    boxes.shown.clear()
+    window._load_file(path)
+    assert len(window._graph.connections) == 13
+    assert not window._modified and boxes.shown == []
+
+
+# ── Autosave ──────────────────────────────────────────────────────────────────
+
+def test_restored_autosave(window, home, boxes, next_start):
+    path = open_example(window, HAWKESBURY)
+    before = path.read_bytes()
+    add(window, "Rain")
+    window._autosave()
+    autosave = window._autosave_file
+    window._save_prefs({})
+
+    boxes.replies = [YES]
+    restored = next_start()
+    title, text = boxes.shown.pop()
+    assert title == "Auto-save Found" and f"'{HAWKESBURY}'" in text
+    assert text.endswith("If you choose No, the auto-saved version is deleted.")
+    assert "Rain" in names(restored) and restored._graph.element_count == 12
+    assert restored._model_path is None and restored._modified
+    assert restored.windowTitle() == f"HydroSim — {HAWKESBURY}*"
+    assert recent_files(restored) == []
+
+    add(restored, "Snow")   # still the same file
+    restored._autosave()
+    assert autosaves() == {autosave} and "Snow" in elements_in(autosave)
+
+    boxes.replies = [""]
+    restored._act_save.trigger()
+    assert boxes.shown == [("Save Model As", f"{HAWKESBURY}.hydrosim")]
+    assert autosaves() == {autosave} and restored._modified
+    assert path.read_bytes() == before
+
+    boxes.replies = [home / "kept.hydrosim"]
+    restored._act_save.trigger()
+    assert {"Rain", "Snow"} < elements_in(home / "kept.hydrosim")
+    assert autosaves() == set() and not restored._modified
+    assert recent_files(restored) == [str(home / "kept.hydrosim")]
+    old, new = metadata(path), metadata(home / "kept.hydrosim")
+    assert all(old[key] == new[key] for key in ("name", "description", "author", "created"))
+
+
+def test_restored_autosave_of_a_new_model(window, home, boxes, next_start):
+    """It is offered though no file was ever opened or saved, as on the first start."""
+    add(window, "Rain")
+    window._autosave()
+    autosaved = metadata(window._autosave_file)
+
+    boxes.replies = [YES]
+    restored = next_start()
+    assert [title for title, _ in boxes.shown] == ["Auto-save Found"]
+    assert restored.windowTitle() == "HydroSim — Untitled*"
+    boxes.replies = [home / "mine.hydrosim"]
+    restored._act_save.trigger()
+    assert boxes.shown[-1] == ("Save Model As", "Untitled.hydrosim")
+    saved = metadata(home / "mine.hydrosim")
+    assert saved["name"] == "mine"
+    assert saved["created"] > autosaved["created"]   # this is its first save
+
+
+def test_declined_autosave_is_removed(window, boxes, next_start):
+    open_example(window, HAWKESBURY)
+    add(window, "Rain")
+    window._autosave()
+    boxes.replies = [NO]
+    started = next_start()
+    assert autosaves() == set()
+    assert started._graph.element_count == 0 and not started._modified
+    next_start()   # no question
+
+
+def test_escape_keeps_the_autosave(window, monkeypatch, next_start):
+    """Only No deletes it. With the real question, as the button for Escape is Qt's choice."""
+    add(window, "Rain")
+    window._autosave()
+    monkeypatch.setattr(QMessageBox, "question", REAL_QUESTION)
+    started = []
+    in_dialog(lambda: started.append(next_start()),
+              lambda box: QTest.keyClick(box, Qt.Key.Key_Escape))
+    assert started[0]._graph.element_count == 0
+    assert autosaves() == {window._autosave_file}
+
+
+@pytest.mark.parametrize("leave", LEAVE)
+def test_leaving_removes_the_autosave(window, other, boxes, leave):
+    add(window, "Rain")
+    window._autosave()
+    autosave = window._autosave_file
+    assert autosaves() == {autosave}
+
+    boxes.replies = [CANCEL]
+    LEAVE[leave](window, other)
+    assert autosaves() == {autosave}
+
+    boxes.replies = [DISCARD, *([other] if leave == "open" else [])]
+    LEAVE[leave](window, other)
+    assert autosaves() == set()
+
+
+@pytest.mark.parametrize("leave", LEAVE)
+def test_leaving_without_changes_removes_the_autosave(window, other, boxes, leave):
+    add(window, "Rain")
+    window._autosave()
+    assert len(autosaves()) == 1
+    window._act_undo.trigger()
+    boxes.replies = [other] if leave == "open" else []
+    LEAVE[leave](window, other)
+    assert autosaves() == set()
+
+
+@pytest.mark.parametrize("problem", ["cancelled", "unreadable"])
+def test_autosave_stays_when_no_other_model_opens(window, home, boxes, problem):
+    """After Discard, the model is still there if the file chooser is cancelled."""
+    (home / "broken.hydrosim").write_text("{", encoding="utf-8")
+    add(window, "Rain")
+    window._autosave()
+    boxes.replies = [DISCARD, ""] if problem == "cancelled" else [
+        DISCARD, home / "broken.hydrosim", OK]
+    window._act_open.trigger()
+    assert boxes.replies == [] and names(window) == {"Rain"} and window._modified
+    assert autosaves() == {window._autosave_file}
+
+
+def test_saving_removes_the_autosave(window, boxes, monkeypatch):
+    path = open_example(window, HAWKESBURY)
+    add(window, "Rain")
+    window._autosave()
+    with monkeypatch.context() as broken:
+        fail_to_replace(broken)
+        boxes.replies = [OK]
+        window._act_save.trigger()
+    assert autosaves() == {window._autosave_file}
+    window._act_save.trigger()
+    assert autosaves() == set() and "Rain" in elements_in(path)
+
+
+def test_models_with_the_same_name_have_their_own_autosaves(window, home, boxes, next_start):
+    original = open_example(window, HAWKESBURY)
+    paths = [home / folder / "Model.hydrosim" for folder in ("one", "two")]
+    for path in paths:
+        path.parent.mkdir()
+        shutil.copy(original, path)
+    window._load_file(paths[0])
+    add(window, "Rain")
+    window._autosave()
+
+    second = MainWindow()   # while the first is open
+    second._load_file(paths[1])
+    add(second, "Snow")
+    second._autosave()
+    first_file, second_file = window._autosave_file, second._autosave_file
+    assert autosaves() == {first_file, second_file} and first_file != second_file
+    assert "Rain" in elements_in(first_file) and "Snow" in elements_in(second_file)
+    os.utime(first_file, (1, 1))   # clearly the older one
+
+    boxes.replies = [YES]
+    restored = next_start()
+    assert "Snow" in names(restored) and restored.windowTitle() == "HydroSim — Model*"
+    boxes.replies = [DISCARD]
+    assert restored.close() is True
+    assert autosaves() == {first_file}
+
+    window._act_save.trigger()
+    assert autosaves() == set()
+    _close_without_question(second)
+
+
+def test_autosave_deleted_by_another_window(window, home, boxes, next_start):
+    """
+    A window that starts while this one is open offers the autosave of this one too.
+    After No, neither gets in the way of the other, though both models have no name.
+    """
+    add(window, "Rain")
+    window._autosave()
+    boxes.replies = [NO]
+    second = next_start()
+    add(second, "Snow")
+    second._autosave()
+    window._autosave()
+    assert elements_in(window._autosave_file) == {"Rain"}
+    assert elements_in(second._autosave_file) == {"Snow"}
+
+
+def test_autosave_of_an_earlier_version(window, home, boxes, next_start):
+    """They were named after the model only, and their metadata after the file."""
+    add(window, "Rain")
+    old = home / ".hydrosim" / "autosave" / "My_autosave_test_autosave.hydrosim"
+    ModelSerialiser.save(window._graph, window._sim_settings, old, {"name": old.name})
+    boxes.replies = [YES]
+    restored = next_start()
+    assert restored.windowTitle() == "HydroSim — My_autosave_test*"
+    boxes.replies = [home / "mine.hydrosim"]
+    restored._act_save.trigger()
+    assert metadata(home / "mine.hydrosim")["name"] == "mine" and autosaves() == set()
+
+
+def test_an_autosave_chosen_as_the_file_to_save_to_is_kept(window, boxes, next_start):
+    add(window, "Rain")
+    window._autosave()
+    autosave = window._autosave_file
+    boxes.replies = [YES, autosave]
+    restored = next_start()
+    restored._act_save.trigger()
+    restored.close()
+    assert elements_in(autosave) == {"Rain"}
+
+
+def test_an_autosave_that_is_opened_as_a_file(window, home, boxes):
+    """It is restored too, so that later saves do not go to the hidden folder."""
+    add(window, "Rain")
+    window._autosave()
+    autosave = window._autosave_file
+    boxes.replies = [DISCARD, autosave]
+    window._act_open.trigger()
+    assert names(window) == {"Rain"}
+    assert window._model_path is None and window._modified and recent_files(window) == []
+    assert autosaves() == {autosave}
+
+
+def test_an_autosave_that_fails_is_silent(window, home, boxes):
+    (home / ".hydrosim").write_text("not a folder", encoding="utf-8")
+    add(window, "Rain")
+    window._autosave()
+    assert boxes.shown == [] and window._modified
+
+
+# ── The first start ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("answer", [YES, NO])
+def test_first_start_offers_the_example(boxes, next_start, answer):
+    boxes.replies = [answer]
+    window = next_start()
+    assert [title for title, _ in boxes.shown] == ["Welcome to HydroSim v0.1.0"]
+    assert window._graph.element_count == (5 if answer == YES else 0)
+    assert not window._modified
+    if answer == YES:
+        next_start()   # no question
