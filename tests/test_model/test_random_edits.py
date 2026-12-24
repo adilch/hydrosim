@@ -154,8 +154,8 @@ def cases_of(texts):
 def set_formulas(graph, reader, texts):
     """
     Give an Expression the sum of these terms, or a Selector one term in each formula. An
-    input that has a name from before reads the same or stays open. Only a name that is new
-    in the formulas is linked, and to what it names.
+    input that was there before has the same link, or is still open. Only a new one can get a
+    link: that of another spelling which is gone, or to what it names if none was open.
     """
     links  = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
     others = {link: ends for link, ends in all_links(graph).items() if ends[2] != reader.id}
@@ -171,13 +171,14 @@ def set_formulas(graph, reader, texts):
     for name in reader.input_ports:
         source, output = editing.named_output(graph, name)
         by_name = (source.id, output) if output and not graph.would_loop(source.id, reader.id) else None
-        had = before.get(name.lower(), {})
-        if had.get(name):
+        had  = before.get(name.lower(), {})
+        gone = {link for spelling, link in had.items() if spelling not in reader.input_ports}
+        if name in had:
             assert reads.get(name) == had[name]
         elif None in had.values():
-            assert reads.get(name) in had.values()
-        elif had:       # another spelling, which gets the link of one that is gone
-            assert reads.get(name) in {*had.values(), by_name}
+            assert reads.get(name) in {None, *gone}
+        elif had:
+            assert reads.get(name) in {by_name, *gone}
         else:
             assert reads.get(name) == by_name
     assert {link: ends for link, ends in all_links(graph).items() if ends[2] != reader.id} == others

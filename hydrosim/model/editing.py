@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import itertools
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
@@ -240,10 +240,10 @@ def set_parameters(
     removed = [_remove_link(graph, conn) for conn in links]
 
     graph.rename_ports(element_id, renamed)
-    left_open = _open_inputs(graph, element)
+    own_links = _links_by_input(graph, element)
     element.set_parameters(values)
     if has_formulas:
-        _follow_formulas(graph, element, left_open)
+        _follow_formulas(graph, element, own_links)
 
     nothing = (element_id, None)
     for (reader_id, name), before in inputs.items():
@@ -288,7 +288,8 @@ def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
     An element or output that does not exist is no reason: its input stays unlinked,
     and the model check reports it.
     """
-    kept = _links_to_keep(graph, element_id, ExpressionParser.extract_references(formula))
+    before = _links_by_input(graph, graph.get_element(element_id))
+    kept   = _links_to_keep(before, ExpressionParser.extract_references(formula))
     return _formula_problem(graph, element_id, formula, kept)
 
 
@@ -318,9 +319,9 @@ def set_formula(graph: ModelGraph, element_id: str, formula: str) -> None:
     if problem:
         raise EditError(problem)
     expression = graph.get_element(element_id)
-    left_open  = _open_inputs(graph, expression)
+    before     = _links_by_input(graph, expression)
     expression.set_formula(formula)
-    _follow_formulas(graph, expression, left_open)
+    _follow_formulas(graph, expression, before)
 
 
 def link(
@@ -406,7 +407,7 @@ def _problem_after(graph: ModelGraph, element: FieldElement, changed: FieldEleme
     if errors:
         return errors[0].message.removeprefix(f"'{element.name}': ")
     present = element.formulas()
-    kept = _links_to_keep(graph, element.id, list(changed.input_ports)) if changed.formulas() else {}
+    kept = _links_to_keep(_links_by_input(graph, element), changed.input_ports)
     for place, formula in changed.formulas_by_place():
         problem = "" if formula in present else _formula_problem(graph, element.id, formula, kept)
         if problem:
@@ -500,19 +501,22 @@ def _formula_problem(
     return ""
 
 
-def _open_inputs(graph: ModelGraph, element: ElementBase) -> set[str]:
-    """The names, in small letters, of the inputs that are not linked."""
-    linked = {conn.to_port_name for conn in graph.get_connections_to(element.id)}
-    return {name.lower() for name in element.input_ports if name not in linked}
+def _links_by_input(graph: ModelGraph, element: ElementBase) -> dict[str, Connection | None]:
+    """The link of each input of an element, None for an open one."""
+    links = {conn.to_port_name: conn for conn in graph.get_connections_to(element.id)}
+    return {name: links.get(name) for name in element.input_ports}
 
 
-def _follow_formulas(graph: ModelGraph, element: ElementBase, left_open: set[str]) -> None:
+def _follow_formulas(
+    graph: ModelGraph, element: ElementBase, before: Mapping[str, Connection | None]
+) -> None:
     """
     Bring the links to an element in line after its formulas changed, see set_formula().
-    `left_open` is what _open_inputs() gave before.
+    `before` is what _links_by_input() gave before.
     """
-    kept     = _links_to_keep(graph, element.id, list(element.input_ports))
-    kept_ids = {conn.id for conn in kept.values()}
+    kept      = _links_to_keep(before, element.input_ports)
+    kept_ids  = {conn.id for conn in kept.values()}
+    left_open = {name.lower() for name, conn in before.items() if conn is None}
     for conn in graph.get_connections_to(element.id):
         if conn.id not in kept_ids:
             graph.remove_connection(conn.id)
@@ -524,18 +528,19 @@ def _follow_formulas(graph: ModelGraph, element: ElementBase, left_open: set[str
 
 
 def _links_to_keep(
-    graph: ModelGraph, element_id: str, references: list[str]
+    before: Mapping[str, Connection | None], references: Collection[str]
 ) -> dict[str, Connection]:
     """
-    The present links that formulas with these references still use, as
-    {reference: link}. The same spelling counts first, then any case.
+    The links that formulas with these references still use, as {reference: link}, of those
+    that _links_by_input() gave before. An input that was there keeps its own link, or stays
+    open. Only one that is new takes over the link of another spelling, if that is gone.
     """
-    links = {c.to_port_name: c for c in graph.get_connections_to(element_id)}
-    kept = {ref: links.pop(ref) for ref in references if ref in links}
+    kept  = {name: conn for name, conn in before.items() if conn and name in references}
+    links = {name: conn for name, conn in before.items() if conn and name not in references}
     for reference in references:
-        port = next((p for p in links if p.lower() == reference.lower()), None)
-        if reference not in kept and port is not None:
-            kept[reference] = links.pop(port)
+        old = next((name for name in links if name.lower() == reference.lower()), None)
+        if reference not in before and old is not None:
+            kept[reference] = links.pop(old)
     return kept
 
 

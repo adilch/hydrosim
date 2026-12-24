@@ -1400,6 +1400,68 @@ def test_an_open_input_stays_open_when_the_formula_changes(kind):
     assert list(x.input_ports) == ["rain", "Snow"] and inputs(g, x) == {"Snow": SNOW}
 
 
+def test_an_open_input_does_not_get_the_link_of_a_spelling_that_is_gone():
+    """The user changes only the otherwise. The condition would test Snow instead of Rain, without a word."""
+    g, pick = picking([["rain > 6", "1"]], "Rain", X="Pick")
+    link_by_hand(g, pick, "Rain", "Snow")
+    unlink(g, pick, "rain")
+    is_open = ["'Pick' has unconnected required input port 'rain'"]
+    assert result(g, pick) == is_open
+    assert editing.set_parameters(g, pick.id, {"otherwise": "0"}) == []
+    assert inputs(g, pick) == {} and result(g, pick) == is_open
+
+
+@pytest.mark.parametrize("kind", [Expression, Selector])
+@pytest.mark.parametrize("still_open, linked, after, links", [
+    ("rain", "Rain", ["rain", "0"], {}),
+    ("Rain", "rain", ["Rain", "0"], {}),
+    ("rain", "Rain", ["rain", "RAIN"], {"RAIN": SNOW}),         # only the new one takes the link over
+    ("rain", "Rain", ["RAIN", "rain"], {"RAIN": SNOW}),
+    ("rain", "Rain", ["rain", "Rain + RAIN"], {"Rain": SNOW}),  # it is still in use
+    ("rain", "Rain", ["RAIN", "0"], {"RAIN": SNOW}),
+    ("weir.Town", "Weir.Town", ["weir.Town", "0"], {}),
+    ("Weir.town", "Weir.Town", ["Weir.town", "WEIR.Town"], {"WEIR.Town": SNOW}),
+])
+def test_two_spellings_when_the_formula_changes(kind, still_open, linked, after, links):
+    """An input that was there has the same link afterwards, or none. Only a new one can get one."""
+    g, pick = picking([[f"{still_open} > 6", "1"]], linked, X=f"{still_open} + {linked}")
+    x = pick if kind is Selector else by_name(g, "X")
+    link_by_hand(g, x, linked, "Snow")
+    unlink(g, x, still_open)
+    first, second = after
+    if kind is Selector:
+        assert editing.set_parameters(g, x.id, {"cases": [[f"{first} > 6", "1"]], "otherwise": second}) == []
+    else:
+        editing.set_formula(g, x.id, f"{first} + {second}")
+    assert inputs(g, x) == links
+    assert reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("new_name", ["Wet", "rain", "RAIN"])
+def test_an_open_spelling_when_the_element_is_renamed(new_name):
+    """Both become one input. It is open, because they did not read the same, and that is told."""
+    g, pick = picking([["rain > 6", "1"]], "Rain")
+    link_by_hand(g, pick, "Rain", "Snow")
+    unlink(g, pick, "rain")
+    assert editing.rename(g, by_name(g, "Rain").id, new_name) == ["Snow.value → Pick"]
+    assert pick.formulas() == [f"{new_name} > 6", "1", new_name] and inputs(g, pick) == {}
+
+
+@pytest.mark.parametrize("before, after, removed, links", [
+    # Two spellings of the element stay two inputs, and each has what it had
+    (("weir.Town", "Weir.Town"), ("weir.City", "Weir.City"), [], {"Weir.City": SNOW}),
+    # Two spellings of the outlet become one, and they did not read the same
+    (("Weir.town", "Weir.Town"), ("Weir.City", "Weir.City"), ["Snow.value → Pick"], {}),
+])
+def test_an_open_spelling_when_the_outlet_is_renamed(before, after, removed, links):
+    g, pick = picking([[f"{before[0]} > 6", "1"]], before[1])
+    link_by_hand(g, pick, before[1], "Snow")
+    unlink(g, pick, before[0])
+    assert editing.set_parameters(
+        g, by_name(g, "Weir").id, {"outlets": [["City", 0.1], ["Farm", 0.2]]}) == removed
+    assert pick.formulas() == [f"{after[0]} > 6", "1", after[1]] and inputs(g, pick) == links
+
+
 @pytest.mark.parametrize("values, message", [
     ({"cases": [["1", "2"], ["Rain > (", "2"]]}, "'Pick': Cases, row 2, If: "),
     ({"cases": [["1", "2"], ["Rain", ""]]}, "'Pick': Cases, row 2, Then: Formula is empty"),

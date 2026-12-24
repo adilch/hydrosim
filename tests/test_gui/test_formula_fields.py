@@ -366,6 +366,18 @@ def test_a_selector_in_the_window(window, qtbot, boxes):
     assert_in_step(window)
 
 
+def test_an_open_input_stays_open_when_another_formula_changes(dialog_of, qtbot):
+    """Rain is linked by hand to Snow, and rain is open. The condition must not test Snow without a word."""
+    chosen = pick([["rain > 6", "1"]], "Rain")
+    dialog = dialog_of(chosen, *others())
+    graph  = dialog.graph
+    editing.link(graph, graph.get_element_by_name("Snow").id, "value", chosen.id, "Rain")
+    dialog._form._editors["otherwise"].setText("0")
+    assert reason(dialog) == ""
+    qtbot.mouseClick(dialog._ok_btn, LEFT)
+    assert chosen.parameters()["otherwise"] == "0" and graph.connections == {}
+
+
 def test_the_levels_of_a_switch(dialog_of, qtbot):
     pump = Switch("Pump", on_at=80, off_at=40)
     dialog = dialog_of(pump)
