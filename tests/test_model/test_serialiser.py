@@ -382,7 +382,7 @@ def test_load_wrong_value(name, field, value, reason):
 
 def test_a_rounded_time_step_of_a_file_is_saved_exactly():
     data = ModelSerialiser.to_dict(ModelGraph(), _default_settings())
-    for stored, dt in ((0.041666, 1 / 24), (0.333333, 1 / 3), (0.1, 0.1), (0.142857, 0.142857)):
+    for stored, dt in ((0.041666, 1 / 24), (0.333333, 1 / 3), (0.142857, 1 / 7), (0.1, 0.1), (0.285714, 0.285714)):
         data["simulation_settings"]["dt"] = stored
         graph, settings, _ = ModelSerialiser.from_dict(data)
         assert settings.dt == dt

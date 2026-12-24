@@ -1,4 +1,6 @@
 """Tests for ModelGraph (Phase 3) — includes Phase 1 data-structure tests."""
+import math
+
 import numpy as np
 import pytest
 
@@ -64,7 +66,7 @@ def test_the_times_of_a_whole_number_of_steps(start, end, dt):
 
 @pytest.mark.parametrize("start, end, dt, count, runs_to", [
     (0, 365, 7, 52, 364), (0, 365, 30, 12, 360), (0, 11, 4, 3, 12), (100, 465, 30, 12, 460),
-    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022), (0, 365, 0.142857, 2555, 364.999635),
+    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022), (0, 365, 0.285714, 1278, 365.142492),
 ])
 def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     """Also if the end time is no whole number of steps away. The run then ends before or after it."""
@@ -86,10 +88,17 @@ def test_a_rounded_time_step_is_a_whole_number_of_minutes(typed, minutes):
     assert SimulationSettings(0.0, 3650.0, settings.dt, "elapsed", None) == settings
 
 
+def test_a_rounded_part_of_a_day_is_that_part():
+    for n in range(1, 25):
+        for typed in (round(1 / n, 6), math.floor(1e6 / n) / 1e6, 1 / n):
+            settings = SimulationSettings(0.0, 365.0, typed, "elapsed", None)
+            assert (settings.dt, settings.n_steps, settings.runs_to) == (1 / n, 365 * n, 365), (n, typed)
+
+
 def test_every_other_time_step_is_kept():
-    """No number with up to five decimals is as near to a minute, unless it is one."""
-    typed = [n / 10 ** places for places in range(1, 6) for n in range(1, 4000)]
-    typed += [n / 100 for n in range(1, 3001)] + [7, 30, 365, 0.142857, 0.000347, 1e-6, 1e-320, 1e300, 1e308, float("inf")]
+    """No number with up to four decimals is as near to a minute or a part of a day, unless it is one."""
+    typed = [n / 10 ** places for places in range(1, 5) for n in range(1, 20000)]
+    typed += [7, 30, 365, 1 / 25, 0.034483, 0.285714, 0.000347, 1e-6, 1e-320, 1e300, 1e308, float("inf")]
     assert [SimulationSettings(0.0, 1.0, dt, "elapsed", None).dt for dt in typed] == typed
 
 

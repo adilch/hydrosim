@@ -12,7 +12,7 @@ from hydrosim.model.base import (
     SimState,
     SimulationSettings,
     ValidationError,
-    whole_minutes,
+    exact_time,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, days_text, number_text, step_text
@@ -72,7 +72,7 @@ def muskingum_weights(days: float, x: float, dt: float, n: int) -> np.ndarray:
     def share(part: float) -> float:
         return 0.0 if abs(part) < _NO_SHARE else part       # at the limits of the step
 
-    days = whole_minutes(days)
+    days = exact_time(days)
     d  = 2 * days * (1 - x) + dt
     c0 = share((dt - 2 * days * x) / d)
     c2 = share((2 * days * (1 - x) - dt) / d)
@@ -93,7 +93,7 @@ def muskingum_takes(days: float, x: float, dt: float) -> bool:
     With an x of 0.5 only the travel time itself is a step that fits. One of 0.041666 is an
     hour then, since such a step is one.
     """
-    low, high = muskingum_steps(whole_minutes(days), x)
+    low, high = muskingum_steps(exact_time(days), x)
     return low * (1 - _AT_THE_LIMIT) <= dt <= high * (1 + _AT_THE_LIMIT)
 
 
@@ -227,7 +227,7 @@ class Routing(FieldElement):
         # The longest step with as few decimals as possible. The run settings take six.
         for n in range(7):
             step = math.floor(high * 10 ** n + 1e-6) / 10 ** n
-            if step and muskingum_takes(self.days, self.x, whole_minutes(step)):
+            if step and muskingum_takes(self.days, self.x, exact_time(step)):
                 return f"Use a time step of {days_text(step)}"
         # An X of 0.5 or nearly so, and a travel time with more decimals
         step = round(self.days, 6)
@@ -242,7 +242,7 @@ class Routing(FieldElement):
         if self.method == "reservoirs":
             return cascade_weights(self.days, self.count, dt, n), self.days
         if self.method == "muskingum":
-            return muskingum_weights(self.days, self.x, dt, n), whole_minutes(self.days)
+            return muskingum_weights(self.days, self.x, dt, n), exact_time(self.days)
         return delay_weights(self.days, dt, n), self.days
 
 

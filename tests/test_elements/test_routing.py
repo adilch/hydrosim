@@ -427,7 +427,8 @@ def advice(river, dt):
     (3, 0.45, 2, "Use a time step of 3 days"),              # 1.35 to 1.65 days for two of them
     (1.041667, 0.5, 7, "Use a time step of 1.041667 days"),     # 25 hours
     (1 / 24, 0.5, 1, "Use a time step of 0.041666 days"),
-    (1 / 7, 0.5, 1, "Use a time step and a travel time of 0.142857 days"),  # no box takes 1/7
+    (1 / 7, 0.5, 1, "Use a time step of 0.142857 days"),
+    (2 / 7, 0.5, 1, "Use a time step and a travel time of 0.285714 days"),  # no box takes 2/7
     (2e-7, 0.5, 1, ""),
 ])
 def test_advice_for_muskingum(days, x, dt, text):

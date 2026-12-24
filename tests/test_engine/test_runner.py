@@ -1,6 +1,8 @@
 """Tests for SimulationRunner — includes the critical integration tests."""
+import math
 import threading
 from datetime import date, timedelta
+from fractions import Fraction
 
 import pytest
 import numpy as np
@@ -325,10 +327,12 @@ def test_data_is_read_at_the_start_of_each_step():
     assert list(shown["Month.value"]) == [1, 1, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11]
 
 
-# ── A time step that is rounded, since its box takes six decimals ─────────────
+# ── Every day begins on time, also if the time step is rounded ────────────────
 
-ROUNDED = {0.041666: 60, 0.041667: 60, 0.333333: 480, 0.083333: 120, 0.020833: 30, 0.166667: 240,
-           0.666667: 960, 0.010417: 15, 0.208333: 300, 0.000694: 1}     # in minutes
+MINUTES = {0.041666: 60, 0.041667: 60, 0.333333: 480, 0.083333: 120, 0.020833: 30, 0.166667: 240,
+           0.666667: 960, 0.010417: 15, 0.208333: 300, 0.000694: 1}
+MEANT   = {typed: Fraction(minutes, 1440) for typed, minutes in MINUTES.items()} | {
+    0.142857: Fraction(1, 7), 0.071428: Fraction(1, 14), 0.090909: Fraction(1, 11), 0.7: Fraction(7, 10)}
 STARTS  = [(0, None), (100, None), (0, date(2021, 3, 1))]
 
 
@@ -336,10 +340,10 @@ def _run_days(first_date, years):
     return (first_date.replace(year=first_date.year + years) - first_date).days if first_date else 365 * years
 
 
-@pytest.mark.parametrize("typed, years", [(typed, 1) for typed in ROUNDED if typed != 0.000694] + [
-    (0.041666, 10), (0.041667, 10), (0.333333, 100), (0.666667, 100)])
+@pytest.mark.parametrize("typed, years", [(typed, 1) for typed in MEANT if typed != 0.000694] + [
+    (0.041666, 10), (0.041667, 10), (0.142857, 10), (0.7, 10), (0.333333, 100), (0.666667, 100)])
 @pytest.mark.parametrize("start, first_date", STARTS)
-def test_a_rounded_time_step_begins_every_day_on_time(typed, years, start, first_date):
+def test_every_day_begins_on_time(typed, years, start, first_date):
     """Step 24 at 0.041666 is on day 1, and not a hair before it, where the data of day 0 still hold."""
     g     = ModelGraph()
     days  = _run_days(first_date, years)
@@ -357,35 +361,37 @@ def test_a_rounded_time_step_begins_every_day_on_time(typed, years, start, first
     results = SimulationRunner(g, SimulationSettings(start, start + days, typed, mode, first_date)).run()
     shown   = [results.get_series(element.id, port) for element, port in ports]
 
-    # What it must be, in minutes since the start, which are whole numbers and so exact
-    minutes = ROUNDED[typed]
-    begin   = np.arange(round(days * 1440 / minutes)) * minutes
-    end     = begin + minutes
-    day     = begin // 1440
-    dates   = [first_date + timedelta(d) if first_date else date(2001, 1, 1) + timedelta((start + d) % 365)
-               for d in range(days)]
+    # What it must be. The unit is a part of a day of which every time here is a whole number
+    step  = MEANT[typed]
+    a_day = math.lcm(step.denominator, 4)
+    begin = np.arange(round(days / step)) * int(step * a_day)
+    end   = begin + int(step * a_day)
+    day   = begin // a_day
+    dates = [first_date + timedelta(d) if first_date else date(2001, 1, 1) + timedelta((start + d) % 365)
+             for d in range(days)]
 
     def on_time(first, lasts, every):
-        """The minutes of each step in which it is on, and how often it has begun."""
+        """The part of each step in which it is on, and how often it has begun."""
         times   = np.maximum(0, (begin - first) // every)
         covered = sum(np.maximum(0, np.minimum(end, at + lasts) - np.maximum(begin, at))
                       for at in (first + times * every, first + (times + 1) * every))
-        return covered / minutes, covered > 0, np.maximum(0, (end - 1 - first) // every + 1)
+        return covered / int(step * a_day), covered > 0, np.maximum(0, (end - 1 - first) // every + 1)
 
     expected = [start + day, np.array([d.month for d in dates])[day],
-                *on_time(0, 360, 1440), *on_time(2 * 1440, 1440, 7 * 1440)]
+                *on_time(0, a_day // 4, a_day), *on_time(2 * a_day, a_day, 7 * a_day)]
     for (element, port), series, right in zip(ports, shown, expected):
         # Only the value of a schedule is a quotient, which can have other last digits
         miss = 1e-9 if element in (pump, gate) and port == "value" else 0
         assert len(series) == len(right) and np.abs(series - right).max() <= miss, (element.name, port)
 
 
-@pytest.mark.parametrize("typed", ROUNDED)
+@pytest.mark.parametrize("typed", MEANT)
 @pytest.mark.parametrize("start, first_date", STARTS)
 def test_every_step_of_a_long_run_is_in_its_day(typed, start, first_date):
-    """Not one of 876,000 hours is before the day that it is in, so no data are read too early."""
+    """Not one of 876,000 hours is before the day that it is in, but for the hair that all elements allow."""
     for years in (1, 10) if typed == 0.000694 else (1, 10, 100):
         days  = _run_days(first_date, years)
         times = SimulationSettings(start, start + days, typed, "elapsed", None).timesteps
-        assert len(times) == round(days * 1440 / ROUNDED[typed])
-        assert np.array_equal(np.floor(times), start + np.arange(len(times)) * ROUNDED[typed] // 1440)
+        steps = np.arange(round(days / MEANT[typed]))
+        exact = start + steps * MEANT[typed].numerator // MEANT[typed].denominator
+        assert np.array_equal(np.floor(times + 1e-9), exact)

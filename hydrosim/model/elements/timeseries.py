@@ -16,6 +16,9 @@ from hydrosim.model.base import (
     ValidationError,
 )
 
+# Steps that add up to the day of a point can end so many days below it
+_HAIR = 1e-9
+
 
 class TimeSeries(ElementBase):
     """
@@ -107,14 +110,15 @@ class TimeSeries(ElementBase):
         times  = np.array([row[0] for row in self.data], dtype=np.float64)
         values = np.array([row[1] for row in self.data], dtype=np.float64)
 
-        kind = "previous" if self.interpolation == InterpolationType.STEP else "linear"
+        is_stepped = self.interpolation == InterpolationType.STEP
 
-        self._interpolator = interp1d(
+        read = interp1d(
             times, values,
-            kind=kind,
+            kind="previous" if is_stepped else "linear",
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
+        self._interpolator = (lambda t: read(t + _HAIR)) if is_stepped else read
         self._prepared = True
 
     def prepare_run(self, run: RunInfo) -> None:

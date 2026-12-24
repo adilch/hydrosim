@@ -235,9 +235,10 @@ def test_settings_say_up_to_when_the_run_goes(settings_dialog, start, end, dt, t
 
 @pytest.mark.parametrize("typed, dt, count", [
     ("0.0416666667", 1 / 24, "87,600"), ("0.041667", 1 / 24, "87,600"), ("0.333333333", 1 / 3, "10,950"),
-    ("0.0006944", 1 / 1440, "5,256,000"), ("0.142857", 0.142857, "25,550 timesteps, up to day 3649.99635"),
+    ("0.0006944", 1 / 1440, "5,256,000"), ("0.1428571", 1 / 7, "25,550"),
+    ("0.285714", 0.285714, "12,775 timesteps, up to day 3649.99635"),
 ])
-def test_a_typed_time_step_is_a_whole_number_of_minutes(settings_dialog, qtbot, typed, dt, count):
+def test_a_typed_time_step_is_the_exact_one(settings_dialog, qtbot, typed, dt, count):
     """The box takes no more than six decimals, and cuts off the others."""
     dialog = settings_dialog(0.0, 3650.0, 1.0, "elapsed", None)
     type_into(qtbot, dialog._dt_spin, typed)

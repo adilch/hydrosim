@@ -71,29 +71,35 @@ class Connection:
             self.id = str(uuid.uuid4())
 
 
-def whole_minutes(days: float) -> float:
+# Smaller parts are so close together that ordinary time steps would be taken for them
+_PARTS_OF_A_DAY = tuple(1 / n for n in range(1, 25))
+
+
+def exact_time(days: float) -> float:
     """
-    The same time, or the whole number of minutes that it was rounded from. The box for the
-    time step takes six decimals, and none of them say an hour: 0.041666 is 1/24.
+    The time that a rounded one stands for: a whole number of minutes, or one of up to 24
+    equal parts of a day. The box for the time step takes six decimals, and none of them
+    say an hour or a seventh of a day: 0.041666 is 1/24, and 0.142857 is 1/7.
     """
     if not math.isfinite(days * 1440):
         return days
-    minutes = round(days * 1440)
-    # Rounded, as 1.000001 - 1 is a hair less than 1e-6, and 2.000001 - 2 a hair more
-    is_near = round(abs(minutes / 1440 - days), 9) <= 1e-6
-    return minutes / 1440 if minutes and is_near else days
+    for exact in (round(days * 1440) / 1440, *_PARTS_OF_A_DAY):
+        # Rounded, as 1.000001 - 1 is a hair less than 1e-6, and 2.000001 - 2 a hair more
+        if exact and round(abs(exact - days), 9) <= 1e-6:
+            return exact
+    return days
 
 
 @dataclass
 class SimulationSettings:
     start_time: float
     end_time:   float
-    dt:         float        # see whole_minutes
+    dt:         float        # see exact_time
     time_mode:  str          # "elapsed" | "calendar"
     start_date: date | None  # only used when time_mode == "calendar"
 
     def __post_init__(self) -> None:
-        self.dt = whole_minutes(self.dt)
+        self.dt = exact_time(self.dt)
 
     @property
     def n_steps(self) -> int:
