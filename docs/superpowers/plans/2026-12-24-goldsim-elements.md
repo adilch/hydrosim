@@ -115,10 +115,11 @@ class Field:
   - `prepare_run(run: RunInfo) -> None`, once, before the first run. Time Series, Expression and Reservoir call their own `prepare` here; the runner no longer lists types.
   - `check_run(settings: SimulationSettings) -> list[ValidationError]`, reported with the other errors before a run.
   - `initialise(state) -> None`, now called for every element at the start of each run. `state.run` tells which run it is.
-  - `READY_AT_START: bool = False` and `start_step(state) -> None`: when true, the outputs are set in `start_step`, before any element computes. Links from such an element never make a loop.
+  - `READY_AT_START: bool = False` and `start_step(state) -> None`: when true, the outputs are set in `start_step`, before any element computes. Links from such an element never make a loop: `ModelGraph.would_loop` and `_should_add_nx_edge` treat it like a stock, but without the warning that a value arrives one step late.
   - Whole-number fields accept `2.0` and keep it as `2`, table cells included, because an undo state holds every number as a decimal. `2.5` is refused by `validate`.
 - `RunInfo(settings, name_to_id, seed=1, run=0)` in `base.py`, frozen, with `dt`, `n_steps`, `date_at(t: float) -> date` and `random(element_id: str) -> numpy.random.Generator` (stream from seed, run and the CRC-32 of the id). `date_at`: with a calendar date, that date plus whole days; otherwise day 0 is 1 January of a year with 365 days, repeated.
 - `SimState.run: RunInfo | None = None`, and `SimState.memory: dict[str, object]` for what an element remembers during a run. Nothing from a run is stored on the element itself.
+- `SimState.begin_step` remembers the outputs of every element that has `LEVEL_PORTS`, not only of those in `state.storage`. A level kept in `state.memory`, such as the total of a Running Total, would otherwise be read as it is now and not as it stood at the start of the step.
 - `hydrosim.model.elements.ELEMENT_TYPES: dict[str, type[ElementBase]]`, used by the serialiser.
 - `tests/helpers.py`: `run_element(element, inputs: dict[str, list[float]], dt=1.0, start_date=None) -> dict[str, list[float]]` runs the real `SimulationRunner` with a Time Series (step) per input and a chart per output, and returns every output by name.
 - `Lag`: fields `days` (default 1, above 0), `starting_value` (0), `units` (text, `-`). Input `input` (required), output `value`.
@@ -148,6 +149,7 @@ def test_running_total():
   - `test_defaults_for_missing_parameters`: `from_dict` of a Lag with `parameters == {"colour": 1}` gives `days == 1` and no `colour`.
   - `test_messages`: a Lag with `days = 0`, `days = float("nan")` and `days = "x"` each give one error that names the element and the label "Delay (days)".
   - `test_loop_message_names_lag`: linking two expressions into a loop raises an error whose text contains "Lag".
+  - `test_total_is_read_as_a_level`: X = "T" with a rate of 2 and a start of 1 gives 1, 3, 5 with step 1, while the chart of T gives 3, 5, 7: the same as for a Water Store with the same inflow.
   - `test_two_runs_do_not_disturb_each_other`: one runner after another on the same graph gives identical results.
   - `test_dates`: start 2020-02-28: days 0, 1, 2 are 28 February, 29 February, 1 March. Without a date: days 0, 31, 364, 365 are 1 January, 1 February, 31 December, 1 January.
 
@@ -166,7 +168,7 @@ def test_running_total():
 **Interfaces:**
 - Produces:
   - `catalogue.Entry(type_name, label, description, group, icon, dialog)`, `catalogue.ENTRIES: tuple[Entry, ...]`, `catalogue.entry(type_name) -> Entry`, `catalogue.GROUPS` = Inputs, Stores, Flows, Formulas and logic, Results. The list, the canvas, the dialogs' headers and the window all read from it; their own tables are removed. Groups: Constant and Time Series in Inputs; Water Store, Reservoir and Running Total in Stores; Lag in Flows; Expression in Formulas and logic; Time History in Results.
-  - `FieldForm(QWidget)` draws the fields and works from 300 px wide without a horizontal scroll bar, so that the details panel of the interface refresh can take it over unchanged. `FieldDialog(element, graph, parent)` only puts it in a window, and shows the first problem next to OK, where it is always visible: name, description, then the fields. Labels above, help text below in grey. Numbers in `QDoubleSpinBox` or `QSpinBox`; an optional number has a check box "No limit"; a choice in a `QComboBox`; a table in a `QTableWidget` with Add row and Remove row, except with fixed rows. Fields that do not apply are hidden. Every change checks a copy of the element, shows the first message and disables OK.
+  - `FieldForm(QWidget)` draws the fields and works from 300 px wide without a horizontal scroll bar, so that the details panel of the interface refresh can take it over unchanged. `FieldDialog(element, graph, parent)` only puts it in a window, and shows the first problem next to OK, where it is always visible: name, description, then the fields. Labels above, help text below in grey. Numbers in `QDoubleSpinBox` or `QSpinBox`, with the shared helper that keeps a value as it is while its box still shows the rounded form; an optional number has a check box "No limit"; a choice in a `QComboBox`; a table in a `QTableWidget` with Add row and Remove row, except with fixed rows. Fields that do not apply are hidden. Every change checks a copy of the element, shows the first message and disables OK.
   - `editing.set_parameters(graph, element_id: str, values: Mapping) -> list[str]`: raises `EditError` with the first message of `validate()` of a copy and then changes nothing; returns the removed links, worded as in `refresh_links`.
 - The canvas shows `summary()` for new elements, where a formula is shown today.
 - List rows are 28 px high: icon and label, with the description in the tooltip. Group headings 24 px.
@@ -206,7 +208,7 @@ def test_catalogue_is_complete():
 
 **Interfaces:**
 - Produces:
-  - `ElementBase.GROWING_INPUT: tuple[str, int] | None`, the prefix and the largest number: `("series_", 8)` for a chart, `("in_", 20)` for Sum. The rules that exist for charts (one free input, no gaps after removing, loading in any order) now go by this and not by type.
+  - `ElementBase.GROWING_INPUT: tuple[str, int] | None`, the prefix and the largest number: `("series_", 8)` for a chart, `("in_", 20)` for Sum. An element may have other inputs beside the growing ones, so every rule looks at the inputs with that prefix only: `close_series_gaps`, the test for a new free input in `add_connection`, and setting the number of inputs, which must leave the others alone. The rules that exist for charts (one free input, no gaps after removing, loading in any order) now go by this and not by type.
   - `FieldElement` with `OUTLETS`: `outlet_names() -> list[str]`. A name must pass `editing.name_problem`'s spelling rules, must not be a word the element uses for its other inputs or outputs, must not end in `_demand`, and must differ from the others even without regard to case. The reason is shown.
   - `editing.set_parameters` keeps the links of every port of a renamed outlet and rewrites `Dam.Town` in formulas. An outlet is renamed when the table has as many rows as before and only the name in its row changed.
 - `Sum`: field `units`. Inputs `in_1`…; output `total`.
@@ -284,6 +286,7 @@ def test_pool(kw, dt, inflows, expected): ...     # two steps with constant infl
   Also:
   - `test_pool_keeps_every_drop`, for steps 0.25, 1 and 2 and 50 random models each (seed 1): change in storage equals (inflows − deliveries − overflow) × dt in every step.
   - `test_linked_demand_replaces_the_number` for both elements.
+  - `test_inflows_grow_beside_demands`: with `Town_demand` not linked, linking `inflow_1` shows `inflow_2`; removing the first of three inflow links closes the gap; the link to `Town_demand` stays through both.
   - `test_renaming_an_outlet_keeps_its_demand`: `Town` becomes `City` through `set_parameters`; the links of `Town` and of `Town_demand` both stay.
   - `test_pool_level_and_flows`: a formula reading `Dam` gets the storage at the start of the step, one reading `Dam.Town` gets this step's delivery, as with Water Store.
   - `test_pool_in_a_loop`: an outlet that returns to an inflow through a formula runs, with the one-step-late warning.
@@ -491,7 +494,7 @@ def test_mean_and_spread(kw, mean, sd):          # 100,000 steps, seed 1; within
   - `test_stores_start_fresh_in_every_run`: a deterministic store next to a random element has equal rows.
   - `test_too_many_values`: runs × steps × series above 50,000,000 is refused before starting, with the three numbers in the message.
   - `test_file_version`: the three examples save as version 1 with the same keys as today; adding a Sum, or 2 runs, gives version 2; a version 1 file opens; a version 3 file raises `VersionMismatchError`.
-  - In the window: Stop during 1,000 runs ends within 2 seconds and leaves the previous state; New during the runs shows nothing of the old model; the progress bar never goes back; changing the number of runs marks results as out of date and can be undone.
+  - In the window: Stop during 1,000 runs ends within 2 seconds and leaves the results of the run before it, with their banner if they are out of date (`_on_run` therefore clears old results only when new ones arrive); New during the runs shows nothing of the old model; the progress bar never goes back; changing the number of runs marks results as out of date and can be undone.
 
 - [ ] **Step 2: Run them.** Expected: fail.
 - [ ] **Step 3: Implement.** `prepare_run` is called once. Each run gets a new `SimState`, whose `run` holds its number, and calls `initialise`. The balance lines in the log are written for a single run only. Progress counts all steps of all runs. Medians and bands are worked out once, after the last run.
