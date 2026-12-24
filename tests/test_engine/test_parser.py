@@ -188,3 +188,13 @@ def test_suggest_correction_exact_case_insensitive():
         "rainfall", ["Rainfall"]
     )
     assert suggestion == "Rainfall"
+
+
+# ── bare name and dotted name together ────────────────────────────────────────
+
+@pytest.mark.parametrize("formula, expected", [
+    ("S - S.overflow", 97.0), ("S.overflow + S", 103.0), ("max(S, S.storage) * 2", 200.0), ("-S", -100.0),
+])
+def test_bare_name_and_dotted_name_together(formula, expected):
+    values = {"S": 100.0, "S.overflow": 3.0, "S.storage": 100.0}
+    assert ExpressionParser(formula, {}).evaluate(values, 0.0, 1.0) == expected

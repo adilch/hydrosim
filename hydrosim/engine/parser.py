@@ -75,6 +75,23 @@ class _ElementProxy:
         raise AttributeError(f"No port '{name}' on element '{object.__getattribute__(self, '_prefix')}'")
 
 
+class _ElementValue(float):
+    """
+    An element referenced both ways in one formula, like 'S - S.overflow'.
+    It is the number behind the bare name, and resolves '.port' as
+    _ElementProxy does.
+    """
+    __slots__ = ("_ports",)
+
+    def __new__(cls, value: float, values: dict[str, float], prefix: str):
+        self = super().__new__(cls, value)
+        self._ports = _ElementProxy(values, prefix)
+        return self
+
+    def __getattr__(self, name: str) -> float:
+        return getattr(self._ports, name)
+
+
 def _build_local_ns(
     input_values: dict[str, float],
     t: float,
@@ -86,6 +103,8 @@ def _build_local_ns(
     Simple names  ("Daily_Rainfall") → added directly.
     Dot-notation  ("BlueReservoir.area") → an _ElementProxy for "BlueReservoir"
     is added so that eval resolves BlueReservoir.area via attribute access.
+    Both for one element ("S" and "S.overflow") → an _ElementValue, which is
+    the number "S" and also resolves S.overflow.
     """
     local_ns: dict[str, object] = {"t": t, "dt": dt}
     proxy_prefixes: set[str] = set()
@@ -98,7 +117,10 @@ def _build_local_ns(
             local_ns[key] = val
 
     for prefix in proxy_prefixes:
-        local_ns[prefix] = _ElementProxy(input_values, prefix)
+        if prefix in input_values:
+            local_ns[prefix] = _ElementValue(input_values[prefix], input_values, prefix)
+        else:
+            local_ns[prefix] = _ElementProxy(input_values, prefix)
 
     return local_ns
 
