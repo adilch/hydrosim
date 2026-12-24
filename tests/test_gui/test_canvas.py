@@ -10,7 +10,7 @@ from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import PortType
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
-from tests.test_gui.conftest import in_dialog, item, open_example
+from tests.test_gui.conftest import crowd, in_dialog, item, open_example
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
 
@@ -131,6 +131,28 @@ def test_sync_writes_nothing_into_the_model(window):
 
     item(window, "SoilMoisture").moveBy(5, 0)   # moves are still reported afterwards
     assert reported == [(soil.id, 16.0, 22.0)]
+
+
+@pytest.mark.parametrize("zoom_after", [1.0, 2.0])
+def test_a_deleted_card_is_forgotten(window, zoom_after):
+    """
+    The scene files cards and dots by the areas of the canvas that they touch, and
+    takes them out of the areas they touch when they are removed. If their outline
+    is another one by then, an area keeps a pointer to a card that no longer
+    exists, and the app is aborted when that area is drawn. A graphics effect on
+    the card is enough for that: its margin counts, but it depends on the zoom and
+    is lost for the dots of a card that leaves the scene.
+    """
+    everywhere = window._scene.sceneRect()
+    crowd(window)
+    assert len(window._scene.items(everywhere)) == 120   # each card has one dot
+    window._canvas.scale(zoom_after, zoom_after)
+
+    for element_id, card in list(window._scene.element_items.items()):
+        gone = {card, *card._port_items.values()}
+        editing.delete(window._graph, [element_id])
+        window._scene.sync(window._graph)
+        assert not gone & set(window._scene.items(everywhere)), card.pos()
 
 
 # ── Dots ──────────────────────────────────────────────────────────────────────

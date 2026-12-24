@@ -2,6 +2,7 @@
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from hydrosim.model import editing
@@ -9,8 +10,8 @@ from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, Wat
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, drag, draw_link, edit, element, in_dialog, item, open_example,
-    place, press, state,
+    LEFT, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
+    open_example, place, press, repaint, run_alone, state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -89,6 +90,70 @@ def test_delete_key_without_a_selection_does_nothing(window, qtbot):
     press(window, qtbot, Qt.Key.Key_Backspace)
     assert state(window) == before
     assert not sent and not window._modified
+
+
+def delete_in_every_way(window):
+    """For the next test. No variable may hold a card, or the card stays alive."""
+    def delete(*names, by=lambda: press(window, QTest, Qt.Key.Key_Delete)):
+        print("delete", *names, flush=True)
+        count = window._graph.element_count
+        for name in names:
+            item(window, name).setSelected(True)
+        by()
+        assert window._graph.element_count == count - len(names)
+        repaint(window)
+
+    def step(action):
+        assert action.isEnabled()
+        action.trigger()
+        repaint(window)
+
+    menu = window._act_delete.trigger
+    for example in (None, HAWKESBURY, BLUE_MOUNTAINS):
+        window._act_new.trigger()
+        if example:
+            open_example(window, example)
+        else:
+            crowd(window)
+        window._canvas.zoom_to_fit()
+        repaint(window)
+        names = [shown.name for shown in window._graph.elements.values()]
+        for name in names[::3]:
+            delete(name)
+        for name in names[::3]:
+            step(window._act_undo)
+        delete(*names[1:4], by=menu)
+        step(window._act_undo)
+        delete(*names)
+        step(window._act_undo)
+        step(window._act_redo)
+        step(window._act_undo)
+
+        window._canvas.zoom_in()
+        for shown in window._graph.elements.values():
+            for port in shown.all_ports.values():
+                port.units = "new"   # so that every dot is made again
+        window._scene.sync(window._graph)
+        repaint(window)
+        delete(*names[::2], by=menu)
+
+    open_example(window, HAWKESBURY)   # over the model that is there
+    repaint(window)
+    window._act_new.trigger()
+    repaint(window)
+    assert window._scene.items() == []
+
+
+def test_deleting_never_ends_the_app():
+    """
+    Qt used to abort the process shortly after a deletion. For that the card must
+    have been at the border of two areas (see test_a_deleted_card_is_forgotten),
+    must no longer exist, and its part of the canvas must be drawn again. The
+    ordinary tests cannot see it: their models are too small to be divided, they
+    hold the card in a variable, or they end before the next drawing. The abort
+    would also end pytest, so this runs in a process of its own.
+    """
+    run_alone(delete_in_every_way)
 
 
 # ── Moving ────────────────────────────────────────────────────────────────────

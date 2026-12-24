@@ -1,9 +1,11 @@
 """Undo and redo, the unsaved mark, and whether the results belong to the model."""
+import random
 import threading
 
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QKeySequence
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from hydrosim.engine.runner import SimulationRunner
@@ -15,8 +17,8 @@ from hydrosim.model.base import PortType, SimulationSettings
 from hydrosim.model.elements import Constant, TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, drag, draw_link, edit, element, in_dialog, item, open_example,
-    place, press, state,
+    LEFT, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
+    open_example, place, press, repaint, run_alone, state,
 )
 from tests.test_model.test_examples import EXAMPLES
 
@@ -290,6 +292,88 @@ def test_whole_numbers_of_a_series_look_the_same_after_an_undo(window, qtbot):
     undo(window, qtbot)
     assert element(window, "Rain").data[0] == [0.0, 80.0]
     assert shown() == ["0", "80", "1", "2.5"]
+
+
+def random_edits(window):
+    """
+    For the next test. The dialog of a new element is left out. As in
+    delete_in_every_way, no variable may hold a card.
+    """
+    rng = random.Random(1)
+    window._open_property_dialog = lambda element: None
+    kinds = ["Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression",
+             "TimeHistoryResult"]
+
+    def some(most):
+        ids = list(window._graph.elements)
+        return rng.sample(ids, min(len(ids), rng.randint(1, most)))
+
+    def add():
+        place = QPointF(rng.randint(-600, 900), rng.randint(-400, 600))
+        window._canvas.element_dropped.emit(rng.choice(kinds), place)
+
+    def link():
+        outputs = [(e.id, name) for e in window._graph.elements.values()
+                   for name in e.output_ports]
+        inputs = [(e.id, name) for e in window._graph.elements.values()
+                  for name in e.input_ports]
+        if outputs and inputs:   # refused if it makes no sense
+            window._scene.connection_requested.emit(
+                *rng.choice(outputs), *rng.choice(inputs))
+
+    def delete(most=10):
+        window._scene.clearSelection()
+        for element_id in some(most):
+            window._scene.element_items[element_id].setSelected(True)
+        if rng.random() < 0.5:
+            press(window, QTest, Qt.Key.Key_Delete)
+        else:
+            window._act_delete.trigger()
+
+    def delete_many():
+        delete(most=1000)
+
+    def move():
+        window._canvas.zoom_to_fit()
+        for element_id in some(1):
+            drag(window, QTest, window._scene.element_items[element_id],
+                 rng.randint(-60, 60))
+
+    def undo_some():
+        for _ in range(rng.randint(1, 5)):
+            window._act_undo.trigger()
+
+    def redo_some():
+        for _ in range(rng.randint(1, 5)):
+            window._act_redo.trigger()
+
+    def zoom():
+        rng.choice([window._canvas.zoom_in, window._canvas.zoom_out,
+                    window._canvas.zoom_reset, window._canvas.zoom_to_fit])()
+
+    def new():
+        window._act_new.trigger()
+        crowd(window)
+
+    def open_file():
+        open_example(window, rng.choice([HAWKESBURY, BLUE_MOUNTAINS]))
+        crowd(window)
+
+    actions = {add: 6, link: 4, delete: 8, delete_many: 1, move: 4, undo_some: 6,
+               redo_some: 4, zoom: 4, new: 1, open_file: 1}
+    crowd(window)
+    for number in range(300):
+        action, = rng.choices(list(actions), actions.values())
+        print(number, action.__name__, flush=True)
+        action()
+        repaint(window, times=1)
+        if number % 10 == 0:
+            assert_in_step(window)
+
+
+def test_random_edits_never_end_the_app():
+    """Why in another process: see test_deleting_never_ends_the_app."""
+    run_alone(random_edits)
 
 
 # ── The Edit menu and its keys ────────────────────────────────────────────────

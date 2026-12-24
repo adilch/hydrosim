@@ -103,6 +103,10 @@ CARD_PADDING_V     = 10
 CARD_DIVIDER_H     = 1
 CARD_HEAD_HEIGHT   = 50   # icon + name + id area
 CARD_MIN_HEIGHT    = 80
+# The soft shadow: rounded rectangles on top of each other, each this much larger
+# than the card on every side, in black with this opacity (of 255)
+CARD_SHADOW_LAYERS = {6: 2, 5: 1, 4: 1, 3: 2, 2: 3, 1: 4, 0: 4, -1: 3, -2: 2, -3: 2}
+CARD_SHADOW_DROP   = 4    # how far the shadow lies below the card
 
 # ── Ports ──────────────────────────────────────────────────────────────────────
 PORT_DIAMETER    = 10

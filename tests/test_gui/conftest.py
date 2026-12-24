@@ -1,8 +1,11 @@
 """Fixtures and helpers for the tests of the window."""
 from __future__ import annotations
 
+import gc
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -15,13 +18,15 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.main_window import MainWindow
-from hydrosim.model import snapshot
+from hydrosim.model import editing, snapshot
 from hydrosim.model.base import ElementBase, PortType
+from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_model.test_examples import EXAMPLES
 
@@ -257,3 +262,57 @@ def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> No
         raise errors[0]
     if not dialogs:
         pytest.fail("No dialog was opened")
+
+
+# ── In a process of its own ───────────────────────────────────────────────────
+
+def run_alone(function: Callable[[MainWindow], None]) -> None:
+    """
+    Run a function of a test module with a new window in a new Python process, for
+    faults that end the process instead of raising an error. There are no fixtures
+    in it, only the temporary home folder, which it inherits. Unsaved changes are
+    discarded without a question, and warnings are not shown. Fails with what the
+    process printed.
+    """
+    code = (f"from {function.__module__} import {function.__name__} as function\n"
+            "from tests.test_gui.conftest import _run_here\n"
+            "_run_here(function)")
+    done = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", code],
+        cwd=Path(__file__).parents[2], capture_output=True, text=True, timeout=300)
+    if done.returncode != 0 or not done.stdout.endswith("reached the end\n"):
+        pytest.fail(f"{function.__name__} ended with code {done.returncode}\n"
+                    f"{done.stdout[-1500:]}\n{done.stderr[:3000]}")
+
+
+def _run_here(function: Callable[[MainWindow], None]) -> None:
+    app = QApplication([])
+    QMessageBox.question = lambda *_: QMessageBox.StandardButton.Discard
+    QMessageBox.warning = lambda *_: QMessageBox.StandardButton.Ok
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    gc.freeze()   # or repaint() goes through all the imported libraries every time
+    function(window)
+    _close_without_question(window)
+    print("reached the end", flush=True)
+
+
+def repaint(window: MainWindow, times: int = 2) -> None:
+    """Free what nobody holds any more, then draw the whole canvas again."""
+    gc.collect()
+    for _ in range(times):
+        window._canvas.viewport().update()
+        QTest.qWait(5)
+
+
+def crowd(window: MainWindow) -> None:
+    """
+    Add 60 constants, C0 to C59, in a row in which each covers most of the one before.
+    With more than about a hundred cards and dots Qt divides the canvas into small
+    areas, and with a card every 10 pixels some lie at the border of one. Only there
+    can a deleted card be left behind, see test_a_deleted_card_is_forgotten.
+    """
+    for n in range(60):
+        editing.add(window._graph, Constant(f"C{n}", position=(10.0 * n, 0.0)))
+    window._after_edit()

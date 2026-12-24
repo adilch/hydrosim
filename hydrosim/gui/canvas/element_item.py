@@ -13,14 +13,14 @@ from PyQt6.QtGui import (
     QPainterPath, QPen, QRadialGradient,
 )
 from PyQt6.QtWidgets import (
-    QGraphicsDropShadowEffect, QGraphicsItem,
-    QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
+    QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
 
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles.theme import (
     BORDER_FIELD, BORDER_INNER,
     CARD_PADDING_H, CARD_TOP_BAR_H, CARD_WIDTH, CARD_CORNER_R,
+    CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
     CAT_COLOURS,
     FONT_MONO, FONT_UI,
     PORT_DIAMETER, PORT_ROW_HEIGHT, PORT_OFFSET_X,
@@ -133,7 +133,6 @@ class ElementItem(QGraphicsItem):
         self.setPos(element.position[0], element.position[1])
         self.setZValue(1)
 
-        self._setup_shadow()
         self._create_port_items()
 
     # ── Geometry ──────────────────────────────────────────────────────────────
@@ -148,22 +147,13 @@ class ElementItem(QGraphicsItem):
         return CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H + max(content_h, n_rows * PORT_ROW_HEIGHT + 10)
 
     def boundingRect(self) -> QRectF:
-        # Extra space on sides for port dots that extend outside the card
+        # Extra space on the sides for the shadow, and for dots, which are half outside
         margin = PORT_DIAMETER
         h = self._height
         return QRectF(-margin, -margin, CARD_WIDTH + margin * 2, h + margin * 2)
 
     def _card_rect(self) -> QRectF:
         return QRectF(0, 0, CARD_WIDTH, self._height)
-
-    # ── Shadow ────────────────────────────────────────────────────────────────
-
-    def _setup_shadow(self) -> None:
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(12)
-        shadow.setOffset(0, 4)
-        shadow.setColor(QColor(0, 0, 0, 26))
-        self.setGraphicsEffect(shadow)
 
     # ── Port items ────────────────────────────────────────────────────────────
 
@@ -228,12 +218,28 @@ class ElementItem(QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = self._card_rect()
 
+        self._paint_shadow(painter, r)
         self._paint_background(painter, r)
         self._paint_category_bar(painter)
         self._paint_head(painter)
         self._paint_divider(painter)
         self._paint_body(painter, r)
         self._paint_status_indicators(painter)
+
+    def _paint_shadow(self, painter: QPainter, r: QRectF) -> None:
+        """
+        A soft shadow, within boundingRect(). It must not become a
+        QGraphicsDropShadowEffect again: the scene then files the card and its dots
+        by an outline that includes the shadow, which changes with the zoom and when
+        the card is taken off the scene. So a deleted card could be left behind in
+        the scene, which aborts the app as soon as that part is drawn.
+        """
+        for larger_by, opacity in CARD_SHADOW_LAYERS.items():
+            layer = r.adjusted(-larger_by, -larger_by, larger_by, larger_by)
+            path  = QPainterPath()
+            path.addRoundedRect(layer.translated(0, CARD_SHADOW_DROP),
+                                CARD_CORNER_R + larger_by, CARD_CORNER_R + larger_by)
+            painter.fillPath(path, QColor(0, 0, 0, opacity))
 
     def _paint_background(self, painter: QPainter, r: QRectF) -> None:
         path = QPainterPath()
