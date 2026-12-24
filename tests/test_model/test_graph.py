@@ -328,6 +328,51 @@ def test_timehistory_auto_adds_series_port():
     assert "series_2" in th.input_ports
 
 
+def test_removing_first_chart_link_closes_the_gap():
+    g = ModelGraph()
+    a, b, c = (Constant(name=n, value=1.0) for n in "ABC")
+    h = TimeHistoryResult(name="Plot")
+    for el in [a, b, c, h]:
+        g.add_element(el)
+    link_a = _conn(a, "value", h, "series_1")
+    g.add_connection(link_a)
+    g.add_connection(_conn(b, "value", h, "series_2"))
+    g.add_connection(_conn(c, "value", h, "series_3"))
+    g.remove_connection(link_a.id)
+    assert {l.from_element_id: l.to_port_name for l in g.get_connections_to(h.id)} == {b.id: "series_1", c.id: "series_2"}
+    assert list(h.input_ports) == ["series_1", "series_2", "series_3"]
+    assert [p.required for p in h.input_ports.values()] == [True, False, False]
+
+
+def test_full_chart_has_no_free_input_until_a_link_is_removed():
+    g = ModelGraph()
+    h = TimeHistoryResult(name="Plot")
+    g.add_element(h)
+    links = []
+    for i in range(1, 9):
+        c = Constant(name=f"C{i}", value=1.0)
+        g.add_element(c)
+        links.append(_conn(c, "value", h, f"series_{i}"))
+        g.add_connection(links[-1])
+    assert len(h.input_ports) == 8
+    g.remove_connection(links[0].id)
+    assert [l.to_port_name for l in links[1:]] == [f"series_{i}" for i in range(1, 8)]
+    assert len(h.input_ports) == 8
+
+
+def test_removing_an_element_closes_the_chart_gap():
+    g = ModelGraph()
+    a, b = Constant(name="A", value=1.0), Constant(name="B", value=2.0)
+    h = TimeHistoryResult(name="Plot")
+    for el in [a, b, h]:
+        g.add_element(el)
+    g.add_connection(_conn(a, "value", h, "series_1"))
+    g.add_connection(_conn(b, "value", h, "series_2"))
+    g.remove_element(a.id)
+    assert [l.to_port_name for l in g.get_connections_to(h.id)] == ["series_1"]
+    assert list(h.input_ports) == ["series_1", "series_2"]
+
+
 # ── Name → ID map ─────────────────────────────────────────────────────────────
 
 def test_build_name_to_id_map():

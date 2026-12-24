@@ -197,7 +197,10 @@ class ModelGraph:
                 to_elem.add_series_port()
 
     def remove_connection(self, connection_id: str) -> None:
-        """Remove a connection. Raises KeyError if not found."""
+        """
+        Remove a connection. Raises KeyError if not found.
+        A chart's remaining links are renumbered so that no series is skipped.
+        """
         conn = self._connections.get(connection_id)
         if conn is None:
             raise KeyError(f"Connection '{connection_id}' not found")
@@ -212,6 +215,24 @@ class ModelGraph:
             conn.from_element_id, conn.to_element_id
         ):
             self._nx_graph.remove_edge(conn.from_element_id, conn.to_element_id)
+
+        from hydrosim.model.elements.timehistory import TimeHistoryResult
+        if isinstance(self._elements[conn.to_element_id], TimeHistoryResult):
+            self.close_series_gaps(conn.to_element_id)
+
+    def close_series_gaps(self, chart_id: str) -> None:
+        """
+        Number a chart's links series_1, series_2 … in their present order and
+        leave one free input after them (none when all are used).
+        """
+        chart = self._elements[chart_id]
+        links = sorted(
+            self.get_connections_to(chart_id),
+            key=lambda c: int(c.to_port_name.removeprefix("series_")),
+        )
+        for n, link in enumerate(links, start=1):
+            link.to_port_name = f"series_{n}"
+        chart.set_series_count(min(len(links) + 1, chart.MAX_SERIES))
 
     def get_connection(self, connection_id: str) -> Connection:
         return self._connections[connection_id]

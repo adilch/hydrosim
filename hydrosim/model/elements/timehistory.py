@@ -63,6 +63,15 @@ class TimeHistoryResult(ElementBase):
         self._add_input_port(port_name, "-", f"Series {n} to display", required=False)
         return port_name
 
+    def set_series_count(self, n: int) -> None:
+        """Make the inputs exactly series_1 to series_n."""
+        if not 1 <= n <= self.MAX_SERIES:
+            raise ValueError(f"Series count must be 1 to {self.MAX_SERIES}, not {n}")
+        self._input_ports.clear()
+        self._define_ports()
+        for _ in range(n - 1):
+            self.add_series_port()
+
     def validate(self) -> list[ValidationError]:
         errors = []
         if self.y_min is not None and self.y_max is not None:

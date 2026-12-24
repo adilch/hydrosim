@@ -261,3 +261,71 @@ def test_load_missing_required_field(tmp_path):
         json.dump(d, f)
     with pytest.raises(ModelFileError):
         ModelSerialiser.load(path)
+
+
+# ── Chart inputs and damaged files ────────────────────────────────────────────
+
+def test_chart_links_load_in_any_order_and_without_gaps():
+    g = ModelGraph()
+    a, b = Constant(name="A", value=1.0), Constant(name="B", value=2.0)
+    h = TimeHistoryResult(name="Plot")
+    for el in [a, b, h]:
+        g.add_element(el)
+    g.add_connection(_conn(a, "value", h, "series_1"))
+    g.add_connection(_conn(b, "value", h, "series_2"))
+    data = ModelSerialiser.to_dict(g, _default_settings())
+    data["connections"].reverse()
+    graph, _, _ = ModelSerialiser.from_dict(data)
+    assert len(graph.connections) == 2
+    assert list(graph.get_element(h.id).input_ports) == ["series_1", "series_2", "series_3"]
+    data["connections"] = [c for c in data["connections"] if c["to_port_name"] == "series_2"]
+    graph, _, _ = ModelSerialiser.from_dict(data)
+    assert [c.to_port_name for c in graph.connections.values()] == ["series_1"]
+    assert list(graph.get_element(h.id).input_ports) == ["series_1", "series_2"]
+
+
+@pytest.mark.parametrize("change", [{"to_port_name": "gone"}, {"from_port_name": "gone"}, {"from_element_id": "gone"}])
+def test_link_to_something_missing(change):
+    g, *_ = _full_graph()
+    data = ModelSerialiser.to_dict(g, _default_settings())
+    del data["connections"][-1]
+    data["connections"][0].update(change)
+    with pytest.raises(ModelFileError):
+        ModelSerialiser.from_dict(data)
+    repairs = []
+    graph, _, _ = ModelSerialiser.from_dict(data, repairs)
+    assert len(graph.connections) == 2 and len(repairs) == 1
+    assert ("(missing element)" if "from_element_id" in change else "gone") in repairs[0]
+
+
+def test_load_reports_repairs_and_the_result_reopens(tmp_path):
+    g, c, ts, ex, ws, th = _full_graph()
+    data = ModelSerialiser.to_dict(g, _default_settings())
+    data["connections"][1]["to_element_id"] = "gone"
+    data["connections"][3]["to_port_name"] = "series_9"
+    path = tmp_path / "damaged.hydrosim"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ModelFileError):
+        ModelSerialiser.load(path)
+    repairs = []
+    graph, settings, _ = ModelSerialiser.load(path, repairs)
+    assert repairs == [
+        "RunoffCoeff.value → (missing element).RunoffCoeff",
+        "SoilMoisture.storage → Storage_Plot.series_9",
+    ]
+    assert list(graph.get_element(th.id).input_ports) == ["series_1"]
+    again, _, _ = ModelSerialiser.from_dict(ModelSerialiser.to_dict(graph, settings))
+    assert len(again.connections) == 2
+
+
+def test_loop_raises_even_when_repairing():
+    g = ModelGraph()
+    a = Expression(name="A", formula="B * 2")
+    b = Expression(name="B", formula="A * 2")
+    g.add_element(a); g.add_element(b)
+    g.add_connection(_conn(a, "value", b, "A"))
+    data = ModelSerialiser.to_dict(g, _default_settings())
+    data["connections"].append({"id": "loop", "from_element_id": b.id, "from_port_name": "value",
+                                "to_element_id": a.id, "to_port_name": "B"})
+    with pytest.raises(ModelFileError, match="circular"):
+        ModelSerialiser.from_dict(data, [])

@@ -93,6 +93,23 @@ def _build_registry() -> dict:
     }
 
 
+def _describe_if_dangling(graph, conn: Connection) -> str:
+    """
+    "" if both ends of the link exist, otherwise the link written as
+    "element.output → element.input".
+    """
+    elements = graph.elements
+    source = elements.get(conn.from_element_id)
+    target = elements.get(conn.to_element_id)
+    if (source is not None and conn.from_port_name in source.output_ports
+            and target is not None and conn.to_port_name in target.input_ports):
+        return ""
+    source_name = source.name if source else "(missing element)"
+    target_name = target.name if target else "(missing element)"
+    return (f"{source_name}.{conn.from_port_name} → "
+            f"{target_name}.{conn.to_port_name}")
+
+
 # ── ModelSerialiser ────────────────────────────────────────────────────────────
 
 class ModelSerialiser:
@@ -165,10 +182,12 @@ class ModelSerialiser:
     @staticmethod
     def load(
         filepath: Path,
+        repairs:  list[str] | None = None,
     ) -> tuple["ModelGraph", SimulationSettings, dict]:  # type: ignore[name-defined]
         """
         Load a .hydrosim file.
         Returns: (graph, settings, metadata)
+        repairs: see from_dict().
         Raises: FileNotFoundError, ModelFileError, VersionMismatchError
         """
         filepath = Path(filepath)
@@ -183,15 +202,20 @@ class ModelSerialiser:
                 f"Could not open file — file may be corrupted: {exc}"
             ) from exc
 
-        return ModelSerialiser.from_dict(raw)
+        return ModelSerialiser.from_dict(raw, repairs)
 
     @staticmethod
     def from_dict(
         data: dict,
+        repairs: list[str] | None = None,
     ) -> tuple["ModelGraph", SimulationSettings, dict]:  # type: ignore[name-defined]
         """
         Deserialise from a dict (inverse of to_dict()).
         Validates with Pydantic schema before deserialising.
+
+        With a repairs list, links to inputs, outputs or elements that do not
+        exist are left out and described in it. Without one they raise
+        ModelFileError.
         """
         # Version check
         file_version = str(data.get("file_format_version", "0"))
@@ -243,6 +267,18 @@ class ModelSerialiser:
                 ) from exc
             graph.add_element(element)
 
+        # A chart has only series_1 until links are added, and the file may list
+        # its links in any order or with gaps, so make room for all of them first.
+        charts = [el for el in graph.elements.values()
+                  if isinstance(el, registry["TimeHistoryResult"])]
+        for chart in charts:
+            used = {c.to_port_name for c in schema.connections
+                    if c.to_element_id == chart.id}
+            chart.set_series_count(max(
+                (n for n in range(1, chart.MAX_SERIES + 1) if f"series_{n}" in used),
+                default=1,
+            ))
+
         for conn_schema in schema.connections:
             conn = Connection(
                 id=conn_schema.id,
@@ -251,12 +287,20 @@ class ModelSerialiser:
                 to_element_id=conn_schema.to_element_id,
                 to_port_name=conn_schema.to_port_name,
             )
+            if repairs is not None:
+                missing = _describe_if_dangling(graph, conn)
+                if missing:
+                    repairs.append(missing)
+                    continue
             try:
                 graph.add_connection(conn)
             except Exception as exc:
                 raise ModelFileError(
                     f"Could not restore connection '{conn_schema.id}': {exc}"
                 ) from exc
+
+        for chart in charts:
+            graph.close_series_gaps(chart.id)
 
         metadata = dict(schema.metadata)
         return graph, settings, metadata
