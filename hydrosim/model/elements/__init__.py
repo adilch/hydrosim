@@ -17,16 +17,18 @@ from hydrosim.model.elements.schedule      import Schedule
 from hydrosim.model.elements.selector      import Selector
 from hydrosim.model.elements.switch        import Switch
 from hydrosim.model.elements.peak          import Peak
+from hydrosim.model.elements.random_value  import RandomValue
+from hydrosim.model.elements.rain_generator import RainGenerator
 
 # Every element there is, by the name of its type in a file
 ELEMENT_TYPES: dict[str, type[ElementBase]] = {
     cls.__name__: cls
     for cls in (Constant, TimeSeries, WaterStore, Reservoir, Expression,
                 TimeHistoryResult, Lag, RunningTotal, Sum, Splitter, Allocator, Pool, Routing,
-                LookupTable, Schedule, Selector, Switch, Peak)
+                LookupTable, Schedule, Selector, Switch, Peak, RandomValue, RainGenerator)
 }
 
 __all__ = ["Constant", "TimeSeries", "WaterStore", "Reservoir",
            "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "Sum", "Splitter",
            "Allocator", "Pool", "Routing", "LookupTable", "Schedule", "Selector", "Switch", "Peak",
-           "ELEMENT_TYPES"]
+           "RandomValue", "RainGenerator", "ELEMENT_TYPES"]

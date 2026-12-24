@@ -9,6 +9,8 @@ from hydrosim.model.base import (
     ERR_INVALID_PARAMETER,
     ElementBase,
     ElementCategory,
+    RunInfo,
+    SimulationSettings,
     ValidationError,
 )
 from hydrosim.model.fields import Field
@@ -113,6 +115,24 @@ class FieldElement(ElementBase):
     def summary(self) -> str:
         """One short line for the canvas, such as "2 days"."""
         return ""
+
+    # ── For the elements ──────────────────────────────────────────────────────
+
+    def calendar_problems(self, settings: SimulationSettings, last_day: float) -> list[ValidationError]:
+        """
+        For check_run() of an element that needs the date of each day up to this one: a run
+        must not need a date that the calendar does not have.
+        """
+        try:
+            RunInfo(settings, {}).date_at(last_day)
+        except OverflowError:
+            return [ValidationError(
+                code=ERR_INVALID_PARAMETER,
+                element_id=self.id,
+                message=f"'{self.name}': The run goes on after the year 9999, where the calendar ends",
+                suggestion="Use an earlier start date or end time",
+            )]
+        return []
 
     # ── ElementBase interface ─────────────────────────────────────────────────
 

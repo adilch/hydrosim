@@ -337,6 +337,9 @@ class ElementBase(ABC):
     # such an element never make a loop.
     READY_AT_START: bool = False
 
+    # True if it takes numbers from RunInfo.random(), so that runs with other numbers differ.
+    USES_RANDOM: bool = False
+
     # Inputs that grow in number as they are linked: ("in_", 20) for in_1 up to in_20.
     # _define_ports() adds the first. ModelGraph keeps them linked without gaps and one
     # more free, and leaves the other inputs of the element alone.

@@ -7,10 +7,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from hydrosim.model.base import (
-    ERR_INVALID_PARAMETER,
     POINT_TOLERANCE,
     ElementCategory,
-    RunInfo,
     SimState,
     SimulationSettings,
     ValidationError,
@@ -78,20 +76,10 @@ class LookupTable(FieldElement):
         return []
 
     def check_run(self, settings: SimulationSettings) -> list[ValidationError]:
-        """A run must not need a date that the calendar does not have."""
+        """Only the day at the start of each step is needed."""
         if self.read_with not in _LAST:
             return []
-        last_step = max(settings.exact_start, settings.runs_to - settings.dt)
-        try:
-            RunInfo(settings, {}).date_at(last_step)
-        except OverflowError:
-            return [ValidationError(
-                code=ERR_INVALID_PARAMETER,
-                element_id=self.id,
-                message=f"'{self.name}': The run goes on after the year 9999, where the calendar ends",
-                suggestion="Use an earlier start date or end time",
-            )]
-        return []
+        return self.calendar_problems(settings, max(settings.exact_start, settings.runs_to - settings.dt))
 
     def summary(self) -> str:
         count = len(self.points) if isinstance(self.points, list) else 0

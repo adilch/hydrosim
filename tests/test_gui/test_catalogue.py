@@ -54,7 +54,7 @@ def test_catalogue_is_complete():
         assert (ICONS / f"{e.icon}.svg").exists() and e.group in catalogue.GROUPS
         assert catalogue.entry(e.type_name) is e
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.INPUTS] == [
-        "Constant", "Time Series", "Lookup Table", "Schedule"]
+        "Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"]
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FLOWS] == [
         "Lag", "Sum", "Splitter", "Allocator", "Routing"]
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.STORES] == [

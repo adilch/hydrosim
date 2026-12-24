@@ -12,8 +12,8 @@ from hydrosim.engine.parser import ExpressionParser
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Peak, Pool, Reservoir, Routing,
-    Schedule, Selector, Splitter, Sum, Switch, TimeHistoryResult, TimeSeries,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Peak, Pool, RainGenerator, RandomValue,
+    Reservoir, Routing, Schedule, Selector, Splitter, Sum, Switch, TimeHistoryResult, TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -33,6 +33,9 @@ GOOD_SHARES = [[[1], [2]], [[1]], [[0.5], [2], [0]]]
 BAD_SHARES  = [[], [[0]], [[-1]], [[None]], [["x"]], "x", None]
 # Points of a Lookup Table: the first two can be read by the month, and the last by nothing
 POINTS = [[[1, 0.1], [12, 0.5]], [[3, 0.2]], [[0, 0.1], [20, 0.4]], []]
+# Distributions of a Random Value, and values of which some make no distribution
+DISTRIBUTIONS = [label for label, _ in RandomValue.FIELDS[0].options]
+WEIGHTS = [[], [[1, 1], [5, 3]], [[2, 0]]]
 CURVE = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0], [2.0, 30.0, 9.0]]
 TYPES = [*ELEMENT_TYPES.values(), Dam]
 
@@ -56,9 +59,12 @@ def model_with_outlets():
     pick = Selector("Pick", cases=[["Weir.Town > Dam", "Lake.farm + Pump"], ["Gate.on and dam.Town > 0", "Weir"]],
                     otherwise="Share.Town - Weir.mill + High.time")
     pump, high = Switch("Pump", on_at=5, off_at=2), Peak("High")
+    chance, wet = RandomValue("Chance"), RainGenerator("Wet_days")
     for element in (rain, chart, total, dam, weir, pool, share, river, gate, curve, x, y, z, v, w, u,
-                    pick, pump, high):
+                    pick, pump, high, chance, wet):
         editing.add(graph, element)
+    for source in (chance, wet):
+        editing.link(graph, source.id, "value", total.id, total.growing_inputs()[-1])
     editing.link(graph, pool.id, "storage", pump.id, "level")
     editing.link(graph, weir.id, "Town", high.id, "input")
     editing.link(graph, pump.id, "on", high.id, "reset")
@@ -431,10 +437,46 @@ def change_levels(rng, graph, switch):
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
+def change_distribution(rng, graph, chance):
+    """Refused if the values that the new distribution takes make none. No distribution changes a link."""
+    links, formulas = all_links(graph), what_formulas_read(graph)
+    values = {"distribution": rng.choice(DISTRIBUTIONS), "drawn": rng.choice(["once", "step"])}
+    if rng.random() < 0.7:
+        values |= {"low": rng.randint(0, 3), "likely": rng.randint(0, 3), "high": rng.randint(0, 3),
+                   "mean": rng.randint(-1, 4), "lowest": rng.choice([None, None, 1, 2]),
+                   "highest": rng.choice([None, None, 1, 2]), "values": rng.choice(WEIGHTS)}
+    now  = chance.parameters() | values
+    kind = now["distribution"]
+    if kind in ("yes_no", "table"):
+        is_good = kind == "yes_no" or now["values"] == WEIGHTS[1]
+    else:
+        low, high = now["lowest"], now["highest"]
+        is_good = low is None or high is None or low < high
+        if kind in ("uniform", "triangular"):
+            first, last = now["low"], now["high"]
+            is_good &= first <= last and (kind == "uniform" or first <= now["likely"] <= last)
+            # A part of the distribution, or its only value, has to be within the limits
+            is_good &= (low is None or low < last or low == first == last)
+            is_good &= (high is None or high > first or high == first == last)
+        elif kind in ("lognormal", "exponential", "gamma"):
+            is_good &= now["mean"] > 0
+        elif kind in ("pearson3", "gumbel") and high is not None:
+            # One begins 2 standard deviations / skew below the mean, and the other hardly ever goes
+            # further down than this
+            is_good &= high > now["mean"] - (1 if kind == "pearson3" else 3)
+    try:
+        assert editing.set_parameters(graph, chance.id, values) == []
+        assert is_good, values
+    except editing.EditError:
+        assert not is_good, values
+        raise
+    assert all_links(graph) == links and what_formulas_read(graph) == formulas
+
+
 def random_edit(rng, graph):
     action = rng.choice(["add", "add", "delete", "rename", "set_formula", "set_formula",
                          "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units",
-                         "method", "reading", "levels"])
+                         "method", "reading", "levels", "distribution"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -502,6 +544,10 @@ def random_edit(rng, graph):
         switch = pick_element(rng, graph, Switch)
         if switch is not None:
             change_levels(rng, graph, switch)
+    elif action == "distribution":
+        chance = pick_element(rng, graph, RandomValue)
+        if chance is not None:
+            change_distribution(rng, graph, chance)
     elif action == "move":
         editing.move(graph, {element.id: (rng.uniform(0, 500), rng.uniform(0, 500))})
     else:   # clear a reservoir's curve, or give it one
@@ -595,12 +641,28 @@ def test_random_edits_reach_the_newest_elements(monkeypatch):
         monkeypatch.setattr(editing, edit.__name__, counted(edit))
     for seed in range(100):
         test_random_edits(seed)
-    assert min(reached[name] for name in ("formulas", "Selector", "Switch", "Peak")) > 5
+    assert min(reached[name] for name in (
+        "formulas", "Selector", "Switch", "Peak", "RandomValue", "RainGenerator")) > 5
     for seed in range(20):
         test_random_changes_of_outlets(seed)
     test_random_renames()
     assert min(reached[name] for name in (
         "rename", "rename removed a link", "set_parameters", "set_parameters removed a link")) > 20
+
+
+def test_random_changes_of_a_distribution():
+    """Each of them is reached, with values that it takes and with others that it refuses."""
+    rng, graph, seen = random.Random(1), model_with_outlets(), Counter()
+    chance = graph.get_element_by_name("Chance")
+    for _ in range(600):
+        try:
+            change_distribution(rng, graph, chance)
+        except editing.EditError:
+            seen["refused"] += 1
+            continue
+        seen[chance.distribution] += 1
+        check(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
+    assert min(seen[name] for name in ("refused", *DISTRIBUTIONS)) > 5
 
 
 @pytest.mark.parametrize("seed", range(100))
