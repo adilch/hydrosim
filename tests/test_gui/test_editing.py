@@ -3,10 +3,14 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox, QScrollArea
+from PyQt6.QtWidgets import (
+    QApplication, QLabel, QMessageBox, QPushButton, QScrollArea, QTableWidget,
+)
 
 from hydrosim.model import editing
-from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
+from hydrosim.model.elements import (
+    Constant, Expression, Splitter, TimeHistoryResult, WaterStore,
+)
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
@@ -738,6 +742,40 @@ def test_links_that_stay_give_no_message(window, boxes):
     edit(window, "BlueReservoir", lambda dialog: dialog._initial_volume_spin.stepUp())
     assert len(window._graph.connections) == 12
     assert boxes.shown == []
+    assert_in_step(window)
+
+
+def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
+    """
+    X reads the first outlet, by the name of the Splitter only. When that outlet is
+    removed, the message, the formula and the model check speak of the same input.
+    """
+    feed, weir = Constant("Feed", 100.0), Splitter("Weir", outlets=[["Town", 0.1], ["Farm", 0.2]])
+    show(window, feed, weir, Expression("X", "Weir * 2"), TimeHistoryResult("Chart"))
+    editing.link(window._graph, feed.id, "value", weir.id, "inflow")
+    editing.link(window._graph, element(window, "X").id, "value", element(window, "Chart").id, "series_1")
+    window._after_edit()
+    before = state(window)
+    assert sources(window, "X") == {"Weir": "Weir.Town"}
+
+    def remove(dialog):
+        dialog.findChild(QTableWidget).setCurrentCell(0, 0)
+        next(b for b in dialog.findChildren(QPushButton) if "Remove row" in b.text()).click()
+
+    boxes.replies = [QMessageBox.StandardButton.Ok] * 2
+    edit(window, "Weir", remove)
+    press(window, qtbot, Qt.Key.Key_F5)
+    (removed, links), (refused, problems) = boxes.shown
+    assert removed == "Links removed" and links.splitlines()[1:-1] == ["Weir.Town → X"]
+    assert element(window, "X").formula == "Weir.Town * 2" and sources(window, "X") == {}
+    assert refused == "Model has 1 error(s)"
+    assert problems == "  • 'X' has unconnected required input port 'Weir.Town'"
+    assert window._sim_thread is None
+    assert_in_step(window)
+
+    window._act_undo.trigger()      # one step for all of it
+    assert state(window) == before and element(window, "X").formula == "Weir * 2"
+    assert sources(window, "X") == {"Weir": "Weir.Town"}
     assert_in_step(window)
 
 

@@ -75,7 +75,8 @@ class Splitter(FieldElement):
     def _by_share(self, inflow: float) -> tuple[list[float], float]:
         """The parts, and what is left."""
         total = self._total()
-        if abs(total - 1) <= _ROUNDING:     # or a hair of the flow would remain, or be missing
+        # Or a hair of the flow would remain, or be missing. check() refuses a larger total.
+        if total >= 1 - _ROUNDING:
             return [inflow * share / total for _, share in self.outlets], 0.0
         parts = [inflow * share for _, share in self.outlets]
         return parts, inflow - sum(parts)

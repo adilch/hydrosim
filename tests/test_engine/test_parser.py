@@ -124,6 +124,34 @@ def test_valid_with_if():
     assert ExpressionParser.validate_syntax("if_(x > 0, x, 0.0)") == []
 
 
+# ── with_output ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("before, after", [
+    ("Weir", "Weir.Town"),
+    ("WEIR * 2 - weir", "WEIR.Town * 2 - weir.Town"),
+    ("max(Weir,Weir)/ Weir if t > Weir else -Weir**2",
+     "max(Weir.Town,Weir.Town)/ Weir.Town if t > Weir.Town else -Weir.Town**2"),
+    ("Weir + Weir.Town", "Weir.Town + Weir.Town"),
+    ("Weir .Farm + Weir. Farm + Weir . Farm + Weir + 1",
+     "Weir .Farm + Weir. Farm + Weir . Farm + Weir.Town + 1"),
+    ("(Weir).Farm + (Weir)", "(Weir).Farm + (Weir.Town)"),
+    ("Dam.Weir + Dam . weir + Weir", "Dam.Weir + Dam . weir + Weir.Town"),
+    ("Weirs + Old_Weir + Weir2 + _Weir + Weir", "Weirs + Old_Weir + Weir2 + _Weir + Weir.Town"),
+    ("(Weir\n + 2 *\r\n Weir\r + Weir)", "(Weir.Town\n + 2 *\r\n Weir.Town\r + Weir.Town)"),
+    ("Zufluß + Weir + Überlauf.Weir - Weir", "Zufluß + Weir.Town + Überlauf.Weir - Weir.Town"),
+    ("Rain * 2", "Rain * 2"),
+    ("", ""),
+    ("Weir +", "Weir +"),       # has no inputs either
+])
+def test_with_output(before, after):
+    assert ExpressionParser.with_output(before, "Weir", "Town") == after
+
+
+def test_with_output_leaves_the_words_of_formulas():
+    assert ExpressionParser.with_output("max(Max, t, T)", "Max", "Town") == "max(Max.Town, t, T)"
+    assert ExpressionParser.with_output("max(Max, t, T)", "T", "Town") == "max(Max, t, T.Town)"
+
+
 # ── extract_references ────────────────────────────────────────────────────────
 
 def test_extract_simple_names():

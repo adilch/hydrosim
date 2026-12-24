@@ -1,6 +1,7 @@
 """Changes to a model (hydrosim.model.editing)."""
 import pytest
 
+from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing
 from hydrosim.model.base import Connection, SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
@@ -13,6 +14,8 @@ from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
+from hydrosim.model.validator import ModelValidator
+from tests.helpers import run_settings
 from tests.test_elements.test_field_element import Dam, Sample
 from tests.test_model.test_examples import EXAMPLES
 
@@ -641,9 +644,117 @@ def test_a_damaged_table_can_be_repaired(damaged):
     assert dam.outlet_names() == ["City", "Farm"]
 
 
+# ── What a formula reads after a change of outlets ────────────────────────────
+
+TOWN_AND_FARM = [["Town", 0.1], ["Farm", 0.2]]
+FARM_AND_TOWN = [["Farm", 0.2], ["Town", 0.1]]
+OTHER_TOWN    = [["Mill", 0.3], ["Town", 0.2]]      # Town is gone, and Farm is called Town
+
+OPEN_TOWN = ["'X' has unconnected required input port 'Weir.Town'"]
+
+
+def weir_model(formula, outlets=TOWN_AND_FARM):
+    """Weir divides a flow of 100. X has the formula, and a chart shows it."""
+    g, weir, x = ModelGraph(), Splitter("Weir", outlets=outlets), Expression("X", formula)
+    feed, chart = Constant("Feed", 100.0), TimeHistoryResult("Chart")
+    for element in (feed, weir, x, chart):
+        editing.add(g, element)
+    editing.link(g, feed.id, "value", weir.id, "inflow")
+    editing.link(g, x.id, "value", chart.id, "series_1")
+    return g, weir, x
+
+
+def result(g, x):
+    """What a run gives for x, or what the model check has against a run."""
+    problems = [error.message for error in ModelValidator(g).validate_all()]
+    return problems or SimulationRunner(g, run_settings(1)).run().get_series(x.id, "value")[0]
+
+
+@pytest.mark.parametrize("formula, before, after, new_formula, removed, expected", [
+    # The first outlet is gone, and another one is the first
+    ("Weir", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Town", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    # It is only in another place
+    ("Weir", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town", [], 10),
+    ("Weir.Town", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town", [], 10),
+    ("weir * 2", TOWN_AND_FARM, [["Mill", 0.3], *TOWN_AND_FARM], "weir.Town * 2", [], 20),
+    # There was none
+    ("Weir", [], TOWN_AND_FARM, "Weir.remainder", [], pytest.approx(70)),
+    # It is still the first
+    ("Weir", TOWN_AND_FARM, [["City", 0.1], ["Farm", 0.2]], "Weir", [], 10),
+    ("Weir", TOWN_AND_FARM, [["Town", 0.4]], "Weir", [], 40),
+    ("Weir + Weir.Farm", TOWN_AND_FARM, [["City", 0.1], ["Mill", 0.2]], "Weir + Weir.Mill", [], 30),
+    # Both names, which become one input
+    ("Weir + Weir.Town", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir.Town + Weir", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir + Weir.Town", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town + Weir.Town",
+     ["Weir.Town → X"], OPEN_TOWN),
+    # The outlet that is gone and the one that has its name now would become one input
+    ("Weir.Town + Weir.Farm", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X", "Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm + Weir", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X", "Weir.Town → X"], OPEN_TOWN),
+])
+def test_a_formula_keeps_reading_the_same_outlet_or_none(
+        formula, before, after, new_formula, removed, expected):
+    g, weir, x = weir_model(formula, before)
+    assert set(inputs(g, x)) == set(x.input_ports)
+    assert sorted(editing.set_parameters(g, weir.id, {"outlets": after})) == removed
+    assert x.formula == new_formula
+    assert result(g, x) == expected
+    assert len(g.get_connections_to(x.id)) == (0 if removed else len(x.input_ports))
+
+
+def test_an_open_input_takes_part_in_the_next_edit():
+    g, weir, x = weir_model("Weir")
+    editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]})
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == "Weir.Town" and result(g, x) == 10
+
+
+@pytest.mark.parametrize("formula, port, source, new_formula, expected", [
+    ("Weir", "Weir", ("Weir", "Farm"), "Weir.Town", 20),
+    ("Weir", "Weir", ("Feed", "value"), "Weir.Town", 100),
+    # As one input they could not both keep their link, so they stay two
+    ("Weir + Weir.Town", "Weir.Town", ("Weir", "Farm"), "Weir + Weir.Town", 30),
+    ("Weir + Weir.Town", "Weir", ("Feed", "value"), "Weir + Weir.Town", 110),
+])
+def test_links_by_hand_give_the_same_after_another_order(formula, port, source, new_formula, expected):
+    g, weir, x = weir_model(formula)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == port])
+    name, output = source
+    editing.link(g, by_name(g, name).id, output, x.id, port)
+    assert result(g, x) == expected
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+def test_an_outlet_that_no_formula_can_name():
+    """Only a damaged file has one. The bare name stays, and is not linked to another outlet."""
+    g, weir, x = weir_model("Weir", [["a b", 0.1], ["Farm", 0.2]])
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.a b → X"]
+    assert x.formula == "Weir"
+    assert result(g, x) == ["'X' has unconnected required input port 'Weir'"]
+
+
 # ── Outputs that come and go ──────────────────────────────────────────────────
 
 BLUE_MOUNTAINS = next(p for p in EXAMPLES if p.stem.startswith("BlueMountains"))
+
+
+def test_an_input_that_lost_its_link_stays_open():
+    """It was linked by hand to an output that is gone, not to the one that it names."""
+    g, x = ModelGraph(), Expression("X", "R + R.volume")
+    reservoir = Reservoir("R", bathymetry=[[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]])
+    for element in (reservoir, x):
+        editing.add(g, element)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == "R"])
+    editing.link(g, reservoir.id, "area", x.id, "R")
+    reservoir.bathymetry = []
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id) == ["R.area → X"]
+    assert inputs(g, x) == {"R.volume": ("R", "volume")}
 
 
 def test_clearing_the_curve(tmp_path):

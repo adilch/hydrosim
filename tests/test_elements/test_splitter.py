@@ -32,10 +32,12 @@ THIRDS = [["A", 1 / 3], ["B", 1 / 3], ["C", 1 / 3]]
 TENTHS = [[f"T{n}", 0.1] for n in range(10)]        # 0.9999999999999999
 OVER   = [["A", 0.7], ["B", 0.2], ["C", 0.1 + 1e-12]]
 TYPED  = [["A", 0.3333333333], ["B", 0.3333333333], ["C", 0.3333333333]]
+MOST   = [["A", 0.5], ["B", 0.500000001]]           # as far above 1 as is accepted
 
 
 @pytest.mark.parametrize("mode, outlets", [
-    ("share", THIRDS), ("share", TENTHS), ("share", OVER), ("share", TYPED), ("share", [["A", 1]]),
+    ("share", THIRDS), ("share", TENTHS), ("share", OVER), ("share", TYPED),
+    ("share", MOST), ("share", [["A", 1]]),
     ("share", [["A", 0]]), ("share", [["A", 0.15], ["B", 0.35], ["C", 0.123]]),
     ("amount", [["A", 0.1], ["B", 0.2], ["C", 7]]), ("amount", [["A", 0]]),
 ])
@@ -49,7 +51,7 @@ def test_no_water_is_made_or_lost(mode, outlets, dt):
         assert all(part * flow >= 0 for part in parts)      # never against the inflow
 
 
-@pytest.mark.parametrize("outlets", [THIRDS, TENTHS, OVER, TYPED, [["A", 1]]])
+@pytest.mark.parametrize("outlets", [THIRDS, TENTHS, OVER, TYPED, MOST, [["A", 1]]])
 def test_nothing_remains_of_whole_shares(outlets):
     splitter = Splitter("Weir", outlets=outlets)
     assert splitter.validate() == []

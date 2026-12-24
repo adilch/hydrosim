@@ -174,6 +174,29 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
         return None, [f"Syntax error: {exc}"]
 
 
+def _reference_nodes(formula: str) -> list[ast.Name | ast.Attribute]:
+    """Where a formula names an element, "A" or "S.overflow". Empty if it cannot be read."""
+    if not formula.strip():
+        return []
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+
+    found: list[ast.Name | ast.Attribute] = []
+    stack: list[ast.AST] = [tree]   # no recursion: a long sum is very deep
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            found.append(node)      # and not the Name in it
+        elif isinstance(node, ast.Name):
+            if node.id not in _RESERVED:
+                found.append(node)
+        else:
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    return found
+
+
 # ── ExpressionParser ──────────────────────────────────────────────────────────
 
 class ExpressionParser:
@@ -247,25 +270,26 @@ class ExpressionParser:
         Simple: "A + B" → ["A", "B"]
         Dot notation: "Store.storage * 0.01" → ["Store.storage"]
         """
-        if not formula.strip():
-            return []
-        try:
-            tree = ast.parse(formula, mode="eval")
-        except (SyntaxError, ValueError, RecursionError, MemoryError):
-            return []
+        names = (node.id if isinstance(node, ast.Name) else f"{node.value.id}.{node.attr}"
+                 for node in _reference_nodes(formula))
+        return list(dict.fromkeys(names))       # without doubles
 
-        refs: dict[str, None] = {}      # ordered, without doubles
-        stack: list[ast.AST] = [tree]   # no recursion: a long sum is very deep
-        while stack:
-            node = stack.pop()
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                refs[f"{node.value.id}.{node.attr}"] = None   # not the base Name
-            elif isinstance(node, ast.Name):
-                if node.id not in _RESERVED:
-                    refs[node.id] = None
-            else:
-                stack.extend(reversed(list(ast.iter_child_nodes(node))))
-        return list(refs)
+    @staticmethod
+    def with_output(formula: str, name: str, output: str) -> str:
+        """
+        The formula with "Weir.Town" wherever it says only "Weir", in any spelling of its
+        case. All else stays as it was typed.
+        """
+        ends = [(node.end_lineno, node.end_col_offset) for node in _reference_nodes(formula)
+                if isinstance(node, ast.Name) and node.id.lower() == name.lower()]
+        if not ends:
+            return formula
+        text  = formula.encode()                # Python counts the columns in bytes
+        lines = [0, *(end.end() for end in re.finditer(rb"\r\n?|\n", text))]
+        for line, column in sorted(ends, reverse=True):
+            end  = lines[line - 1] + column
+            text = text[:end] + f".{output}".encode() + text[end:]
+        return text.decode()
 
     @staticmethod
     def suggest_correction(unknown_name: str, known_names: list[str]) -> str | None:

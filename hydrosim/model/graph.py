@@ -26,6 +26,22 @@ _NAME_IN_FORMULA = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
 _OUTPUT_IN_FORMULA = re.compile(r"(?<![\w.])([A-Za-z_]\w*)(\s*\.\s*)([A-Za-z_]\w*)")
 
 
+def with_new_ports(element_name: str, new_names: Mapping[str, str]) -> Callable[[str], str]:
+    """
+    A function that gives a formula, or the name of an input, with the new names of the
+    outputs of an element, as {old: new}: "Dam.Town" becomes "Dam.City".
+    """
+    in_any_case = {old.lower(): new for old, new in new_names.items()}
+
+    def replace(match: re.Match) -> str:
+        name, dot, output = match.groups()
+        if name.lower() != element_name.lower():
+            return match.group()
+        return name + dot + in_any_case.get(output.lower(), output)
+
+    return lambda text: _OUTPUT_IN_FORMULA.sub(replace, text)
+
+
 class ModelGraph:
     """
     Single source of truth for the model structure.
@@ -118,7 +134,7 @@ class ModelGraph:
             is_element = match.string[match.end():].lstrip().startswith(".")
             return word if word in _RESERVED and not is_element else new_name
 
-        self._replace_in_formulas(_NAME_IN_FORMULA, replace)
+        self._replace_in_formulas(lambda text: _NAME_IN_FORMULA.sub(replace, text))
 
     def rename_ports(self, element_id: str, new_names: Mapping[str, str]) -> None:
         """
@@ -133,16 +149,17 @@ class ModelGraph:
         for link in self.get_connections_to(element_id):
             link.to_port_name = new_names.get(link.to_port_name, link.to_port_name)
 
-        element_name = self._elements[element_id].name.lower()
-        in_any_case  = {old.lower(): new for old, new in new_names.items()}
+        self._replace_in_formulas(with_new_ports(self._elements[element_id].name, new_names))
 
-        def replace(match: re.Match) -> str:
-            name, dot, output = match.groups()
-            if name.lower() != element_name:
-                return match.group()
-            return name + dot + in_any_case.get(output.lower(), output)
-
-        self._replace_in_formulas(_OUTPUT_IN_FORMULA, replace)
+    def write_main_output(self, element_id: str, output: str) -> None:
+        """
+        Write "Weir.Town" wherever a formula says only "Weir". To call with the output
+        that the name alone stands for, before it stands for another one.
+        """
+        from hydrosim.engine.parser import ExpressionParser
+        name = self._elements[element_id].name
+        self._replace_in_formulas(
+            lambda text: ExpressionParser.with_output(text, name, output), keep_links=True)
 
     @property
     def elements(self) -> dict[str, ElementBase]:
@@ -378,25 +395,31 @@ class ModelGraph:
         element.set_input_count(min(count, element.GROWING_INPUT[1]))
 
     def _replace_in_formulas(
-        self, pattern: re.Pattern, replace: Callable[[re.Match], str]
+        self, replace: Callable[[str], str], keep_links: bool = False
     ) -> None:
         """
-        Replace what the pattern finds in every formula, and in the input names of the
-        links into it. Two spellings of a name become one input, which keeps the first
-        of their links.
+        Put every formula, and the input names of the links into it, through replace().
+        Two spellings of a name become one input, which keeps the first of their links.
+        With keep_links, a formula stays as it is if such links come from different
+        outputs, as links by hand can.
         """
         from hydrosim.model.elements.expression import Expression
         for expression in self._elements.values():
             if not isinstance(expression, Expression) or not expression.formula:
                 continue
-            formula = pattern.sub(replace, expression.formula)
+            formula = replace(expression.formula)
             if formula == expression.formula:
+                continue
+            links = self.get_connections_to(expression.id)
+            sources = {(replace(c.to_port_name), c.from_element_id, c.from_port_name)
+                       for c in links}
+            if keep_links and len(sources) > len({name for name, *_ in sources}):
                 continue
             expression.set_formula(formula)
 
             taken: set[str] = set()
-            for link in self.get_connections_to(expression.id):
-                link.to_port_name = pattern.sub(replace, link.to_port_name)
+            for link in links:
+                link.to_port_name = replace(link.to_port_name)
                 if link.to_port_name in taken:
                     self.remove_connection(link.id)
                 taken.add(link.to_port_name)
