@@ -274,7 +274,7 @@ class ExpressionDialog(BaseElementDialog):
         # Neither can be refused any more, so OK changes everything or nothing.
         if self._formula() != self._old_formula:
             editing.set_formula(self.graph, self.element.id, self._formula())
-        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description  = self._desc_field.text().strip()
         self.element.output_units = self._units_field.text().strip() or "-"
         self.element._define_ports()   # ports repeat the units

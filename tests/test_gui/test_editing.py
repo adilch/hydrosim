@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.model import editing
 from hydrosim.model.elements import (
-    Constant, Expression, Reservoir, Splitter, TimeHistoryResult, WaterStore,
+    Constant, Expression, Lag, Reservoir, Splitter, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
@@ -478,6 +478,41 @@ def test_removed_links_and_formulas_left_alone_are_told_in_one_box(window, boxes
         "These links used inputs or outputs that no longer exist:", "Dam.level → Level", "Undo brings them back.", "",
         "The formulas of these elements still say \"Lake\":", "Bad",
         "They cannot be read, or would have more than 10000 characters with the new name. Change them by hand."]
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: Constant("Rain"), lambda: Expression("Rain", "1 + 1"), lambda: TimeSeries("Rain", data=[[0, 1]]),
+    lambda: WaterStore("Rain"), lambda: Reservoir("Rain"), lambda: Lag("Rain"), lambda: TimeHistoryResult("Rain"),
+], ids=["constant", "expression", "time series", "store", "reservoir", "fields", "chart"])
+def test_every_dialog_tells_which_links_a_rename_removed(window, qtbot, boxes, make):
+    """Rain and rain become one input, and it cannot keep both of their links."""
+    show(window, make(), Constant("Snow"), Constant("Hail"), Expression("Total", "Rain + rain"))
+    graph = window._graph
+    editing.delete(graph, [], graph.connections)
+    for source, port in (("Hail", "Rain"), ("Snow", "rain")):
+        editing.link(graph, element(window, source).id, "value", element(window, "Total").id, port)
+    window._after_edit()
+    before = state(window)
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    assert boxes.shown == [("Links removed", (
+        "These links used inputs or outputs that no longer exist:\nHail.value → Total\nSnow.value → Total\n"
+        "Undo brings them back."))]
+    assert element(window, "Total").formula == "Wet + Wet" and sources(window, "Total") == {}
+    assert_in_step(window)
+    window._act_undo.trigger()
+    assert state(window) == before
+
+
+def test_a_healthy_formula_is_not_listed_after_a_rename(window, boxes):
+    """Rain gets a new name. The formula of the element rain has nothing to do with it."""
+    show(window, Constant("Rain"))
+    for other in (Constant("rain"), Expression("Good", "rain * 2")):
+        window._graph.add_element(other)
+    window._after_edit()
+    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    assert boxes.shown == [] and element(window, "Good").formula == "rain * 2"
     assert_in_step(window)
 
 

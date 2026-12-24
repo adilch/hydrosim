@@ -161,7 +161,7 @@ class TimeHistoryDialog(BaseElementDialog):
         # or there would be a step to undo that nobody made.
         if (name, title) != (self.element.name, self.element.title or self.element.name):
             self.element.title    = title
-        editing.rename(self.graph, self.element.id, name)
+        self.removed_links += editing.rename(self.graph, self.element.id, name)
         self.element.description  = self._desc_field.text().strip()
         self.element.y_axis_label = self._ylabel_field.text().strip()
         self.element.y_axis_units = self._yunits_field.text().strip() or "-"

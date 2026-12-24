@@ -279,26 +279,31 @@ def check_outlets(graph, element, old_table, new_table, rows, links, formulas, r
                             for source, output, target in lost}
 
 
-def check_rename(graph, element, formulas):
+def check_rename(graph, element, formulas, removed):
     """
     An input of a formula keeps its link, and one that was open stays open, unless it named
-    nothing before and waited for the new name.
+    nothing before and waited for the new name. Links are removed only from inputs that are
+    one now, "Rain + rain", and did not read the same. All of them are reported.
     """
-    reads_now = what_formulas_read(graph)
+    reads_now, lost = what_formulas_read(graph), set()
     for x_id, old in formulas.items():
         new = reads_now[x_id]
         assert len(new) == len(old)
         for name, now, stands_for in set(new):
-            # "Rain + rain" can become one input, which has the link of one of them
             of_input = {(link, source) for (_, link, (source, _)), (new_name, *_) in zip(old, new)
                         if new_name == name}
             linked = {link for link, _ in of_input if link}
-            if linked:
-                assert now in linked
+            if linked and len({link or stands_for for link, _ in of_input}) == 1:
+                assert {now} == linked
+            elif linked:
+                assert now is None
+                lost |= {f"{graph.get_element(source).name}.{output} → {graph.get_element(x_id).name}"
+                         for source, output in linked}
             elif {source for _, source in of_input} == {None} and stands_for[1] is not None:
                 assert now == (None if graph.would_loop(element.id, x_id) else stands_for)
             else:
                 assert now is None
+    assert set(removed) == lost
 
 
 def random_outlets(rng, graph, element):
@@ -378,8 +383,8 @@ def random_edit(rng, graph):
             editing.delete(graph, [element.id])
     elif action == "rename":
         formulas = what_formulas_read(graph)
-        editing.rename(graph, element.id, pick_name(rng, graph))
-        check_rename(graph, element, formulas)
+        removed = editing.rename(graph, element.id, pick_name(rng, graph))
+        check_rename(graph, element, formulas, removed)
     elif action == "set_formula":
         expression = pick_element(rng, graph, Expression)
         if expression is not None:
@@ -509,9 +514,12 @@ def test_random_changes_of_outlets(seed):
 
 
 def test_random_renames():
-    """Formulas with inputs that are open, some of which wait for a name that nothing has yet."""
-    stays_open = is_linked = 0
-    for seed in range(100):
+    """
+    Formulas with inputs that are open, some of which wait for a name that nothing has yet,
+    or linked by hand to something else than they name.
+    """
+    stays_open = is_linked = is_removed = 0
+    for seed in range(200):
         rng = random.Random(seed)
         graph = model_with_outlets()
         formulas = [el for el in graph.elements.values() if isinstance(el, Expression)]
@@ -519,17 +527,26 @@ def test_random_renames():
             element, new_name = pick_element(rng, graph), rng.choice(["Rain", "rain", "Wet", "Weir", "Dam", "A"])
             names = [el.name for el in graph.elements.values()] + [element.name.lower(), "wet", "Weir", "Dam"]
             names += [new_name, f"{element.name}.Town", f"{new_name}.Town"]
+            by_hand = rng.random() < 0.5
+            if by_hand:
+                names = [rng.choice(names), element.name, element.name.lower(), new_name]
             terms = " + ".join(written(rng, name) for name in rng.sample(names, 4))
+            x = rng.choice(formulas)
             try:
-                editing.set_formula(graph, rng.choice(formulas).id, terms)
+                editing.set_formula(graph, x.id, terms)
                 unlink_formulas(rng, graph)
+                linked = {c.to_port_name for c in graph.get_connections_to(x.id)}
+                for port in x.input_ports:
+                    if by_hand and port not in linked and rng.random() < 0.6:
+                        editing.link(graph, pick_element(rng, graph, Schedule).id, "on", x.id, port)
                 before, count = what_formulas_read(graph), len(graph.connections)
-                editing.rename(graph, element.id, new_name)
+                removed = editing.rename(graph, element.id, new_name)
             except editing.EditError:
                 continue
-            check_rename(graph, element, before)
+            check_rename(graph, element, before, removed)
             check(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
             is_linked  += len(graph.connections) > count
+            is_removed += bool(removed)
             stays_open += any(link is None and source == element.id
                               for reads in before.values() for _, link, (source, _) in reads)
-    assert stays_open > 20 and is_linked > 20
+    assert stays_open > 20 and is_linked > 20 and is_removed > 20

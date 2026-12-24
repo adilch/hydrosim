@@ -51,11 +51,17 @@ def free_name(graph: ModelGraph, base: str) -> str:
     return next(name for name in names if name.lower() not in taken)
 
 
-def rename(graph: ModelGraph, element_id: str, new_name: str) -> None:
+def rename(graph: ModelGraph, element_id: str, new_name: str) -> list[str]:
     """
     Rename an element, also in the formulas that use it, and link it to those that use
     the new name already, which nothing had. An open input that named the element before
     stays open. See formulas_left_alone() for the formulas that it cannot change.
+
+    Two inputs of a formula can get the same name, and are one input then: "Rain + rain".
+    If they do not read the same, it is not linked to either. An open input counts as
+    reading what it names.
+
+    Returns the links that were removed, worded as in refresh_links().
     Raises EditError, and changes nothing, for a bad name.
     """
     problem = name_problem(graph, new_name, element_id)
@@ -63,33 +69,50 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> None:
         raise EditError(problem)
     element = graph.get_element(element_id)
     if new_name == element.name:
-        return
+        return []
 
+    is_new = graph.get_element_by_name(new_name) is None   # or it is the old name in another case
+    new_reference = graph.with_new_name(element_id, new_name)
+    lost: list[Connection] = []
     waiting = []
-    if graph.get_element_by_name(new_name) is None:   # or it is the old name in another case
-        new_reference = graph.with_new_name(element_id, new_name)
-        for expression in _expressions(graph):
-            # An input that named the element can get the same name, and is one with it then
-            after = [new_reference(name) for name in expression.input_ports]
-            waiting += [(expression, name) for name in expression.input_ports
-                        if name.partition(".")[0].lower() == new_name.lower()
-                        and after.count(name) == 1]
+    for expression in _expressions(graph):
+        links = {c.to_port_name: c for c in graph.get_connections_to(expression.id)}
+        old_names: dict[str, list[str]] = {}
+        for name, new in graph.new_inputs(expression, new_reference).items():
+            old_names.setdefault(new, []).append(name)
+        for new, names in old_names.items():
+            if len(names) > 1:
+                named  = (element_id, _output(element, new.partition(".")[2]))
+                linked = [links[name] for name in names if name in links]
+                reads  = {(c.from_element_id, c.from_port_name) for c in linked}
+                if len(linked) < len(names):
+                    reads.add(named)
+                if len(reads) > 1:
+                    lost += linked
+            elif is_new and names[0].partition(".")[0].lower() == new_name.lower():
+                waiting.append((expression, new))
+
+    for conn in lost:
+        graph.remove_connection(conn.id)
     graph.rename_element(element_id, new_name)
     for expression, name in waiting:
         _link_input(graph, expression, name)
+    return [_describe_link(graph, conn) for conn in lost]
 
 
 def formulas_left_alone(graph: ModelGraph, name: str) -> list[str]:
     """
     The names of the Expressions with a formula that still holds this name, which rename()
     has taken from an element. Either the formula cannot be used, and nobody can say what the
-    word is there, or it would be too long with the new name.
+    word is there, or it would be too long with the new name. If another element still has
+    this name in another case, only the same spelling means the one that was renamed.
     """
-    word = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+    is_gone = graph.get_element_by_name(name) is None
+    word = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE if is_gone else 0)
 
     def names_it(formula: str) -> bool:
         references = ExpressionParser.extract_references(formula)
-        return any(ref.partition(".")[0].lower() == name.lower() for ref in references)
+        return any(word.fullmatch(ref.partition(".")[0]) for ref in references)
 
     return [expression.name for expression in _expressions(graph)
             if word.search(expression.formula)
@@ -239,12 +262,7 @@ def named_output(
     """
     name, _, port = reference.partition(".")
     element = graph.get_element_by_name(name)
-    if element is None:
-        return None, None
-    if not port:
-        return element, main_output(element)
-    outputs = {output.lower(): output for output in element.output_ports}
-    return element, outputs.get(port.lower())
+    return (None, None) if element is None else (element, _output(element, port))
 
 
 def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
@@ -347,13 +365,25 @@ def _expressions(graph: ModelGraph) -> list[Expression]:
     return [el for el in graph.elements.values() if isinstance(el, Expression)]
 
 
-def _remove_link(graph: ModelGraph, conn: Connection) -> str:
-    """Remove a link, and describe it for the user."""
+def _output(element: ElementBase, port: str) -> str | None:
+    """The output that `port` means in any spelling of its case, or the main one for ""."""
+    if not port:
+        return main_output(element)
+    outputs = {output.lower(): output for output in element.output_ports}
+    return outputs.get(port.lower())
+
+
+def _describe_link(graph: ModelGraph, conn: Connection) -> str:
+    """A link in words for the user. It need not be in the model any more."""
     source = graph.get_element(conn.from_element_id)
     target = graph.get_element(conn.to_element_id)
-    text = f"{source.name}.{conn.from_port_name} → {target.name}"
+    return f"{source.name}.{conn.from_port_name} → {target.name}"
+
+
+def _remove_link(graph: ModelGraph, conn: Connection) -> str:
+    """Remove a link, and describe it for the user."""
     graph.remove_connection(conn.id)
-    return text
+    return _describe_link(graph, conn)
 
 
 def _outlet_table(element: FieldElement) -> list:

@@ -142,6 +142,16 @@ class ModelGraph:
 
         return new_reference
 
+    @staticmethod
+    def new_inputs(element: ElementBase, new_name: Callable[[str], str]) -> dict[str, str]:
+        """
+        The names that the inputs of a formula get if they go through new_name(), as
+        {old: new}. They stay as they are if the formula would be too long.
+        """
+        from hydrosim.engine.parser import ExpressionParser
+        is_changed = ExpressionParser.with_references(element.formula, new_name) != element.formula
+        return {port: new_name(port) if is_changed else port for port in element.input_ports}
+
     def rename_ports(self, element_id: str, new_names: Mapping[str, str]) -> None:
         """
         Give inputs and outputs of an element new names, as {old: new}, in its links and in
@@ -413,7 +423,8 @@ class ModelGraph:
         """
         Put the names of the inputs of every formula through new_name(), in its text and
         in the links into it, such as "Weir" or "Weir.Town". The parser finds them.
-        Two spellings of a name become one input, which keeps the first of their links.
+        Two spellings of a name become one input, which keeps the first of their links. (The
+        functions in editing.py remove them before if they do not read the same.)
         If `named` gives the output that they all stand for, as (element id, output), a
         formula stays as it is if they do not read the same: links by hand can come from
         another output. An open input counts as reading the one that it names.

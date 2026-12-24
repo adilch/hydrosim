@@ -10,15 +10,12 @@ from hydrosim.model.base import (
     ERR_EMPTY_TIMESERIES,
     ERR_INVALID_PARAMETER,
     InterpolationType,
+    POINT_TOLERANCE,
     RunInfo,
     SimState,
     TimeSeriesType,
     ValidationError,
 )
-
-# A step that begins with a point can be so many days before it: by a hair, as steps are
-# rounded, or by half of the sixth decimal, the last one that exported results have
-_HAIR = 1e-6
 
 
 class TimeSeries(ElementBase):
@@ -120,7 +117,7 @@ class TimeSeries(ElementBase):
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
-        self._interpolator = (lambda t: read(t + _HAIR + typed_late)) if is_stepped else read
+        self._interpolator = (lambda t: read(t + POINT_TOLERANCE + typed_late)) if is_stepped else read
         self._prepared = True
 
     def prepare_run(self, run: RunInfo) -> None:

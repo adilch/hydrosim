@@ -201,7 +201,7 @@ class WaterStoreDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description     = self._desc_field.text().strip()
         self.element.units           = self._units_field.text().strip() or "m3"
         self.element.initial_storage = self._initial_spin.number()

@@ -253,9 +253,9 @@ class FieldDialog(BaseElementDialog):
         return [problem for problem in problems if problem]
 
     def apply_changes(self) -> None:
-        editing.rename(self.graph, self.element.id, self._name)
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name)
         editing.describe(self.graph, self.element.id, self._description)
-        self.removed_links = editing.set_parameters(
+        self.removed_links += editing.set_parameters(
             self.graph, self.element.id, self._form.values(), self._form.outlet_rows())
 
 

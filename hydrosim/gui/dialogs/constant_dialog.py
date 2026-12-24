@@ -90,7 +90,7 @@ class ConstantDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description = self._desc_field.text().strip()
         self.element.value       = self._value_spin.number()
         self.element.units       = self._units_field.text().strip() or "-"

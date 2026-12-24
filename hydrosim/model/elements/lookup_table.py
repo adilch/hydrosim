@@ -8,6 +8,7 @@ from dataclasses import replace
 
 from hydrosim.model.base import (
     ERR_INVALID_PARAMETER,
+    POINT_TOLERANCE,
     ElementCategory,
     RunInfo,
     SimState,
@@ -22,9 +23,6 @@ _VALUE   = Field("value", "Value", "number", 0)
 
 # The last number that a table by the calendar can be read at. The first is 1.
 _LAST = {"month": 12, "day_of_year": 366}
-
-# Steps that add up to the day of a point can end so many days below it
-_HAIR = 1e-9
 
 
 class LookupTable(FieldElement):
@@ -101,7 +99,7 @@ class LookupTable(FieldElement):
         return f"{count} {'point' if count == 1 else 'points'}{how.get(str(self.read_with), '')}"
 
     def initialise(self, state: SimState) -> None:
-        ahead = 0.0 if self.between == "line" else _HAIR + state.run.settings.typed_late
+        ahead = 0.0 if self.between == "line" else POINT_TOLERANCE + state.run.settings.typed_late
         state.memory[self.id] = _Curve(self.points, self.between == "line", self._continues(), ahead)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:

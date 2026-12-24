@@ -123,6 +123,22 @@ def test_a_step_on_a_point_reads_that_point(dt, apart):
     assert value == [step - step % apart for step in range(steps)]
 
 
+@pytest.mark.parametrize("dt", [1 / 24, 1 / 7, 1 / 3])
+def test_a_table_with_times_of_six_decimals(dt):
+    """Such as exported results: the point of step 1 is at 0.041667, a hair after 1/24."""
+    steps  = 8_760
+    points = [[round(step * dt, 6), step] for step in range(steps)]
+    table  = LookupTable("Rule", read_with="elapsed", between="previous", points=points)
+    assert run_element(table, {}, dt, steps=steps)["value"] == list(range(steps))
+
+
+def test_only_a_time_is_read_with_a_tolerance():
+    """A linked value just below a point is below it, and a line has no jump."""
+    assert read(LookupTable("Curve", points=T, between="previous"), 10 - 5e-7) == [0]
+    line = LookupTable("Fill", read_with="elapsed", points=[[0, 0], [1, 1e6]])
+    assert run_element(line, {}, 0.5, steps=2) == {"value": [0, 500_000]}
+
+
 def test_a_pattern_is_not_joined_at_the_end_of_the_year():
     table = LookupTable("Pattern", read_with="month", points=[[1, 10], [4, 40], [7, 70], [10, 100]])
     value = run_element(table, {}, start_date=date(2021, 1, 1), steps=365)["value"]

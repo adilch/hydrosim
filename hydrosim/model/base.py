@@ -71,6 +71,11 @@ class Connection:
             self.id = str(uuid.uuid4())
 
 
+# A step that begins with a point of data can be so many days before it: by a hair, as steps
+# are rounded, or by half of the sixth decimal, the last one that exported results have
+POINT_TOLERANCE = 1e-6
+
+
 def exact_time(days: float) -> float:
     """
     The time that a rounded one stands for. No decimals say an hour or a seventh of a day:

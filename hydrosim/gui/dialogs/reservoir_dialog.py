@@ -382,7 +382,7 @@ class ReservoirDialog(BaseElementDialog):
 
     def apply_changes(self) -> None:
         outputs_before = list(self.element.output_ports)
-        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description    = self._desc_field.text().strip()
         self.element.volume_units   = self._vol_units.currentText()
         self.element.flow_units     = self._flow_units.currentText()
@@ -398,5 +398,5 @@ class ReservoirDialog(BaseElementDialog):
         # Rebuild dynamic ports (level, area) based on new data
         self.element._define_ports()   # ports repeat the units
         self.element.rebuild_output_ports()
-        self.removed_links = editing.refresh_links(
+        self.removed_links += editing.refresh_links(
             self.graph, self.element.id, outputs_before)

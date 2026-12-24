@@ -119,6 +119,42 @@ def test_rename_merges_two_spellings():
     assert g.get_execution_order()[-1] is x
 
 
+@pytest.mark.parametrize("formula, by_hand, new, left, removed", [
+    # In both spellings it is Rain, but one of the two reads something else
+    ("Rain + rain", {"rain": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("rain + Rain", {"rain": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("Rain + rain", {"rain": "Max"}, "RAIN", {}, ["RAIN.value → X", "Max.value → X"]),
+    ("Rain + rain", {"Rain": None, "rain": "Max"}, "Wet", {}, ["Max.value → X"]),
+    ("Rain + rain", {"Rain": "Rainfall", "rain": "Max"}, "Wet", {}, ["Max.value → X", "Rainfall.value → X"]),
+    # So does the input that had the new name already
+    ("Rain + Wet", {"Wet": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("Rain + Wet", {"Rain": None, "Wet": "Max"}, "Wet", {}, ["Max.value → X"]),
+    ("Rain + Wet", {"Rain": "Max"}, "Wet", {}, ["Max.value → X"]),
+    # They read the same, and one link is for both
+    ("Rain + rain", {"Rain": "Max", "rain": "Max"}, "Wet", {"Wet": ("Max", "value")}, []),
+    ("Rain + Wet", {"Wet": "Rain"}, "Wet", {"Wet": ("Wet", "value")}, []),
+    ("Rain + rain", {"rain": None}, "Wet", {"Wet": ("Wet", "value")}, []),
+    # They stay two
+    ("Rain + S.overflow", {"Rain": "Max"}, "Wet", {"Wet": ("Max", "value"), "S.overflow": ("S", "overflow")}, []),
+])
+def test_rename_of_inputs_that_become_one_but_read_two_outputs(formula, by_hand, new, left, removed):
+    """No formula reads another value than before without a word."""
+    g, x = model(X=formula)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name in by_hand])
+    for port, source in by_hand.items():
+        if source:
+            editing.link(g, by_name(g, source).id, "value", x.id, port)
+    assert sorted(editing.rename(g, by_name(g, "Rain").id, new)) == sorted(removed)
+    assert inputs(g, x) == left and list(x.input_ports)[0] == new
+    assert reopened(g) == state(g)
+
+
+def test_rename_returns_no_links_if_none_is_removed():
+    g, x = model(X="Rain * 2")
+    rain = by_name(g, "Rain").id
+    assert editing.rename(g, rain, "Rain") == editing.rename(g, rain, "RAIN") == editing.rename(g, rain, "Wet") == []
+
+
 @pytest.mark.parametrize("old, new, before, after", [
     ("Rain", "Wet", "Rain * 2", "Wet * 2"),
     ("Rain", "RAIN", "rain * 2 + Rain.value", "RAIN * 2 + RAIN.value"),
@@ -225,6 +261,27 @@ def test_a_formula_that_a_new_name_would_make_too_long(new_name, is_left):
     if is_left:
         assert before == dict.fromkeys(("Rain", "RAIN"), ("Rain", "value"))
         assert inputs(g, x) == dict.fromkeys(("Rain", "RAIN"), (new_name, "value"))
+
+
+def test_formulas_that_name_another_element_are_not_left_alone():
+    """A file that was changed by hand can have Rain and rain. The formulas of rain are fine."""
+    g, x = model(X="rain * 2", Y="RAIN + 1", Z="rain +", V="Rain +", W="Rain" + " " * 9_990 + "* 2")
+    g.add_element(Constant("rain", 2.0))
+    editing.rename(g, by_name(g, "Rain").id, "Rain_gauge")
+    assert x.formula == "rain * 2" and by_name(g, "W").formula.startswith("Rain  ")
+    assert editing.formulas_left_alone(g, "Rain") == ["V", "W"]
+    editing.rename(g, by_name(g, "rain").id, "Snow")        # the only one now, in any case
+    assert (x.formula, by_name(g, "Y").formula) == ("Snow * 2", "Snow + 1")
+    assert editing.formulas_left_alone(g, "rain") == ["Z", "V"]
+
+
+def test_a_link_to_a_formula_that_stays_as_it_is():
+    """With the new name it would be too long, so its two spellings do not become one input."""
+    g, x = model(X="Rain + rain" + " " * 9_985)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == "rain"])
+    editing.link(g, by_name(g, "Max").id, "value", x.id, "rain")
+    assert editing.rename(g, by_name(g, "Rain").id, "Rain_at_Penrith") == []
+    assert inputs(g, x) == {"Rain": ("Rain_at_Penrith", "value"), "rain": ("Max", "value")}
 
 
 @pytest.mark.parametrize("name", ["", "2nd", "a b", "Rainfall", "rainfall", "max", "t", "if"])
