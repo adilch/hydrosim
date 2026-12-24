@@ -18,9 +18,11 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PyQt6.QtGui import QFontDatabase, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
+from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.main_window import MainWindow
@@ -106,6 +108,18 @@ def window(qtbot, home, boxes) -> MainWindow:
     qtbot.waitExposed(main_window)
     yield main_window
     _close_without_question(main_window)
+
+
+@pytest.fixture
+def look(qapp):
+    """The style, colours, fonts and style sheet with which the app starts."""
+    style, palette = qapp.style().objectName(), QPalette(qapp.palette())
+    apply_look(qapp)
+    yield
+    qapp.setStyleSheet("")
+    qapp.setStyle(style)
+    qapp.setPalette(palette)
+    QFontDatabase.removeAllApplicationFonts()
 
 
 def _close_without_question(window: MainWindow) -> None:

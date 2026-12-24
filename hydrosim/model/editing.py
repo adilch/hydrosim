@@ -5,6 +5,7 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
+import copy
 import itertools
 import keyword
 import re
@@ -115,6 +116,29 @@ def move(graph: ModelGraph, positions: Mapping[str, tuple[float, float]]) -> Non
     for element_id, (x, y) in positions.items():
         if element_id in elements:
             elements[element_id].position = (x, y)
+
+
+def describe(graph: ModelGraph, element_id: str, description: str) -> None:
+    graph.get_element(element_id).description = description
+
+
+def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[str]:
+    """
+    Change values of a FieldElement, and its links with them, if it has other inputs or
+    outputs then. Returns the links that were removed, worded as in refresh_links().
+    Raises EditError, and changes nothing, if the element could not be used with them.
+    """
+    element = graph.get_element(element_id)
+    changed = copy.deepcopy(element)
+    changed.set_parameters(values)
+    errors = changed.validate()
+    if errors:
+        raise EditError(errors[0].message)
+    # Compared as text, or True would pass for 1
+    if repr(changed.parameters()) == repr(element.parameters()):
+        return []
+    element.set_parameters(values)
+    return refresh_links(graph, element_id)
 
 
 # ── Formulas and links ────────────────────────────────────────────────────────

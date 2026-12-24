@@ -21,10 +21,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui import catalogue
 from hydrosim.gui.dialogs import number_text
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
+from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 
@@ -997,7 +999,7 @@ class MainWindow(QMainWindow):
         # Validate before threading
         from hydrosim.model.validator import ModelValidator
         validator = ModelValidator(graph)
-        errors    = validator.validate_all()
+        errors    = validator.validate_all(settings)
         if errors:
             msgs = "\n".join(f"  • {e.message}" for e in errors[:8])
             if self._debug_mode:
@@ -1212,50 +1214,22 @@ class MainWindow(QMainWindow):
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
-        from hydrosim.model.elements import (
-            Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
-        )
-        kinds = {
-            "Constant":          (Constant,          "Constant"),
-            "TimeSeries":        (TimeSeries,        "TimeSeries"),
-            "WaterStore":        (WaterStore,        "WaterStore"),
-            "Reservoir":         (Reservoir,         "Reservoir"),
-            "Expression":        (Expression,        "Expression"),
-            "TimeHistoryResult": (TimeHistoryResult, "Result"),
-        }
-        if type_name not in kinds:
+        klass = ELEMENT_TYPES.get(type_name)
+        if klass is None:
             return None
-        klass, base = kinds[type_name]
+        base = "Result" if type_name == "TimeHistoryResult" else type_name
         return klass(name=editing.free_name(self._graph, base), position=position)
 
     def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
         """Open the appropriate property dialog for an element."""
-        from hydrosim.gui.dialogs.constant_dialog    import ConstantDialog
-        from hydrosim.gui.dialogs.timeseries_dialog  import TimeSeriesDialog
-        from hydrosim.gui.dialogs.waterstore_dialog  import WaterStoreDialog
-        from hydrosim.gui.dialogs.reservoir_dialog   import ReservoirDialog
-        from hydrosim.gui.dialogs.expression_dialog  import ExpressionDialog
-        from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
-
-        _MAP = {
-            "Constant":          ConstantDialog,
-            "TimeSeries":        TimeSeriesDialog,
-            "WaterStore":        WaterStoreDialog,
-            "Reservoir":         ReservoirDialog,
-            "Expression":        ExpressionDialog,
-            "TimeHistoryResult": TimeHistoryDialog,
-        }
-        klass = _MAP.get(element.__class__.__name__)
-        if klass is None:
-            return
-
+        klass = catalogue.entry(type(element).__name__).dialog
         dlg = klass(element, self._graph, parent=self)
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
             self._after_edit()
             if dlg.removed_links:
                 self._warn("Links removed", "\n".join((
-                    "These links used the curve and were removed with it:",
+                    "These links used inputs or outputs that no longer exist:",
                     *dlg.removed_links,
                     "Undo brings them back.",
                 )))

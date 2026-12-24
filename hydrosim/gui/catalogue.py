@@ -1,0 +1,78 @@
+"""
+The elements that can be put into a model: what each is called, where it stands in the
+list, its icon and its dialog. The list, the canvas, the dialogs and the window all
+read it from here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QGuiApplication, QPainter, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
+
+from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
+from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
+from hydrosim.gui.dialogs.field_dialog import FieldDialog
+from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
+from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
+from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
+from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
+
+_ICONS = Path(__file__).parent.parent / "resources" / "icons"
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One type of element."""
+    type_name:   str        # its class in hydrosim.model.elements
+    label:       str
+    description: str
+    group:       str        # one of GROUPS
+    icon:        str        # a file in resources/icons, without its ending
+    dialog:      type[BaseElementDialog]
+
+    def pixmap(self, size: int, colour: str) -> QPixmap:
+        """The icon in one colour, sharp on a screen of any scale."""
+        svg = (_ICONS / f"{self.icon}.svg").read_text(encoding="utf-8")
+        renderer = QSvgRenderer(svg.replace("currentColor", colour).encode("utf-8"))
+        scale = QGuiApplication.instance().devicePixelRatio()
+        pixmap = QPixmap(round(size * scale), round(size * scale))
+        pixmap.setDevicePixelRatio(scale)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        renderer.render(painter, QRectF(0, 0, size, size))
+        painter.end()
+        return pixmap
+
+
+GROUPS = INPUTS, STORES, FLOWS, FORMULAS, RESULTS = (
+    "Inputs", "Stores", "Flows", "Formulas and logic", "Results")
+
+ENTRIES: tuple[Entry, ...] = (
+    Entry("Constant", "Constant", "Fixed scalar value",
+          INPUTS, "constant", ConstantDialog),
+    Entry("TimeSeries", "Time Series", "Time-varying input from table",
+          INPUTS, "timeseries", TimeSeriesDialog),
+    Entry("WaterStore", "Water Store", "Bounded storage with routing",
+          STORES, "waterstore", WaterStoreDialog),
+    Entry("Reservoir", "Reservoir", "Storage with E-V bathymetry",
+          STORES, "reservoir", ReservoirDialog),
+    Entry("RunningTotal", "Running Total", "Sum of a rate over time",
+          STORES, "running_total", FieldDialog),
+    Entry("Lag", "Lag", "Value as it was some days ago",
+          FLOWS, "lag", FieldDialog),
+    Entry("Expression", "Expression", "Formula using other elements",
+          FORMULAS, "expression", ExpressionDialog),
+    Entry("TimeHistoryResult", "Time History", "Hydrograph result viewer",
+          RESULTS, "timehistory", TimeHistoryDialog),
+)
+
+_BY_TYPE = {entry.type_name: entry for entry in ENTRIES}
+
+
+def entry(type_name: str) -> Entry:
+    """The entry of a type of element, given the name of its class."""
+    return _BY_TYPE[type_name]

@@ -56,10 +56,10 @@ class Field:
         A value of the right kind that cannot be used, such as 2.5 where a whole
         number is needed, is left to problem().
         """
-        if self.kind == "table":
-            return self._table_problem(value, Field.wrong_kind)
         if value is None and self.optional:
             return ""
+        if self.kind == "table":
+            return self._table_problem(value, Field.wrong_kind)
         if self.kind in ("number", "integer"):
             right = isinstance(value, (int, float)) and not isinstance(value, bool)
         elif self.kind == "yes_no":
@@ -70,10 +70,12 @@ class Field:
 
     def problem(self, value: object) -> str:
         """Why the value cannot be used, in words that begin with the label, or "" if it can."""
+        if value is None and self.optional:
+            return ""
         if self.kind == "table":
             return self._table_problem(value, Field.problem)
         wrong_kind = self.wrong_kind(value)
-        if wrong_kind or value is None:
+        if wrong_kind:
             return wrong_kind
         if self.kind in ("number", "integer"):
             if not _is_finite(value) or (self.kind == "integer" and value != int(value)):

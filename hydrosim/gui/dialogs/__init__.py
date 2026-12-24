@@ -4,14 +4,14 @@ Base dialog class shared by all element property dialogs.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
-from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter, QTextLayout, QTextOption
+from PyQt6.QtGui import QFont, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
 )
 
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, DIALOG_ICON_BG, FONT_MONO, FONT_UI,
+    BORDER_SUBTLE, CAT_COLOURS, DIALOG_ICON_BG, FONT_MONO, FONT_UI,
     PANEL_BG, SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
@@ -59,15 +59,6 @@ class NumberBox(QDoubleSpinBox):
         # Qt sends no valueChanged if the text that was typed has the value shown before
         if self._old_number is not None:
             self.valueChanged.emit(self.value())
-
-
-def _make_icon_px(type_name: str, size: int, cat: str) -> QPixmap | None:
-    from hydrosim.gui.canvas.element_item import _load_svg_icon, _ICON_MAP
-    from PyQt6.QtGui import QColor
-    from hydrosim.gui.styles.theme import CAT_COLOURS
-    icon_kind = _ICON_MAP.get(type_name, "constant")
-    col       = QColor(CAT_COLOURS.get(cat, "#888"))
-    return _load_svg_icon(icon_kind, size, col)
 
 
 class _Reason(QLabel):
@@ -168,6 +159,7 @@ class BaseElementDialog(QDialog):
         root.addWidget(self._separator())
         foot, self._ok_btn = self._build_footer()
         root.addWidget(foot)
+        self._ok_btn.setDefault(True)   # or Enter would press the first button, which is ×
 
         # Wide enough for all the fields, so that the body never scrolls sideways
         self.setMinimumWidth(max(min_width, (
@@ -179,6 +171,9 @@ class BaseElementDialog(QDialog):
     # ── Header ────────────────────────────────────────────────────────────────
 
     def _build_header(self) -> QWidget:
+        from hydrosim.gui import catalogue   # which imports the dialogs
+        entry = catalogue.entry(type(self.element).__name__)
+        self.setWindowTitle(f"{entry.label} — {self.element.name}")
         w = QWidget()
         w.setFixedHeight(64)
         w.setStyleSheet(f"background: {PANEL_BG};")
@@ -196,17 +191,15 @@ class BaseElementDialog(QDialog):
         )
         icon_lay = QVBoxLayout(icon_w)
         icon_lay.setContentsMargins(7, 7, 7, 7)
-        px = _make_icon_px(self.element.__class__.__name__, 20, cat)
         icon_lbl = QLabel()
-        if px:
-            icon_lbl.setPixmap(px)
+        icon_lbl.setPixmap(entry.pixmap(20, CAT_COLOURS[cat]))
         icon_lay.addWidget(icon_lbl)
         lay.addWidget(icon_w)
 
         # Title + subtitle
         text_col = QVBoxLayout()
         text_col.setSpacing(1)
-        title = QLabel(self.element.__class__.__name__.replace("TimeHistoryResult", "Time History Result"))
+        title = QLabel(entry.label)
         title.setFont(QFont(FONT_UI, 15))
         title.setStyleSheet(f"font-weight: 700; color: {TEXT_PRIMARY};")
         text_col.addWidget(title)

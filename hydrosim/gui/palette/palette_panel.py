@@ -4,138 +4,58 @@ Items are draggable onto the canvas. Double-click creates at viewport centre.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import (
-    QByteArray, QMimeData, QPointF, QSize, Qt, pyqtSignal,
-)
-from PyQt6.QtGui import (
-    QColor, QDrag, QFont, QFontMetrics, QPainter, QPixmap,
-)
+from PyQt6.QtCore import QByteArray, QMimeData, Qt, pyqtSignal
+from PyQt6.QtGui import QDrag, QFont, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.view import PALETTE_MIME
 from hydrosim.gui.styles.theme import (
-    APP_BG, BORDER_SUBTLE, CAT_COLOURS,
-    FONT_MONO, FONT_UI,
-    PALETTE_WIDTH, PAL_ICON_SIZE,
-    PANEL_BG, SEL_BLUE,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_TERTIARY,
+    APP_BG, BORDER_SUBTLE, CAT_COLOURS, CAT_HEADER_H, FONT_UI,
+    PAL_ICON_SIZE, PAL_ROW_H, PANEL_BG,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 )
-
-# ── Element catalogue ─────────────────────────────────────────────────────────
-
-_ELEMENTS = [
-    # (type_name, display_name, description, category_key)
-    ("Constant",          "Constant",        "Fixed scalar value",            "input"),
-    ("TimeSeries",        "Time Series",     "Time-varying input from table", "input"),
-    ("WaterStore",        "Water Store",     "Bounded storage with routing",  "stock"),
-    ("Reservoir",         "Reservoir",       "Storage with E-V bathymetry",   "stock"),
-    ("Expression",        "Expression",      "Formula using other elements",  "expression"),
-    ("TimeHistoryResult", "Time History",    "Hydrograph result viewer",      "result"),
-]
-
-_CATEGORY_LABELS = {
-    "input":      "INPUT",
-    "stock":      "STOCK",
-    "expression": "EXPRESSION",
-    "result":     "RESULT",
-}
-
-
-# ── Small icon renderer ───────────────────────────────────────────────────────
-
-_ICON_MAP = {
-    "Constant":          "constant",
-    "TimeSeries":        "timeseries",
-    "WaterStore":        "waterstore",
-    "Reservoir":         "reservoir",
-    "Expression":        "expression",
-    "TimeHistoryResult": "timehistory",
-}
-
-
-def _icon_pixmap(type_name: str, size: int, colour: QColor) -> QPixmap | None:
-    from PyQt6.QtSvg import QSvgRenderer
-    from pathlib import Path
-
-    icons_dir = Path(__file__).parent.parent.parent / "resources" / "icons"
-    key  = _ICON_MAP.get(type_name, "constant")
-    path = icons_dir / f"{key}.svg"
-    if not path.exists():
-        return None
-
-    svg  = path.read_text(encoding="utf-8").replace("currentColor", colour.name())
-    r    = QSvgRenderer()
-    r.load(svg.encode("utf-8"))
-    px   = QPixmap(size, size)
-    px.fill(Qt.GlobalColor.transparent)
-    p    = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    r.render(p)
-    p.end()
-    return px
+from hydrosim.model.elements import ELEMENT_TYPES
 
 
 # ── Palette Item widget ───────────────────────────────────────────────────────
 
 class _PaletteItem(QWidget):
-    """One draggable element type row."""
+    """One draggable element type row: its icon and label, with the description as tooltip."""
 
     double_clicked = pyqtSignal(str)   # emits type_name
 
-    def __init__(self, type_name: str, display_name: str,
-                 description: str, category: str, parent=None):
+    def __init__(self, entry: catalogue.Entry, parent=None):
         super().__init__(parent)
-        self._type_name   = type_name
-        self._category    = category
-        self._cat_colour  = QColor(CAT_COLOURS.get(category, "#888888"))
+        self._type_name = entry.type_name
+        self._searched  = f"{entry.label} {entry.type_name} {entry.description}".lower()
+        self.setFixedHeight(PAL_ROW_H)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 9, 10, 9)
-        layout.setSpacing(10)
+        layout.setContentsMargins(14, 0, 8, 0)
+        layout.setSpacing(8)
 
-        # Icon
+        # Only an element knows its category, which gives the colour it has on the canvas
+        category = ELEMENT_TYPES[entry.type_name](entry.label).category.value
         icon_lbl = QLabel()
-        px = _icon_pixmap(type_name, PAL_ICON_SIZE, self._cat_colour)
-        if px:
-            icon_lbl.setPixmap(px)
-        icon_lbl.setFixedSize(PAL_ICON_SIZE, PAL_ICON_SIZE)
+        icon_lbl.setPixmap(entry.pixmap(PAL_ICON_SIZE, CAT_COLOURS[category]))
         layout.addWidget(icon_lbl)
 
-        # Text column
-        text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(1)
-
-        name_lbl = QLabel(display_name)
-        name_lbl.setFont(QFont(FONT_UI, 12))
-        name_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600;")
-        text_col.addWidget(name_lbl)
-
-        desc_lbl = QLabel(description)
-        desc_lbl.setFont(QFont(FONT_UI, 10))
-        desc_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        desc_lbl.setWordWrap(True)          # allow wrapping so nothing is cut off
-        desc_lbl.setMinimumHeight(14)
-        text_col.addWidget(desc_lbl)
-
-        layout.addLayout(text_col)
+        name_lbl = QLabel(entry.label)
+        name_lbl.setFont(QFont(FONT_UI, 10))
+        name_lbl.setStyleSheet(f"color: {TEXT_PRIMARY};")
+        layout.addWidget(name_lbl)
         layout.addStretch()
 
-        self.setToolTip(f"<b>{display_name}</b><br>{description}<br>"
+        self.setToolTip(f"<b>{entry.label}</b><br>{entry.description}<br>"
                         f"<small>Drag to canvas or double-click</small>")
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._normal_style  = (
-            f"background: transparent; border: 1px solid transparent; "
-            f"border-radius: 8px;"
-        )
-        self._hover_style   = (
-            f"background: #F6F8FB; border: 1px solid {BORDER_SUBTLE}; "
-            f"border-radius: 8px;"
-        )
-        self.setStyleSheet(self._normal_style)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self._normal_style = ""
+        self._hover_style  = f"_PaletteItem {{ background: {APP_BG}; }}"
         self._drag_start = None
 
     def enterEvent(self, event) -> None:
@@ -159,6 +79,10 @@ class _PaletteItem(QWidget):
                 self._start_drag()
         super().mouseMoveEvent(event)
 
+    def matches(self, query: str) -> bool:
+        """Whether the label or the description contains this text."""
+        return query.lower().strip() in self._searched
+
     def _start_drag(self) -> None:
         mime = QMimeData()
         mime.setData(PALETTE_MIME,
@@ -181,17 +105,17 @@ class _PaletteItem(QWidget):
         self._drag_start = None
 
 
-# ── Category section ──────────────────────────────────────────────────────────
+# ── Group section ─────────────────────────────────────────────────────────────
 
-class _CategorySection(QWidget):
-    """Collapsible section header + items for one element category."""
+class _GroupSection(QWidget):
+    """Collapsible section header + items for one group of the catalogue."""
 
     item_double_clicked = pyqtSignal(str)
 
-    def __init__(self, category: str, parent=None):
+    def __init__(self, group: str, parent=None):
         super().__init__(parent)
-        self._category  = category
-        self._expanded  = True
+        self._group    = group
+        self._expanded = True
         self._items: list[_PaletteItem] = []
 
         layout = QVBoxLayout(self)
@@ -201,13 +125,11 @@ class _CategorySection(QWidget):
         # Header
         self._header = QPushButton()
         self._header.setFlat(True)
-        self._header.setFixedHeight(36)
-        cat_col = CAT_COLOURS.get(category, "#888888")
+        self._header.setFixedHeight(CAT_HEADER_H)
         self._header.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; "
-            f"text-align: left; padding: 0 12px; color: {cat_col}; "
-            f"font-family: {FONT_UI}; font-size: 11px; font-weight: 700; "
-            f"letter-spacing: 0.06em; }}"
+            f"text-align: left; padding: 0 8px; color: {TEXT_SECONDARY}; "
+            f"font-family: {FONT_UI}; font-size: 11px; font-weight: 700; }}"
             f"QPushButton:hover {{ background: {APP_BG}; }}"
         )
         self._update_header()
@@ -223,8 +145,7 @@ class _CategorySection(QWidget):
 
     def _update_header(self) -> None:
         arrow = "▼" if self._expanded else "▶"
-        label = _CATEGORY_LABELS.get(self._category, self._category.upper())
-        self._header.setText(f"  {arrow}  {label}")
+        self._header.setText(f"{arrow}  {self._group}")
 
     def _toggle(self) -> None:
         self._expanded = not self._expanded
@@ -238,17 +159,11 @@ class _CategorySection(QWidget):
 
     def filter(self, query: str) -> bool:
         """Show/hide items matching query. Returns True if any visible."""
-        q = query.lower().strip()
-        any_visible = False
-        for item in self._items:
-            visible = (not q
-                       or q in item._type_name.lower()
-                       or q in item.toolTip().lower())
+        found = [item.matches(query) for item in self._items]
+        for item, visible in zip(self._items, found):
             item.setVisible(visible)
-            if visible:
-                any_visible = True
-        self.setVisible(any_visible or not q)
-        return any_visible
+        self.setVisible(any(found))
+        return any(found)
 
 
 # ── PalettePanel ──────────────────────────────────────────────────────────────
@@ -256,7 +171,7 @@ class _CategorySection(QWidget):
 class PalettePanel(QWidget):
     """
     200px fixed-width left sidebar.
-    Search bar → collapsible category sections → draggable element items.
+    Search bar → collapsible groups → draggable element items.
     """
 
     element_requested = pyqtSignal(str)  # type_name — double-click or enter in search
@@ -295,19 +210,20 @@ class PalettePanel(QWidget):
         sw_layout.addWidget(self._search)
         root.addWidget(search_wrap)
 
-        # ── Scroll area for categories ─────────────────────────────────────
+        # ── Scroll area for groups ─────────────────────────────────────────
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         content = QWidget()
-        content.setStyleSheet(f"background: {PANEL_BG};")
+        content.setObjectName("palette_content")
+        content.setStyleSheet(f"#palette_content {{ background: {PANEL_BG}; }}")
         self._content_layout = QVBoxLayout(content)
         self._content_layout.setContentsMargins(0, 4, 0, 4)
         self._content_layout.setSpacing(0)
 
-        self._sections: dict[str, _CategorySection] = {}
+        self._sections: list[_GroupSection] = []
         self._build_sections()
         self._content_layout.addStretch()
 
@@ -315,22 +231,15 @@ class PalettePanel(QWidget):
         root.addWidget(scroll, stretch=1)
 
     def _build_sections(self) -> None:
-        # Group elements by category, preserving order
-        from collections import OrderedDict
-        categories: dict[str, list] = OrderedDict()
-        for el in _ELEMENTS:
-            cat = el[3]
-            categories.setdefault(cat, []).append(el)
-
-        for cat, elements in categories.items():
-            section = _CategorySection(cat)
-            for type_name, display_name, description, _ in elements:
-                item = _PaletteItem(type_name, display_name, description, cat)
-                section.add_item(item)
+        for group in catalogue.GROUPS:
+            section = _GroupSection(group)
+            for entry in catalogue.ENTRIES:
+                if entry.group == group:
+                    section.add_item(_PaletteItem(entry))
             section.item_double_clicked.connect(self.element_requested)
             self._content_layout.addWidget(section)
-            self._sections[cat] = section
+            self._sections.append(section)
 
     def _filter(self, query: str) -> None:
-        for section in self._sections.values():
+        for section in self._sections:
             section.filter(query)

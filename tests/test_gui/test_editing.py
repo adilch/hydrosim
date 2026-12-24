@@ -711,7 +711,7 @@ def test_clearing_the_curve_in_the_dialog(window, boxes):
     (title, text), = boxes.shown
     assert title == "Links removed"
     first, *links, last = text.splitlines()
-    assert first == "These links used the curve and were removed with it:"
+    assert first == "These links used inputs or outputs that no longer exist:"
     assert sorted(links) == ["BlueReservoir.area → EvapLoss", "BlueReservoir.level → Level_Plot"]
     assert last == "Undo brings them back."
     assert len(window._graph.connections) == 10

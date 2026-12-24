@@ -134,8 +134,9 @@ PAL_ITEM_MARGIN   = 3
 PAL_ITEM_PADDING_H = 9
 PAL_ITEM_PADDING_V = 8
 PAL_ITEM_RADIUS   = 8
-PAL_ICON_SIZE     = 20
-CAT_HEADER_H      = 40
+PAL_ICON_SIZE     = 18
+PAL_ROW_H         = 28
+CAT_HEADER_H      = 24
 CAT_SWATCH_SIZE   = 9
 CAT_SWATCH_R      = 3
 
@@ -163,6 +164,12 @@ FIELD_PAD_V     = 9
 FIELD_PAD_H     = 11
 FIELD_FONT_SIZE = 13
 FIELD_LABEL_SIZE = 11.5
+
+# ── Forms drawn from the fields of an element ──────────────────────────────────
+FORM_FIELD_GAP   = 10   # between two fields
+FORM_LABEL_GAP   = 3    # between a value and its label or help
+FORM_TABLE_ROW_H = 24
+FORM_TABLE_ROWS  = 12   # a longer table scrolls
 
 # ── Toolbar buttons ────────────────────────────────────────────────────────────
 TBTN_HEIGHT  = 32

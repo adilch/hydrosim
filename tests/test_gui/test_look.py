@@ -1,11 +1,7 @@
 """Whether texts can be read whole in the look of the app, and the results window."""
 import pytest
-from PyQt6.QtGui import QFontDatabase, QPalette
-from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QPushButton, QWidget,
-)
+from PyQt6.QtWidgets import QComboBox, QDialog, QFileDialog, QPushButton, QWidget
 
-from hydrosim.__main__ import apply_look
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
@@ -14,19 +10,6 @@ from hydrosim.model.elements import Expression, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
 from tests.test_gui.conftest import edit, element, open_example
 from tests.test_gui.test_undo import HAWKESBURY, results, run
-
-
-@pytest.fixture
-def look():
-    """The style, colours, fonts and style sheet with which the app starts."""
-    app = QApplication.instance()
-    style, palette = app.style().objectName(), QPalette(app.palette())
-    apply_look(app)
-    yield
-    app.setStyleSheet("")
-    app.setStyle(style)
-    app.setPalette(palette)
-    QFontDatabase.removeAllApplicationFonts()
 
 
 def cut_off(parent: QWidget, *texts: str) -> dict[str, tuple]:

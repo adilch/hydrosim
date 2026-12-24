@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
 
+from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles.theme import (
     BORDER_FIELD, BORDER_INNER,
@@ -27,6 +28,7 @@ from hydrosim.gui.styles.theme import (
     SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
+from hydrosim.model.elements.field_element import FieldElement
 
 if TYPE_CHECKING:
     pass
@@ -67,46 +69,6 @@ def _fmt_value(v: float) -> str:
     if av < 1:
         return f"{v:.4g}"
     return f"{v:.4g}"
-
-
-def _load_svg_icon(kind: str, size: int, colour: QColor) -> "QPixmap | None":
-    """Render one of the 5 SVG icons at the given size and colour."""
-    from PyQt6.QtSvg import QSvgRenderer
-    from PyQt6.QtGui import QPixmap
-    from pathlib import Path
-    import re
-
-    icons_dir = Path(__file__).parent.parent.parent / "resources" / "icons"
-    svg_path  = icons_dir / f"{kind}.svg"
-    if not svg_path.exists():
-        return None
-
-    svg_text = svg_path.read_text(encoding="utf-8")
-    # Replace currentColor with the actual hex colour
-    hex_col  = colour.name()
-    svg_text = svg_text.replace("currentColor", hex_col)
-
-    renderer = QSvgRenderer()
-    renderer.load(svg_text.encode("utf-8"))
-
-    px = QPixmap(size, size)
-    px.fill(Qt.GlobalColor.transparent)
-    p  = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    renderer.render(p)
-    p.end()
-    return px
-
-
-# Map element class names to icon filenames
-_ICON_MAP = {
-    "Constant":          "constant",
-    "TimeSeries":        "timeseries",
-    "WaterStore":        "waterstore",
-    "Reservoir":         "reservoir",
-    "Expression":        "expression",
-    "TimeHistoryResult": "timehistory",
-}
 
 
 class ElementItem(QGraphicsItem):
@@ -271,13 +233,11 @@ class ElementItem(QGraphicsItem):
     def _paint_head(self, painter: QPainter) -> None:
         top = CARD_TOP_BAR_H
         # Icon
-        icon_kind = _ICON_MAP.get(self.element.__class__.__name__, "constant")
         icon_size = 22
-        px = _load_svg_icon(icon_kind, icon_size, self._cat_col)
+        px = catalogue.entry(type(self.element).__name__).pixmap(icon_size, self._cat_str)
         icon_x = CARD_PADDING_H
         icon_y = top + ((_HEAD_H - icon_size) // 2)
-        if px:
-            painter.drawPixmap(icon_x, icon_y, px)
+        painter.drawPixmap(icon_x, icon_y, px)
 
         text_x = icon_x + icon_size + 9
         text_w = CARD_WIDTH - text_x - CARD_PADDING_H
@@ -341,9 +301,11 @@ class ElementItem(QGraphicsItem):
         elif class_name in ("WaterStore", "Reservoir"):
             self._paint_waterstore_body(painter, body_top, card_rect)
         elif class_name == "Expression":
-            self._paint_expression_body(painter, body_top)
+            self._paint_line(painter, body_top, self.element.formula)
         elif class_name == "TimeSeries":
             self._paint_timeseries_body(painter, body_top)
+        elif isinstance(self.element, FieldElement):
+            self._paint_line(painter, body_top, self.element.summary())
 
     def _paint_constant_body(self, painter: QPainter, body_top: float) -> None:
         val_font = QFont(FONT_MONO, 13)
@@ -397,20 +359,18 @@ class ElementItem(QGraphicsItem):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(fill, 4, 4)
 
-    def _paint_expression_body(self, painter: QPainter, body_top: float) -> None:
-        formula = getattr(self.element, "formula", "")
-        if not formula:
-            return
-        display = formula[:30] + ("…" if len(formula) > 30 else "")
+    def _paint_line(self, painter: QPainter, body_top: float, text: str) -> None:
+        """One line below the ports: a formula, or what an element is set to."""
         f = QFont(FONT_MONO, 10)
         painter.setFont(f)
-        painter.setPen(QColor(CAT_COLOURS["expression"]))
+        painter.setPen(self._cat_col)
         n_rows = max(len(self.element.input_ports), len(self.element.output_ports))
         y = body_top + PORT_ROW_HEIGHT * n_rows + 4
+        width = CARD_WIDTH - CARD_PADDING_H * 2
         painter.drawText(
-            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 16),
+            QRectF(CARD_PADDING_H, y, width, 16),
             Qt.TextFlag.TextSingleLine,
-            display,
+            QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, width),
         )
 
     def _paint_timeseries_body(self, painter: QPainter, body_top: float) -> None:

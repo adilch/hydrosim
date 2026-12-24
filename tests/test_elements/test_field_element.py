@@ -147,6 +147,17 @@ def test_limits_and_empty_tables_are_allowed(values):
     assert Sample("S", **values).validate() == []
 
 
+def test_a_table_can_be_optional():
+    columns = (Field("weight", "Weight", "number", 1, low=0),)
+    optional = Field("rows", "Rows", "table", optional=True, columns=columns)
+    assert optional.stored(None) is None
+    assert optional.wrong_kind(None) == optional.problem(None) == ""
+    assert optional.problem("abc") == "Rows must be a table"
+    assert optional.problem([[-1]]) == "Rows, row 1: Weight must be 0 or more"
+    needed = Field("rows", "Rows", "table", columns=columns)
+    assert needed.wrong_kind(None) == needed.problem(None) == "Rows must be a table"
+
+
 def test_only_fields_that_apply_are_checked():
     sample = Sample("S", seasons=[["x"], [2]])
     assert not sample.applies(Sample.FIELDS[-1]) and sample.applies(Sample.FIELDS[0])

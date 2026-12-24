@@ -3,13 +3,16 @@ import pytest
 
 from hydrosim.model import editing
 from hydrosim.model.base import Connection, SimulationSettings
+from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
+from hydrosim.model.elements.lag         import Lag
 from hydrosim.model.elements.reservoir   import Reservoir
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
+from tests.test_elements.test_field_element import Sample
 from tests.test_model.test_examples import EXAMPLES
 
 
@@ -389,6 +392,75 @@ def test_move():
     rain = by_name(g, "Rain")
     editing.move(g, {x.id: (40.0, -20.0), "gone": (1.0, 1.0)})
     assert x.position == (40.0, -20.0) and rain.position == (0.0, 0.0)
+
+
+def test_describe():
+    g, x = model(X="Rain")
+    editing.describe(g, x.id, "Twice the rain")
+    assert x.description == "Twice the rain"
+
+
+# ── Values of the elements with fields ────────────────────────────────────────
+
+def test_set_parameters():
+    g, x = model(X="Rain")
+    lag = Lag("L")
+    g.add_element(lag)
+    assert editing.set_parameters(g, lag.id, {"days": 3, "units": "ML"}) == []
+    assert lag.parameters() == {"days": 3, "starting_value": 0, "units": "ML"}
+    assert lag.output_ports["value"].units == "ML"
+
+
+@pytest.mark.parametrize("values, message", [
+    ({"days": 0}, "'L': Delay (days) must be above 0"),
+    ({"units": "ML", "days": "2"}, "'L': Delay (days) must be a number"),
+    ({"starting_value": None, "days": 0}, "'L': Starting value must be a number"),
+])
+def test_set_parameters_refuses(values, message):
+    g, x = model(X="Rain")
+    lag = Lag("L", days=2)
+    g.add_element(lag)
+    ports = dict(lag.all_ports)
+    assert refused(g, editing.set_parameters, lag.id, values) == message
+    assert lag.all_ports == ports
+
+
+def test_set_parameters_refuses_an_unknown_key():
+    g, _ = model(X="Rain")
+    lag = Lag("L")
+    g.add_element(lag)
+    with pytest.raises(TypeError, match="colour"):
+        editing.set_parameters(g, lag.id, {"days": 3, "colour": 1})
+    assert lag.days == 1
+
+
+def test_set_parameters_changes_the_links(monkeypatch):
+    """The number of outputs of a Sample is one of its values."""
+    monkeypatch.setitem(ELEMENT_TYPES, "Sample", Sample)
+    g, x = model(X="Smp.out_1 + Smp.out_3")
+    sample, chart = Sample("Smp", count=2), TimeHistoryResult("Chart")
+    editing.add(g, sample)
+    g.add_element(chart)
+    editing.link(g, sample.id, "out_2", chart.id, "series_1")
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1")}
+
+    assert editing.set_parameters(g, sample.id, {"count": 3}) == []
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1"), "Smp.out_3": ("Smp", "out_3")}
+    assert editing.set_parameters(g, sample.id, {"count": 1}) == ["Smp.out_2 → Chart", "Smp.out_3 → X"]
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1")} and inputs(g, chart) == {}
+
+
+def test_set_parameters_to_the_same_values_changes_nothing():
+    """As with a rename: a link that was removed by hand stays away."""
+    g, x = model(X="L * 2")
+    lag = Lag("L", days=2)
+    editing.add(g, lag)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    before = state(g)
+    assert editing.set_parameters(g, lag.id, lag.parameters()) == []
+    assert state(g) == before
+    editing.set_parameters(g, lag.id, {"days": 3})
+    assert inputs(g, x) == {"L": ("L", "value")}
 
 
 # ── Outputs that come and go ──────────────────────────────────────────────────
