@@ -2,7 +2,7 @@
 from datetime import date
 
 from hydrosim.engine.runner import SimulationRunner
-from hydrosim.model.base import Connection, ElementBase, SimulationSettings
+from hydrosim.model.base import Connection, ElementBase, RunInfo, SimState, SimulationSettings
 from hydrosim.model.elements import TimeHistoryResult, TimeSeries
 from hydrosim.model.graph import ModelGraph
 
@@ -47,3 +47,19 @@ def run_element(
         graph.add_connection(Connection("", series.id, "value", element.id, port))
     ports = list(element.output_ports)
     return dict(zip(ports, run_graph(graph, settings, [(element, port) for port in ports])))
+
+
+def compute_steps(element: ElementBase, inputs: dict[str, list[float]]) -> dict[str, list[float]]:
+    """
+    The same without the runner, in steps of a day, for values that no Time Series takes:
+    inf and nan, which a calculation with huge numbers can give. The outputs as they are.
+    """
+    (steps,) = {len(values) for values in inputs.values()}
+    state = SimState(0.0, 1.0, 0, {}, {}, run=RunInfo(run_settings(steps), {}))
+    element.initialise(state)
+    out = {port: [] for port in element.output_ports}
+    for state.t in map(float, range(steps)):
+        element.compute(state, {port: values[int(state.t)] for port, values in inputs.items()})
+        for port, values in out.items():
+            values.append(state.get(element.id, port))
+    return out

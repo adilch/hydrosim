@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A slide switch that is on -->
+  <rect x="2.3" y="5.4" width="15.4" height="9.2" rx="4.6" fill="currentColor" fill-opacity="0.28"
+    stroke="currentColor" stroke-width="1.7"/>
+  <circle cx="13.1" cy="10" r="2.4" fill="currentColor"/>
+</svg>

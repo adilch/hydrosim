@@ -9,6 +9,7 @@ from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.lag         import Lag
 from hydrosim.model.elements.reservoir   import Reservoir
+from hydrosim.model.elements.selector    import Selector
 from hydrosim.model.elements.splitter    import Splitter
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
@@ -1268,6 +1269,195 @@ def test_an_outlet_that_no_formula_can_name():
     assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.a b → X"]
     assert x.formula == "Weir"
     assert result(g, x) == ["'X' has unconnected required input port 'Weir'"]
+
+
+# ── Several formulas in one element ───────────────────────────────────────────
+
+CASES = [["Storage < 20", "0"], ["Storage < 50 and Rain > 0", "Rain * 2"]]
+
+
+def picking(cases=CASES, otherwise="10.5", **formulas):
+    """
+    A Selector "Pick" with the Constants Storage, Rain and Snow and the Splitter Weir, all
+    linked by name. One Expression per keyword is added after it. Returns the graph and Pick.
+    """
+    g, pick = ModelGraph(), Selector("Pick", cases=cases, otherwise=otherwise)
+    weir = Splitter("Weir", outlets=[["Town", 0.1], ["Farm", 0.2]])
+    others = [Expression(name, formula) for name, formula in formulas.items()]
+    for element in (Constant("Storage", 30.0), Constant("Rain", 5.0), Constant("Snow", 7.0), weir, pick, *others):
+        editing.add(g, element)
+    return g, pick
+
+
+def link_by_hand(g, element, port, source):
+    """Whatever it is linked to now."""
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(element.id, port)])
+    editing.link(g, by_name(g, source).id, "value", element.id, port)
+
+
+STORAGE, RAIN, SNOW = (("Storage", "value"), ("Rain", "value"), ("Snow", "value"))
+
+
+def test_an_added_selector_is_linked_by_name():
+    g, pick = picking()
+    assert inputs(g, pick) == {"Storage": STORAGE, "Rain": RAIN}
+    assert reopened(g) == state(g)
+
+
+def test_rename_updates_every_formula_of_an_element():
+    g, pick = picking([*CASES, ["storage > 90", "Weir.Farm"]], "Storage")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "storage")])
+    links = _sources(g, pick)
+    assert editing.rename(g, by_name(g, "Rain").id, "Wet") == []
+    editing.rename(g, by_name(g, "Weir").id, "Gate")
+    assert pick.formulas() == ["Storage < 20", "0", "Storage < 50 and Wet > 0", "Wet * 2",
+                               "storage > 90", "Gate.Farm", "Storage"]
+    assert _sources(g, pick) == links and _link_ports(g, pick) == {"Storage", "Wet", "Gate.Farm"}
+    editing.rename(g, by_name(g, "Storage").id, "Tank")
+    assert pick.formulas()[::2] == ["Tank < 20", "Tank < 50 and Wet > 0", "Tank > 90", "Tank"]
+    assert inputs(g, pick)["Tank"] == ("Tank", "value") and list(pick.input_ports) == ["Tank", "Wet", "Gate.Farm"]
+    assert reopened(g) == state(g)
+
+
+def test_rename_of_two_spellings_in_two_formulas():
+    """They become one input, as if they were in one formula."""
+    g, pick = picking([["Rain > 0", "rain"]], "Storage")
+    link_by_hand(g, pick, "rain", "Snow")
+    assert sorted(editing.rename(g, by_name(g, "Rain").id, "Wet")) == ["Snow.value → Pick", "Wet.value → Pick"]
+    assert pick.cases == [["Wet > 0", "Wet"]] and inputs(g, pick) == {"Storage": STORAGE}
+
+
+def test_rename_that_one_formula_has_no_room_for():
+    """All of them stay, or two rows with the same name would be two inputs."""
+    long = "Rain" + " " * 9_990 + "* 2"
+    g, pick = picking([["Rain > 0", long], ["Rain >", "1"]], X="Rain")
+    before = pick.formulas()
+    assert editing.rename(g, by_name(g, "Rain").id, "Rain_gauge") == []
+    assert pick.formulas() == before and inputs(g, pick) == {"Rain": ("Rain_gauge", "value")}
+    assert editing.formulas_left_alone(g, "Rain") == ["Pick"]
+
+
+def test_rename_beside_a_formula_that_cannot_be_read():
+    g, pick = picking([["Rain > 0", "Rain + "]], "Rain")
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert pick.formulas() == ["Wet > 0", "Rain + ", "Wet"] and inputs(g, pick) == {"Wet": ("Wet", "value")}
+    assert editing.formulas_left_alone(g, "Rain") == ["Pick"]
+
+
+def test_rename_links_every_formula_that_waited():
+    g, pick = picking([["Wet > 0", "1"]], "Rain")
+    editing.rename(g, by_name(g, "Snow").id, "Wet")
+    assert inputs(g, pick) == {"Wet": ("Wet", "value"), "Rain": RAIN}
+
+
+def test_free_name_knows_every_formula():
+    g, _ = picking([["1", "Lake_1 + 2"]], "Lake_2.value")
+    assert editing.free_name(g, "Lake") == "Lake_3"
+
+
+def test_a_name_that_is_new_in_a_formula_is_linked():
+    """The others stay as they are: linked by hand, or not at all."""
+    g, pick = picking([["Storage < 20", "Rain"]], "0")
+    link_by_hand(g, pick, "Rain", "Snow")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "Storage")])
+    rows = [["Storage < 30", "Rain * 2"], ["Snow > 0", "Weir.farm + Nothing"]]
+    assert editing.set_parameters(g, pick.id, {"cases": rows}) == []
+    assert pick.cases == rows and list(pick.input_ports) == ["Storage", "Rain", "Snow", "Weir.farm", "Nothing"]
+    assert inputs(g, pick) == {"Rain": SNOW, "Snow": SNOW, "Weir.farm": ("Weir", "Farm")}
+    assert reopened(g) == state(g)
+
+
+def test_a_name_that_is_gone_from_a_formula():
+    """Its link stays as long as another formula has the name. This is what the user typed, so nobody is told."""
+    g, pick = picking()
+    links = _sources(g, pick)
+    assert editing.set_parameters(g, pick.id, {"cases": [["storage < 20", "Rain"]]}) == []
+    assert _sources(g, pick) == links and _link_ports(g, pick) == {"storage", "Rain"}
+    assert editing.set_parameters(g, pick.id, {"cases": [], "otherwise": "RAIN"}) == []
+    assert inputs(g, pick) == {"RAIN": RAIN}
+
+
+def test_other_values_of_an_element_with_formulas_leave_its_links():
+    g, pick = picking([["Storage < 20", "Nothing"]], "Rain")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "Rain")])
+    links = _sources(g, pick)
+    assert editing.set_parameters(g, pick.id, {"units": "ML"}) == [] and pick.units == "ML"
+    assert _sources(g, pick) == links and len(links) == 1
+
+
+@pytest.mark.parametrize("kind", [Expression, Selector])
+def test_an_open_input_stays_open_when_the_formula_changes(kind):
+    """The user removed its link. Only a name that is new in the formula is linked."""
+    g = ModelGraph()
+    x = Expression("X", "Rain") if kind is Expression else Selector("X", otherwise="Rain")
+    for element in (Constant("Rain"), Constant("Snow"), x):
+        editing.add(g, element)
+    editing.delete(g, [], g.connections)
+    if kind is Expression:
+        editing.set_formula(g, x.id, "rain * 2 + Snow")
+    else:
+        editing.set_parameters(g, x.id, {"otherwise": "rain * 2 + Snow"})
+    assert list(x.input_ports) == ["rain", "Snow"] and inputs(g, x) == {"Snow": SNOW}
+
+
+@pytest.mark.parametrize("values, message", [
+    ({"cases": [["1", "2"], ["Rain > (", "2"]]}, "'Pick': Cases, row 2, If: "),
+    ({"cases": [["1", "2"], ["Rain", ""]]}, "'Pick': Cases, row 2, Then: Formula is empty"),
+    ({"otherwise": "pick + 1"}, "'Pick': Otherwise: 'Pick' cannot use its own value"),
+    ({"cases": [["Rain", "2"], ["1", "Later"]]},
+     "'Pick': Cases, row 2, Then: 'Pick' cannot use 'Later', because 'Later' is itself calculated from 'Pick'. "
+     "Put a Lag between them to break the loop."),
+    # In another case it is linked by hand, but not in this one
+    ({"cases": [["late", "Late"]]}, "'Pick': Cases, row 1, Then: 'Pick' cannot use 'Late'"),
+])
+def test_a_refused_formula_is_named_with_its_place(values, message):
+    g, pick = picking([["late", "0"]], Late="Pick * 2", Later="Late + 1")
+    assert inputs(g, pick) == {}
+    editing.link(g, by_name(g, "Snow").id, "value", pick.id, "late")
+    assert refused(g, editing.set_parameters, pick.id, values).startswith(message)
+    assert editing.parameters_problem(g, pick.id, values).startswith(message.removeprefix("'Pick': "))
+
+
+def test_a_loop_through_a_store_is_none():
+    g, pick = picking()
+    editing.add(g, WaterStore("Tank"))
+    editing.link(g, pick.id, "value", by_name(g, "Tank").id, "inflow")
+    editing.set_parameters(g, pick.id, {"cases": [["Tank < 5", "1"]]})
+    assert inputs(g, pick) == {"Tank": ("Tank", "storage")}
+
+
+def test_a_formula_that_is_left_alone_does_not_stop_other_changes():
+    """Late came after Pick, and uses it. So the input stays open, and the model check names it."""
+    g, pick = picking([["Late > 0", "1"]], Late="Pick * 2")
+    assert inputs(g, pick) == {}
+    editing.set_parameters(g, pick.id, {"cases": [["Rain", "2"], ["Late > 0", "1"]], "units": "ML"})
+    assert inputs(g, pick) == {"Rain": RAIN}
+    assert "cannot use 'Late'" in refused(g, editing.set_parameters, pick.id, {"cases": [["Late > 1", "1"]]})
+
+
+def test_deleting_what_a_selector_names():
+    g, pick = picking()
+    editing.delete(g, [by_name(g, "Rain").id])
+    assert pick.cases == CASES and inputs(g, pick) == {"Storage": STORAGE}
+    assert "'Pick': formula references unknown element 'Rain'" in {
+        error.message for error in ModelValidator(g).validate_all()}
+    editing.add(g, Constant("rain"))
+    assert inputs(g, pick) == {"Storage": STORAGE, "Rain": ("rain", "value")}
+
+
+def test_outlets_that_a_selector_names():
+    g, pick = picking([["Weir > 1", "Weir.Town"], ["weir.farm < 1", "Weir.Farm"]], "Weir.remainder")
+    weir = by_name(g, "Weir")
+    town, farm, rest = (("Weir", name) for name in ("Town", "Farm", "remainder"))
+    assert inputs(g, pick) == {
+        "Weir": town, "Weir.Town": town, "weir.farm": farm, "Weir.Farm": farm, "Weir.remainder": rest}
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.1], ["Mill", 0.2]]}) == []
+    assert pick.formulas() == ["Weir > 1", "Weir.Town", "weir.Mill < 1", "Weir.Mill", "Weir.remainder"]
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Mill", 0.2]]}) == ["Weir.Town → Pick"]
+    assert pick.formulas()[:2] == ["Weir.Town > 1", "Weir.Town"]        # one input now
+    assert inputs(g, pick) == {
+        "weir.Mill": ("Weir", "Mill"), "Weir.Mill": ("Weir", "Mill"), "Weir.remainder": rest}
+    assert reopened(g) == state(g)
 
 
 # ── Outputs that come and go ──────────────────────────────────────────────────

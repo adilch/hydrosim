@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from hydrosim.engine.parser import spelling_problem
 from hydrosim.model.base import (
@@ -77,6 +77,21 @@ class FieldElement(ElementBase):
         rows  = table if isinstance(table, list) else []
         return [row[0] for row in rows
                 if isinstance(row, list) and row and isinstance(row[0], str) and row[0]]
+
+    # ── Formulas ──────────────────────────────────────────────────────────────
+
+    def formulas(self) -> list[str]:
+        """From the top, and in a table by rows. What is no text in a damaged file is left out."""
+        return [text for _, text in self.formulas_by_place()]
+
+    def formulas_by_place(self) -> list[tuple[str, str]]:
+        """The same, each with its place in words: ("Cases, row 1, If", "Dam < 20")."""
+        return [(place, holder[key]) for place, holder, key in self._formula_places()]
+
+    def set_formulas(self, texts: list[str]) -> None:
+        for (_, holder, key), text in list(zip(self._formula_places(), texts, strict=True)):
+            holder[key] = text
+        self._rebuild_ports()
 
     # ── To be overridden ──────────────────────────────────────────────────────
 
@@ -154,6 +169,19 @@ class FieldElement(ElementBase):
                 raise TypeError(f"{type(self).__name__} has no parameter {key!r}")
         for key, value in values.items():
             setattr(self, key, fields[key].stored(value))
+
+    def _formula_places(self) -> Iterator[tuple[str, dict | list, str | int]]:
+        """For each formula its place in words, and what holds its text under which key."""
+        for field in self.FIELDS:
+            value = getattr(self, field.key)
+            if field.kind == "formula" and isinstance(value, str):
+                yield field.label, vars(self), field.key
+            elif field.kind == "table" and isinstance(value, list):
+                for n, row in enumerate(value):
+                    cells = row if isinstance(row, list) else []
+                    for c, (column, cell) in enumerate(zip(field.columns, cells)):
+                        if column.kind == "formula" and isinstance(cell, str):
+                            yield f"{field.row_name(n)}, {column.label}", row, c
 
     def _rebuild_ports(self) -> None:
         count = len(self.growing_inputs())

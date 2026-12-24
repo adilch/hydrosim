@@ -14,11 +14,12 @@ from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
+from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
 from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.styles.theme import (
     FONT_UI, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
@@ -27,6 +28,7 @@ from hydrosim.gui.styles.theme import (
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field
+from hydrosim.model.graph import ModelGraph
 
 Store = Callable[[object], None]    # takes the new value of a field
 
@@ -41,13 +43,19 @@ class FieldForm(QWidget):
 
     A value stays exactly as it is until the user changes it, also one that its box
     shows rounded or cannot show at all, as a damaged file can hold.
+
+    With the model that the element is in, formulas get the names of the other elements
+    offered while they are typed, and are checked for unknown ones and for loops.
     """
 
     changed = pyqtSignal()
 
-    def __init__(self, element: FieldElement, parent: QWidget | None = None):
+    def __init__(self, element: FieldElement, graph: ModelGraph | None = None,
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self._element = element
+        self._graph   = graph
+        self._words   = FormulaWords(graph, element)
         self._values  = element.parameters()
         self._editors: dict[str, QWidget] = {}
         self._rows:    dict[str, QWidget] = {}    # each with its label and help
@@ -68,9 +76,23 @@ class FieldForm(QWidget):
 
     def problem(self) -> str:
         """The first reason why the element cannot be used with these values, or ""."""
+        if self._graph is not None:
+            return (editing.parameters_problem(self._graph, self._element.id, self._values)
+                    or self._formula_problem(of_new=True, check=editing.unknown_names))
         element = self._changed_element()
         errors = element.validate()
         return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
+
+    def old_problem(self) -> str:
+        """
+        What is wrong with a formula that the user has left alone, or "". It can name what
+        was deleted since. That is no reason to refuse the other values.
+        """
+        def check(graph: ModelGraph, formula: str) -> str:
+            return (editing.formula_problem(graph, self._element.id, formula)
+                    or editing.unknown_names(graph, formula))
+
+        return self._formula_problem(of_new=False, check=check) if self._graph is not None else ""
 
     def outlet_rows(self) -> list[int | None] | None:
         """
@@ -88,6 +110,18 @@ class FieldForm(QWidget):
             outlets.forget_old_rows()
 
     # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _formula_problem(self, of_new: bool, check: Callable[[ModelGraph, str], str]) -> str:
+        """
+        The first problem that check() finds, with its place, in the formulas that the
+        element does not have yet, or else in those that it has already.
+        """
+        present = self._element.formulas()
+        for place, formula in self._changed_element().formulas_by_place():
+            problem = check(self._graph, formula) if (formula not in present) == of_new else ""
+            if problem:
+                return f"{place}: {problem}"
+        return ""
 
     def _changed_element(self) -> FieldElement:
         element = copy.deepcopy(self._element)
@@ -111,7 +145,7 @@ class FieldForm(QWidget):
             self.changed.emit()
 
         if field.kind == "table":
-            return _TableEditor(field, value, store)
+            return _TableEditor(field, value, store, self._words)
         if field.kind == "yes_no":
             box = QCheckBox(field.label)
             box.setChecked(value is True)
@@ -130,7 +164,7 @@ class FieldForm(QWidget):
             read = box.number
             box.valueChanged.connect(lambda: store(read()))
         else:
-            return _text_line(field, value, store)
+            return _text_line(field, value, store, self._words)
         box.setProperty("compact", True)
         box.setMinimumWidth(80)      # not that of the longest number or choice
         box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -157,7 +191,9 @@ class FieldDialog(BaseElementDialog):
     def __init__(self, element: FieldElement, graph, parent: QWidget | None = None):
         self._name        = element.name
         self._description = element.description
-        super().__init__(element, graph, parent)
+        # Beside each other, two formulas need more room than two numbers
+        is_wide = any(column.kind == "formula" for field in element.FIELDS for column in field.columns)
+        super().__init__(element, graph, parent, min_width=640 if is_wide else 480)
         self._name_field.setFocus()
 
     def _build_body(self) -> QWidget:
@@ -169,7 +205,7 @@ class FieldDialog(BaseElementDialog):
 
         self._name_field = _line(self._name, self._on_name)
         self._desc_field = _line(self._description, self._on_description)
-        self._form = FieldForm(self.element)
+        self._form = FieldForm(self.element, self.graph)
         self._form.changed.connect(self._run_validation)
         self._form.changed.connect(self._follow_fields)
         layout.addWidget(_labelled("Name", self._name_field))
@@ -250,11 +286,26 @@ class FieldDialog(BaseElementDialog):
 
     def _validate(self) -> list[str]:
         problems = [self._validate_name(self._name), self._form.problem()]
+        old_problem = self._form.old_problem()
+        if old_problem:
+            self._shown_errors.append(old_problem)
         return [problem for problem in problems if problem]
 
     def apply_changes(self) -> None:
-        self.removed_links += editing.rename(self.graph, self.element.id, self._name)
+        # The name first, so that links that are removed are named with the new one. But
+        # formulas before it, because they were checked under the old one, and something that
+        # waits for the new one could make a loop with them. OK changes everything or nothing.
+        steps = [self._apply_name, self._apply_values]
+        if self.element.formulas():
+            steps.reverse()
+        for step in steps:
+            step()
         editing.describe(self.graph, self.element.id, self._description)
+
+    def _apply_name(self) -> None:
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name)
+
+    def _apply_values(self) -> None:
         self.removed_links += editing.set_parameters(
             self.graph, self.element.id, self._form.values(), self._form.outlet_rows())
 
@@ -332,24 +383,25 @@ def _with_no_limit(box: QWidget, value: object, read: Callable[[], object], stor
     return both
 
 
-def _line(text: str, on_change: Callable[[str], None]) -> QLineEdit:
-    line = QLineEdit(text)
+def _line(text: str, on_change: Callable[[str], None], words: FormulaWords | None = None) -> QLineEdit:
+    """A line for a text, or for a formula with these words."""
+    line = FormulaLine(words, text) if words else QLineEdit(text)
     line.setCursorPosition(0)
     line.setProperty("compact", True)
     line.textChanged.connect(on_change)
     return line
 
 
-def _text_line(field: Field, value: object, store: Store) -> QLineEdit:
+def _text_line(field: Field, value: object, store: Store, words: FormulaWords) -> QLineEdit:
     is_units = field.key == "units"
     line = _line(value if isinstance(value, str) else "",
-                 lambda text: store(text.strip() or ("-" if is_units else "")))
+                 lambda text: store(text.strip() or ("-" if is_units else "")),
+                 words if field.kind == "formula" else None)
     if is_units:
         line.setPlaceholderText("-")
         completer = QCompleter(COMMON_UNITS, line)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         line.setCompleter(completer)
-    line.setProperty("formula", field.kind == "formula")     # its font is in the style sheet
     return line
 
 
@@ -403,7 +455,7 @@ class _TableEditor(QWidget):
     the user sees, and no row is left out without a word.
     """
 
-    def __init__(self, field: Field, value: object, store: Store):
+    def __init__(self, field: Field, value: object, store: Store, words: FormulaWords):
         super().__init__()
         self._field = field
         self._store = store
@@ -416,7 +468,7 @@ class _TableEditor(QWidget):
         self._before: tuple[int, int, object] | None = None
 
         table = self._table = _Table(field.columns)
-        delegate = _CellDelegate(field.columns, table)
+        delegate = _CellDelegate(field.columns, words, table)
         delegate.typed.connect(self._on_cell_typed)
         delegate.closed.connect(self._on_cell_closed)
         table.setItemDelegate(delegate)
@@ -473,7 +525,8 @@ class _TableEditor(QWidget):
                 self._table.setVerticalHeaderLabels(self._field.row_labels)
             for r, row in enumerate(self._rows):
                 for c, (column, cell) in enumerate(zip(self._field.columns, row)):
-                    self._table.setItem(r, c, QTableWidgetItem(_as_text(column, cell)))
+                    kind = _FormulaItem if column.kind == "formula" else QTableWidgetItem
+                    self._table.setItem(r, c, kind(_as_text(column, cell)))
         self._table.fit()
         if current >= 0:
             self._table.doItemsLayout()     # or it could not scroll to a row that is new
@@ -598,21 +651,47 @@ class _Table(QTableWidget):
         return max(FORM_TABLE_ROW_H, highest + 8)
 
 
+class _FormulaItem(QTableWidgetItem):
+    """A cell with a formula, which can be longer than the cell is wide. Its tooltip has all of it."""
+
+    def data(self, role: int) -> object:
+        return formula_tooltip(self.text()) if role == Qt.ItemDataRole.ToolTipRole else super().data(role)
+
+
 class _CellDelegate(QStyledItemDelegate):
-    """Edits a cell in all of its room, and with a list if its column has choices."""
+    """
+    Edits a cell in all of its room, and with a list if its column has choices. A formula
+    has its colours, also while it is not edited.
+    """
 
     typed  = pyqtSignal(int, int, str)   # row, column and present text, with every letter
     closed = pyqtSignal()                # the cell is no longer open, whatever became of the text
 
-    def __init__(self, columns: tuple[Field, ...], parent: QWidget):
+    def __init__(self, columns: tuple[Field, ...], words: FormulaWords, parent: QWidget):
         super().__init__(parent)
         self._columns = columns
+        self._words   = words
+
+    def paint(self, painter, option, index) -> None:
+        if self._columns[index.column()].kind != "formula":
+            super().paint(painter, option, index)
+            return
+        cell, style = QStyleOptionViewItem(option), option.widget.style()
+        self.initStyleOption(cell, index)
+        room = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, cell, option.widget)
+        text, cell.text = cell.text, ""     # the style draws the rest of the cell
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, cell, painter, option.widget)
+        cell.text = text
+        paint_formula(painter, cell, room, self._words)
 
     def createEditor(self, parent, option, index) -> QWidget:
         column = self._columns[index.column()]
         if _options(column):
             editor = _choice_box(column, parent)
             by_the_user = editor.textActivated
+        elif column.kind == "formula":
+            editor = FormulaLine(self._words, parent=parent)
+            by_the_user = editor.textEdited
         else:
             editor = super().createEditor(parent, option, index)
             by_the_user = editor.textEdited

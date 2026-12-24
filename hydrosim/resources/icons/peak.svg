@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A curve, and the level of its highest point, which stays -->
+  <path d="M2.5 16.5C6 16.5 5.8 5 8.6 5s2.6 9.6 8.9 9.6V16.5z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.5 16.5C6 16.5 5.8 5 8.6 5s2.6 9.6 8.9 9.6M12.4 5h5.1"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="8.6" cy="5" r="1.8" fill="currentColor"/>
+</svg>

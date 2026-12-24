@@ -14,15 +14,19 @@ from hydrosim.model.elements.pool          import Pool
 from hydrosim.model.elements.routing       import Routing
 from hydrosim.model.elements.lookup_table  import LookupTable
 from hydrosim.model.elements.schedule      import Schedule
+from hydrosim.model.elements.selector      import Selector
+from hydrosim.model.elements.switch        import Switch
+from hydrosim.model.elements.peak          import Peak
 
 # Every element there is, by the name of its type in a file
 ELEMENT_TYPES: dict[str, type[ElementBase]] = {
     cls.__name__: cls
     for cls in (Constant, TimeSeries, WaterStore, Reservoir, Expression,
                 TimeHistoryResult, Lag, RunningTotal, Sum, Splitter, Allocator, Pool, Routing,
-                LookupTable, Schedule)
+                LookupTable, Schedule, Selector, Switch, Peak)
 }
 
 __all__ = ["Constant", "TimeSeries", "WaterStore", "Reservoir",
            "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "Sum", "Splitter",
-           "Allocator", "Pool", "Routing", "LookupTable", "Schedule", "ELEMENT_TYPES"]
+           "Allocator", "Pool", "Routing", "LookupTable", "Schedule", "Selector", "Switch", "Peak",
+           "ELEMENT_TYPES"]

@@ -49,7 +49,7 @@ class ModelValidator:
         errors.extend(self._check_element_parameters(settings))
         errors.extend(self._check_required_ports_connected())
         errors.extend(self._check_no_circular_dependencies())
-        errors.extend(self._check_expression_references())
+        errors.extend(self._check_formula_references())
         return errors
 
     def validate_element(self, element_id: str) -> list[ValidationError]:
@@ -162,12 +162,11 @@ class ModelValidator:
             ),
         )]
 
-    def _check_expression_references(self) -> list[ValidationError]:
+    def _check_formula_references(self) -> list[ValidationError]:
         """
-        For every Expression element, verify that every element name referenced
-        in its formula actually exists in the graph (case-insensitive).
+        For every element with formulas, verify that every element name referenced
+        in them actually exists in the graph (case-insensitive).
         """
-        from hydrosim.model.elements.expression import Expression
         from hydrosim.engine.parser import ExpressionParser
 
         isolated = self.get_isolated_element_ids()
@@ -176,13 +175,12 @@ class ModelValidator:
         known_lower = {n.lower(): n for n in known_names}
 
         for el in self.graph.elements.values():
-            if not isinstance(el, Expression) or not el.formula:
+            if not el.formulas():
                 continue
             if el.id in isolated:
                 continue   # isolated — not used in this run
 
-            refs = ExpressionParser.extract_references(el.formula)
-            for ref in refs:
+            for ref in el.input_ports:   # the names in its formulas
                 # Strip dot-notation to get the element name
                 element_name = ref.split(".")[0]
                 if element_name.lower() not in known_lower:

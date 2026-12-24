@@ -405,6 +405,21 @@ class ElementBase(ABC):
             name, PortType.OUTPUT, units, description, required=False
         )
 
+    # ── Formulas ──────────────────────────────────────────────────────────────
+
+    def formulas(self) -> list[str]:
+        """
+        The formulas of the element, in a fixed order. If it has any, its inputs are the names
+        in them, each once and in the order in which they appear, and it has no others.
+        Everything that goes by names (links, renaming, loops, the model check) uses this.
+        """
+        return []
+
+    def set_formulas(self, texts: list[str]) -> None:
+        """Replace all formulas, in the order of formulas(), and with them the inputs."""
+        if texts:
+            raise ValueError(f"{type(self).__name__} has no formulas")
+
     # ── Port accessors ────────────────────────────────────────────────────────
 
     @property

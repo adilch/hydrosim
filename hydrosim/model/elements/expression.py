@@ -1,6 +1,9 @@
 """Expression element — evaluates a user-defined formula at each timestep."""
 from __future__ import annotations
 
+import logging
+from typing import TYPE_CHECKING
+
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
@@ -9,6 +12,23 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+
+if TYPE_CHECKING:
+    from hydrosim.engine.parser import ExpressionParser
+
+
+def value_or_zero(
+    parser: ExpressionParser, inputs: dict[str, float], state: SimState, place: str
+) -> float:
+    """
+    The result of a formula in this step. If it fails, that is 0, and the log says so with
+    the place of the formula, such as "Expression 'Loss'".
+    """
+    try:
+        return parser.evaluate(inputs, state.t, state.dt)
+    except Exception as exc:
+        logging.warning("%s at t=%.3f: %s — using 0.0", place, state.t, exc)
+        return 0.0
 
 
 class Expression(ElementBase):
@@ -46,6 +66,13 @@ class Expression(ElementBase):
     def _define_ports(self) -> None:
         # Only the fixed output port; inputs are added dynamically
         self._add_output_port("value", self.output_units, "Formula result")
+
+    def formulas(self) -> list[str]:
+        return [self.formula]
+
+    def set_formulas(self, texts: list[str]) -> None:
+        (formula,) = texts
+        self.set_formula(formula)
 
     def set_formula(self, formula: str) -> None:
         """Update the formula and rebuild dynamic input ports."""
@@ -110,13 +137,8 @@ class Expression(ElementBase):
             raise RuntimeError(
                 f"Expression '{self.name}': prepare() must be called before compute()"
             )
-        import logging
-        try:
-            result = self._parser.evaluate(connections_in, state.t, state.dt)
-        except Exception as exc:
-            logging.warning("Expression '%s' at t=%.3f: %s — using 0.0", self.name, state.t, exc)
-            result = 0.0
-        state.set(self.id, "value", result)
+        state.set(self.id, "value", value_or_zero(
+            self._parser, connections_in, state, f"Expression '{self.name}'"))
 
     def evaluate_test(
         self,

@@ -1,73 +1,30 @@
 """Property dialog for Expression elements — with syntax highlighting."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QRegularExpression
-from PyQt6.QtGui import (
-    QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument,
-)
+from PyQt6.QtGui import QFont, QSyntaxHighlighter, QTextDocument
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs.formula_text import FormulaWords
 from hydrosim.gui.styles.theme import (
     FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
     CAT_COLOURS,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
-from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser, SAFE_FUNCTIONS
+from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser
 
 # ── Syntax highlighter ────────────────────────────────────────────────────────
 
-_FN_NAMES = "|".join(re.escape(k) for k in SAFE_FUNCTIONS) if False else \
-    "abs|sqrt|exp|log|log10|sin|cos|tan|min|max|round|floor|ceil|if_"
-
-import re as _re
-
 class _FormulaHighlighter(QSyntaxHighlighter):
-    """
-    The colours of a formula. One with more than MOST_CHARACTERS has none, because the box
-    would need seconds for each key to lay them out.
-    """
+    """The colours of a formula of any number of lines. One that is too long has none."""
 
-    def __init__(self, doc: QTextDocument, element_names: list[str]):
+    def __init__(self, doc: QTextDocument, words: FormulaWords):
         super().__init__(doc)
-        self._rules: list[tuple[QRegularExpression, QTextCharFormat]] = []
-        self._element_names = set(n.lower() for n in element_names)
-
-        def fmt(colour: str, bold: bool = False) -> QTextCharFormat:
-            f = QTextCharFormat()
-            f.setForeground(QColor(colour))
-            if bold:
-                f.setFontWeight(700)
-            return f
-
-        # Numbers
-        self._rules.append((
-            QRegularExpression(r'\b\d+\.?\d*([eE][+-]?\d+)?\b'),
-            fmt("#7B68C8", bold=True),
-        ))
-        # Built-in functions
-        self._rules.append((
-            QRegularExpression(r'\b(' + _FN_NAMES + r')\b'),
-            fmt("#00897B", bold=True),
-        ))
-        # Operators
-        self._rules.append((
-            QRegularExpression(r'[\+\-\*\/\>\<\=\!\^\(\)]'),
-            fmt("#8A93A0"),
-        ))
-
-        # Element names — built from known names
-        if element_names:
-            pattern = r'\b(' + '|'.join(_re.escape(n) for n in element_names) + r')\b'
-            self._rules.append((
-                QRegularExpression(pattern, QRegularExpression.PatternOption.CaseInsensitiveOption),
-                fmt("#4CAF82", bold=True),
-            ))
-
+        self._words = words
         self._has_colours = not self._is_too_long()
         doc.contentsChanged.connect(self._follow_length)
 
@@ -83,11 +40,8 @@ class _FormulaHighlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:
         if self._is_too_long():
             return
-        for regex, fmt in self._rules:
-            it = regex.globalMatch(text)
-            while it.hasNext():
-                m = it.next()
-                self.setFormat(m.capturedStart(), m.capturedLength(), fmt)
+        for start, length, look in self._words.coloured_parts(text):
+            self.setFormat(start, length, look)
 
 
 # ── Expression Dialog ─────────────────────────────────────────────────────────
@@ -97,10 +51,7 @@ class ExpressionDialog(BaseElementDialog):
         self._name_field  = None
         self._name_err    = None
         self._formula_edit = None
-        self._known_names = [
-            el.name for el in graph.elements.values()
-            if el.id != element.id
-        ]
+        self._words = FormulaWords(graph, element)
         super().__init__(element, graph, parent, min_width=580)
         self.setWindowTitle(f"Expression — {element.name}")
         self.resize(580, 520)
@@ -156,7 +107,7 @@ class ExpressionDialog(BaseElementDialog):
 
         # Apply syntax highlighting
         self._highlighter = _FormulaHighlighter(
-            self._formula_edit.document(), self._known_names
+            self._formula_edit.document(), self._words
         )
 
         # Validation error label
@@ -190,12 +141,8 @@ class ExpressionDialog(BaseElementDialog):
         return w
 
     def _build_chips(self) -> None:
-        for el in self.graph.elements.values():
-            if el.id == self.element.id:
-                continue
-            for port_name in el.output_ports:
-                ref = f"{el.name}.{port_name}" if len(el.output_ports) > 1 else el.name
-                self._add_chip(ref)
+        for ref in self._words.references:
+            self._add_chip(ref)
 
     def _add_chip(self, ref: str) -> None:
         btn = QPushButton(ref)
@@ -248,26 +195,12 @@ class ExpressionDialog(BaseElementDialog):
 
         formula = self._formula()
         problem = (editing.formula_problem(self.graph, self.element.id, formula)
-                   or self._unknown_names(formula))
+                   or editing.unknown_names(self.graph, formula))
         self._show_error(self._formula_err, problem)
         # A formula that is left alone is no reason to refuse the other changes
         if problem and formula != self._old_formula:
             errors.append(problem)
         return errors
-
-    def _unknown_names(self, formula: str) -> str:
-        """Return error string naming what is no element, or no output of one, or ''."""
-        refs    = ExpressionParser.extract_references(formula)
-        names   = dict.fromkeys(ref.split(".")[0] for ref in refs)
-        unknown = [n for n in names if self.graph.get_element_by_name(n) is None]
-        if unknown:
-            return f"Unknown element(s): {', '.join(unknown)}"
-        for ref in refs:
-            element, output = editing.named_output(self.graph, ref)
-            if output is None:
-                port = ref.partition(".")[2]
-                return f"'{element.name}' has no output" + (f" '{port}'" if port else "")
-        return ""
 
     def apply_changes(self) -> None:
         # The formula first, because _validate() checked it under the old name.

@@ -4,14 +4,16 @@ and hold only links to ports that exist, and every edit must be undoable.
 """
 import ast
 import random
+from collections import Counter
 
 import pytest
 
+from hydrosim.engine.parser import ExpressionParser
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, Reservoir, Routing, Schedule,
-    Splitter, Sum, TimeHistoryResult, TimeSeries,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Peak, Pool, Reservoir, Routing,
+    Schedule, Selector, Splitter, Sum, Switch, TimeHistoryResult, TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -51,8 +53,15 @@ def model_with_outlets():
     v = Expression("V", "Lake.Town + Lake - Share.Mill")
     w = Expression("W", "max(Share, Share.town) + Lake.Farm + Lake.unmet + River + River.in_transit")
     u = Expression("U", "Curve * Gate.on + Curve.value - Gate.count")
-    for element in (rain, chart, total, dam, weir, pool, share, river, gate, curve, x, y, z, v, w, u):
+    pick = Selector("Pick", cases=[["Weir.Town > Dam", "Lake.farm + Pump"], ["Gate.on and dam.Town > 0", "Weir"]],
+                    otherwise="Share.Town - Weir.mill + High.time")
+    pump, high = Switch("Pump", on_at=5, off_at=2), Peak("High")
+    for element in (rain, chart, total, dam, weir, pool, share, river, gate, curve, x, y, z, v, w, u,
+                    pick, pump, high):
         editing.add(graph, element)
+    editing.link(graph, pool.id, "storage", pump.id, "level")
+    editing.link(graph, weir.id, "Town", high.id, "input")
+    editing.link(graph, pump.id, "on", high.id, "reset")
     for element in (dam, pool):
         for port in ("inflow_1", "Town_demand", "Farm_demand", "inflow_2"):
             editing.link(graph, rain.id, "value", element.id, port)
@@ -86,11 +95,16 @@ def start_model(rng):
     return graph, settings
 
 
+def with_formulas(graph):
+    """Expressions and Selectors."""
+    return [el for el in graph.elements.values() if el.formulas()]
+
+
 def unlink_formulas(rng, graph):
     """Leave some inputs of formulas open, as a user or an earlier edit can."""
     editing.delete(graph, [], [
         c.id for c in graph.connections.values()
-        if isinstance(graph.get_element(c.to_element_id), Expression) and rng.random() < 0.3])
+        if graph.get_element(c.to_element_id).formulas() and rng.random() < 0.3])
 
 
 def pick_name(rng, graph):
@@ -124,6 +138,49 @@ def pick_formula(rng, graph):
         first, f"{first} + {second}", f"max({first}, {second})", f"{first} * t", "1", "", f"{first} +",
         f"({name}) - {name}.overflow", f"{name} + ({name}\n).Town", f"({name} := 1) + {name}.Town",
     ])
+
+
+def pick_formulas(rng, graph, count):
+    """So many, most of which can be used, or one that cannot would spoil nearly every Selector."""
+    formulas = [pick_formula(rng, graph) for _ in range(count)]
+    return ["1" if ExpressionParser.validate_syntax(text) and rng.random() < 0.8 else text for text in formulas]
+
+
+def cases_of(texts):
+    """The values of a Selector with these formulas. An odd number, as the last one is the otherwise."""
+    return {"cases": [list(row) for row in zip(texts[:-1:2], texts[1::2])], "otherwise": texts[-1]}
+
+
+def set_formulas(graph, reader, texts):
+    """
+    Give an Expression the sum of these terms, or a Selector one term in each formula. An
+    input that has a name from before reads the same or stays open. Only a name that is new
+    in the formulas is linked, and to what it names.
+    """
+    links  = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
+    others = {link: ends for link, ends in all_links(graph).items() if ends[2] != reader.id}
+    before = {}
+    for name in reader.input_ports:
+        before.setdefault(name.lower(), {})[name] = links.get(name)
+    if isinstance(reader, Expression):
+        editing.set_formula(graph, reader.id, " + ".join(texts))
+    else:
+        assert editing.set_parameters(graph, reader.id, cases_of(texts)) == []
+
+    reads = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
+    for name in reader.input_ports:
+        source, output = editing.named_output(graph, name)
+        by_name = (source.id, output) if output and not graph.would_loop(source.id, reader.id) else None
+        had = before.get(name.lower(), {})
+        if had.get(name):
+            assert reads.get(name) == had[name]
+        elif None in had.values():
+            assert reads.get(name) in had.values()
+        elif had:       # another spelling, which gets the link of one that is gone
+            assert reads.get(name) in {*had.values(), by_name}
+        else:
+            assert reads.get(name) == by_name
+    assert {link: ends for link, ends in all_links(graph).items() if ends[2] != reader.id} == others
 
 
 def pick_element(rng, graph, kind=object):
@@ -184,19 +241,18 @@ def places(formula):
 
 def what_formulas_read(graph):
     """
-    For every Expression and each place where its formula names an element: the input,
+    For every element with formulas and each place where they name an element: the input,
     what is linked to it, as (element id, output) or None, and what its name stands for.
     """
     reads = {}
-    for x in graph.elements.values():
-        if isinstance(x, Expression):
-            links = {c.to_port_name: (c.from_element_id, c.from_port_name)
-                     for c in graph.get_connections_to(x.id)}
-            reads[x.id] = []
-            for name in places(x.formula):
-                if name in x.input_ports:
-                    source, output = editing.named_output(graph, name)
-                    reads[x.id].append((name, links.get(name), (source and source.id, output)))
+    for x in with_formulas(graph):
+        links = {c.to_port_name: (c.from_element_id, c.from_port_name)
+                 for c in graph.get_connections_to(x.id)}
+        reads[x.id] = []
+        for name in (name for formula in x.formulas() for name in places(formula)):
+            if name in x.input_ports:
+                source, output = editing.named_output(graph, name)
+                reads[x.id].append((name, links.get(name), (source and source.id, output)))
     return reads
 
 
@@ -233,7 +289,7 @@ def check_outlets(graph, element, old_table, new_table, rows, links, formulas, r
 
     after = all_links(graph)
     for link, (source, output, target, port) in links.items():
-        if isinstance(graph.get_element(target), Expression):
+        if graph.get_element(target).formulas():
             continue
         output_now = names.get(output, output) if source == element.id else output
         port_now   = names.get(port, port) if target == element.id else port
@@ -360,10 +416,24 @@ def change_reading(rng, graph, table):
     assert list(table.input_ports) == (["input"] if values["read_with"] == "input" else [])
 
 
+def change_levels(rng, graph, switch):
+    """Refused if it would turn off before it turns on. No level changes a link."""
+    links, formulas = all_links(graph), what_formulas_read(graph)
+    values = {"turns_on": rng.choice(["above", "below"]), "on_at": rng.randint(0, 5), "off_at": rng.randint(0, 5)}
+    difference = values["on_at"] - values["off_at"]
+    is_good = difference >= 0 if values["turns_on"] == "above" else difference <= 0
+    try:
+        assert editing.set_parameters(graph, switch.id, values) == [] and is_good
+    except editing.EditError:
+        assert not is_good
+        raise
+    assert all_links(graph) == links and what_formulas_read(graph) == formulas
+
+
 def random_edit(rng, graph):
-    action = rng.choice(["add", "add", "delete", "rename", "set_formula",
+    action = rng.choice(["add", "add", "delete", "rename", "set_formula", "set_formula",
                          "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units",
-                         "method", "reading"])
+                         "method", "reading", "levels"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -371,6 +441,8 @@ def random_edit(rng, graph):
             name = editing.free_name(graph, rng.choice(["A", "Rain", "S"]))
         if kind is Expression:
             editing.add(graph, Expression(name, pick_formula(rng, graph)))
+        elif kind is Selector:
+            editing.add(graph, Selector(name, **cases_of(pick_formulas(rng, graph, rng.choice([1, 3, 5])))))
         elif kind is Reservoir:
             editing.add(graph, Reservoir(name, bathymetry=rng.choice([[], CURVE])))
         else:
@@ -386,9 +458,15 @@ def random_edit(rng, graph):
         removed = editing.rename(graph, element.id, pick_name(rng, graph))
         check_rename(graph, element, formulas, removed)
     elif action == "set_formula":
-        expression = pick_element(rng, graph, Expression)
-        if expression is not None:
-            editing.set_formula(graph, expression.id, pick_formula(rng, graph))
+        readers = with_formulas(graph)
+        reader  = rng.choice(readers) if readers else None
+        if isinstance(reader, Expression):
+            set_formulas(graph, reader, [pick_formula(rng, graph)])
+        elif reader is not None:        # some of its formulas stay, and rows can come and go
+            texts = [*reader.formulas(), *["1"] * rng.choice([0, 0, 2])][-rng.choice([3, 5, 7]):]
+            for n in rng.sample(range(len(texts)), min(len(texts), rng.choice([1, 1, 2, 3]))):
+                (texts[n],) = pick_formulas(rng, graph, 1)
+            set_formulas(graph, reader, texts)
     elif action == "link":
         target = pick_element(rng, graph)
         inputs = list(target.input_ports)
@@ -407,7 +485,7 @@ def random_edit(rng, graph):
             random_outlets(rng, graph, rng.choice(elements))
     elif action == "units":
         element = pick_element(rng, graph, FieldElement)
-        if element is not None:     # refused for one that still needs outlets or points
+        if hasattr(element, "units"):       # refused for one that still needs outlets or points
             formulas = what_formulas_read(graph)
             editing.set_parameters(graph, element.id, {"units": rng.choice(["-", "ML", "mm"])})
             assert what_formulas_read(graph) == formulas
@@ -419,6 +497,10 @@ def random_edit(rng, graph):
         table = pick_element(rng, graph, LookupTable)
         if table is not None:
             change_reading(rng, graph, table)
+    elif action == "levels":
+        switch = pick_element(rng, graph, Switch)
+        if switch is not None:
+            change_levels(rng, graph, switch)
     elif action == "move":
         editing.move(graph, {element.id: (rng.uniform(0, 500), rng.uniform(0, 500))})
     else:   # clear a reservoir's curve, or give it one
@@ -489,18 +571,49 @@ def test_random_edits_reach_the_linked_input_of_a_lookup_table(monkeypatch):
     assert removed.count(1) > 5 and removed.count(0) > 5
 
 
+def test_random_edits_reach_the_newest_elements(monkeypatch):
+    """
+    Edits of the formulas of a Selector, and of elements and outlets that it names, some of
+    which take a link from it. Or the tests in this file would prove nothing about them.
+    """
+    reached = Counter()
+
+    def counted(edit):
+        def run(graph, element_id, *args):
+            picks = {el: el.formulas() for el in graph.elements.values() if isinstance(el, Selector)}
+            removed = edit(graph, element_id, *args) or []
+            what = "formulas" if args and "cases" in args[0] else edit.__name__
+            for pick, formulas in picks.items():
+                reached[what] += pick.formulas() != formulas
+                reached[f"{what} removed a link"] += any(text.endswith(f" → {pick.name}") for text in removed)
+            reached[type(graph.get_element(element_id)).__name__] += 1
+            return removed
+        return run
+
+    for edit in (editing.rename, editing.set_parameters):
+        monkeypatch.setattr(editing, edit.__name__, counted(edit))
+    for seed in range(100):
+        test_random_edits(seed)
+    assert min(reached[name] for name in ("formulas", "Selector", "Switch", "Peak")) > 5
+    for seed in range(20):
+        test_random_changes_of_outlets(seed)
+    test_random_renames()
+    assert min(reached[name] for name in (
+        "rename", "rename removed a link", "set_parameters", "set_parameters removed a link")) > 20
+
+
 @pytest.mark.parametrize("seed", range(100))
 def test_random_changes_of_outlets(seed):
     """Formulas that name outlets in many ways, with inputs that are open or linked by hand."""
     rng = random.Random(seed)
     graph = model_with_outlets()
-    formulas = [el for el in graph.elements.values() if isinstance(el, Expression)]
+    formulas = with_formulas(graph) + [graph.get_element_by_name("Pick")] * 2
     for _ in range(25):
         element = graph.get_element_by_name(rng.choice(["Dam", "Weir", "Lake", "Share"]))
         x, outputs = rng.choice(formulas), list(element.output_ports)
         terms = [f"{element.name}.{name}" for name in (*outputs, rng.choice(OUTLETS[:4]))]
         terms += [element.name, terms[0].lower()]
-        editing.set_formula(graph, x.id, " + ".join(written(rng, t) for t in rng.sample(terms, 3)))
+        set_formulas(graph, x, [written(rng, t) for t in rng.sample(terms, 3)])
         unlink_formulas(rng, graph)
         linked = {c.to_port_name for c in graph.get_connections_to(x.id)}
         for port in x.input_ports:
@@ -522,7 +635,7 @@ def test_random_renames():
     for seed in range(200):
         rng = random.Random(seed)
         graph = model_with_outlets()
-        formulas = [el for el in graph.elements.values() if isinstance(el, Expression)]
+        formulas = with_formulas(graph) + [graph.get_element_by_name("Pick")] * 2
         for _ in range(10):
             element, new_name = pick_element(rng, graph), rng.choice(["Rain", "rain", "Wet", "Weir", "Dam", "A"])
             names = [el.name for el in graph.elements.values()] + [element.name.lower(), "wet", "Weir", "Dam"]
@@ -530,10 +643,10 @@ def test_random_renames():
             by_hand = rng.random() < 0.5
             if by_hand:
                 names = [rng.choice(names), element.name, element.name.lower(), new_name]
-            terms = " + ".join(written(rng, name) for name in rng.sample(names, 4))
+            terms = [written(rng, name) for name in rng.sample(names, 4)]
             x = rng.choice(formulas)
             try:
-                editing.set_formula(graph, x.id, terms)
+                set_formulas(graph, x, terms if isinstance(x, Expression) else [f"{terms[0]} > 0", *terms[2:]])
                 unlink_formulas(rng, graph)
                 linked = {c.to_port_name for c in graph.get_connections_to(x.id)}
                 for port in x.input_ports:

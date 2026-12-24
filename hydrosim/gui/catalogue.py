@@ -80,6 +80,12 @@ ENTRIES: tuple[Entry, ...] = (
           FLOWS, "routing", FieldDialog),
     Entry("Expression", "Expression", "Formula using other elements",
           FORMULAS, "expression", ExpressionDialog),
+    Entry("Selector", "Selector", "One of several formulas, by conditions",
+          FORMULAS, "selector", FieldDialog),
+    Entry("Switch", "Switch", "On at one level, off at another",
+          FORMULAS, "switch", FieldDialog),
+    Entry("Peak", "Peak", "Highest or lowest value so far",
+          FORMULAS, "peak", FieldDialog),
     Entry("TimeHistoryResult", "Time History", "Hydrograph result viewer",
           RESULTS, "timehistory", TimeHistoryDialog),
 )

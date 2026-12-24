@@ -59,6 +59,8 @@ def test_catalogue_is_complete():
         "Lag", "Sum", "Splitter", "Allocator", "Routing"]
     assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.STORES] == [
         "Water Store", "Reservoir", "Running Total", "Pool"]
+    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FORMULAS] == [
+        "Expression", "Selector", "Switch", "Peak"]
 
 
 def add_from_the_list(window, qtbot, entry):
@@ -1347,7 +1349,7 @@ def test_columns_of_other_kinds(qtbot):
     set_cell(rules, 1, 3, "5")
     set_cell(rules, 1, 0, "")
     assert form.values()["rules"] == [["0", "above", True, None], ["", "above", True, 5]]
-    assert form.problem() == "Rules, row 2: If: Formula is empty"
+    assert form.problem() == "Rules, row 2, If: Formula is empty"
     set_cell(rules, 1, 0, "t")
     set_cell(rules, 1, 3, "")
     assert form.values()["rules"][1] == ["t", "above", True, None] and form.problem() == ""

@@ -65,6 +65,7 @@ FONT_UI   = "Inter"
 FONT_MONO = "Fira Code"
 FONT_UI_FAMILY   = "Inter, Segoe UI, system-ui, sans-serif"
 FONT_MONO_FAMILY = "Fira Code, ui-monospace, SF Mono, Menlo, Consolas, monospace"
+FONT_FORMULA     = ["Fira Code", "Cascadia Mono", "Consolas", "Menlo", "monospace"]    # as in the style sheet
 
 # ── Type scale (pixels) ────────────────────────────────────────────────────────
 TEXT_XS       = 10

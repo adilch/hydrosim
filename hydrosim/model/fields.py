@@ -50,6 +50,11 @@ class Field:
             return [self._stored_row(row) for row in value]
         return copy.deepcopy(value)
 
+    def row_name(self, n: int) -> str:
+        """The row of a table with the number n, counted from 0: "Cases, row 1"."""
+        has_name = n < len(self.row_labels)
+        return f"{self.label}, {self.row_labels[n] if has_name else f'row {n + 1}'}"
+
     def wrong_kind(self, value: object) -> str:
         """
         "Delay (days) must be a number" if the value is of another kind, else "".
@@ -123,12 +128,14 @@ class Field:
         if self.row_labels and len(table) != len(self.row_labels):
             return f"{self.label} must have {len(self.row_labels)} rows"
         for n, row in enumerate(table):
-            place = f"{self.label}, {self.row_labels[n] if self.row_labels else f'row {n + 1}'}"
+            place = self.row_name(n)
             if not isinstance(row, (list, tuple)) or len(row) != len(self.columns):
                 count = len(self.columns)
                 return f"{place} must have {count} value{'' if count == 1 else 's'}"
             for column, cell in zip(self.columns, row):
                 problem = check(column, cell)
+                if problem.startswith(f"{column.label}: "):     # "Cases, row 1, If: …"
+                    return f"{place}, {problem}"
                 if problem:
                     return f"{place}: {problem}"
         return ""
