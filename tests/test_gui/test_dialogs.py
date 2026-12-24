@@ -4,12 +4,13 @@ from datetime import date
 
 import pytest
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QMessageBox
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
-from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
+from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog, _FormulaHighlighter
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
 from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
@@ -494,6 +495,35 @@ def test_an_unknown_output_is_a_reason(dialog_of, formula, problem):
     dialog._formula_edit.setPlainText(formula)
     assert dialog._errors == ([problem] if problem else [])
     assert dialog._ok_btn.isEnabled() == (not problem)
+
+
+def test_a_very_long_formula_has_no_colours(dialog_of, qtbot, monkeypatch):
+    """They would stop the window. The text is there from beginning to end, to be shortened."""
+    def coloured():
+        """For each line of the box, if it has colours."""
+        document = dialog._formula_edit.document()
+        return [bool(document.findBlockByNumber(n).layout().formats()) for n in range(document.blockCount())]
+
+    long   = "(Rain * 2\n+ max(12" + ", 2" * 3_327 + "))"
+    dialog = dialog_of(Expression("A", formula=long), Constant("Rain"))
+    box    = dialog._formula_edit
+    assert len(long) == 10_001 and box.toPlainText() == long and coloured() == [False, False]
+    assert dialog._formula_err.text() == "The formula is too long: it has 10001 characters, and 10000 is the most"
+
+    box.moveCursor(QTextCursor.MoveOperation.End)
+    for _ in range(2):      # only the second line changes
+        qtbot.keyClick(box, Qt.Key.Key_Backspace)
+        assert coloured() == [True, True]
+        qtbot.keyClick(box, Qt.Key.Key_ParenRight)
+        assert coloured() == [False, False]
+    assert box.toPlainText() == long
+    box.setPlainText("Rain * 2")
+    assert coloured() == [True] and dialog._formula_err.text() == ""
+
+    drawn = []
+    monkeypatch.setattr(_FormulaHighlighter, "setFormat", lambda *args: drawn.append(args))
+    box.setPlainText(long)      # not even for a moment
+    assert drawn == [] and coloured() == [False, False]
 
 
 def test_an_unknown_output_in_an_old_formula_is_only_shown(dialog_of):

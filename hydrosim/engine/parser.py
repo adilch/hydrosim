@@ -99,8 +99,9 @@ def spelling_problem(name: str) -> str:
 
 # ── Checking and compiling ────────────────────────────────────────────────────
 
-# Far more than anybody types, and still checked and calculated in a fraction of a second
-_MOST_CHARACTERS = 100_000
+# Far more than anybody types. A formula of this length is still checked, calculated, and shown
+# with its colours after each key, in a fraction of a second. The box of the formula takes longest.
+MOST_CHARACTERS = 10_000
 
 _TOO_COMPLEX = "The formula is too long or too deeply nested"
 
@@ -171,9 +172,9 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
     """The code of a formula, or None and what is wrong with it."""
     if not formula.strip():
         return None, ["Formula is empty"]
-    if len(formula) > _MOST_CHARACTERS:
+    if len(formula) > MOST_CHARACTERS:
         return None, [f"The formula is too long: it has {len(formula)} characters, "
-                      f"and {_MOST_CHARACTERS} is the most"]
+                      f"and {MOST_CHARACTERS} is the most"]
     try:
         tree = ast.parse(formula, mode="eval")
         problems = _problems(tree)
@@ -203,7 +204,7 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
 
 def _reference_nodes(formula: str) -> list[ast.Name | ast.Attribute]:
     """Where a formula names an element, "A" or "S.overflow". Empty if it cannot be read."""
-    if not formula.strip() or len(formula) > _MOST_CHARACTERS:
+    if not formula.strip() or len(formula) > MOST_CHARACTERS:
         return []
     try:
         tree = ast.parse(formula, mode="eval")
@@ -315,7 +316,8 @@ class ExpressionParser:
         finds: "Weir" can become "Lake" or "Weir.Town", and "Weir.Town" another output of
         another element. All else stays as it was typed, also spaces, brackets and line
         breaks in "( Weir ) . Town". A text that would not hold the new references stays
-        as it is; that can only be one that cannot be used as a formula, "(Weir := 1)".
+        as it is; that can only be one that cannot be used as a formula, "(Weir := 1)", or
+        one that would have more than MOST_CHARACTERS.
         """
         nodes = _reference_nodes(formula)
         if not nodes:

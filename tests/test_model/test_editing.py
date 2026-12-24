@@ -208,8 +208,23 @@ def test_formulas_that_cannot_be_read():
                  W="Rain " + "+ 1" * 40_000, T="'Rain' + 1", R="")
     editing.rename(g, by_name(g, "Rain").id, "Wet")
     assert (x.formula, by_name(g, "Z").formula) == ("Rain + ", "Wet * 2")
-    assert editing.unread_formulas(g, "Rain") == ["X", "Y", "W", "T"]
-    assert editing.unread_formulas(g, "Snow") == []
+    assert editing.formulas_left_alone(g, "Rain") == ["X", "Y", "W", "T"]
+    assert editing.formulas_left_alone(g, "Snow") == []
+
+
+@pytest.mark.parametrize("new_name, is_left", [("Rain_at_Penrith", True), ("Rain_gauge", True), ("Snow", False)])
+def test_a_formula_that_a_new_name_would_make_too_long(new_name, is_left):
+    """It stays as it is, and so do its links. This is told with those that cannot be read."""
+    long = "Rain" + " + RAIN" * 1_400
+    long += " " * (10_000 - len(long))
+    g, x = model(X=long, Y="Rain * 2", Z="Rain +", V="S.overflow + 1  # Rain")
+    before = inputs(g, x)
+    editing.rename(g, by_name(g, "Rain").id, new_name)
+    assert (x.formula == long) == is_left and by_name(g, "Y").formula == f"{new_name} * 2"
+    assert editing.formulas_left_alone(g, "Rain") == (["X", "Z"] if is_left else ["Z"])
+    if is_left:
+        assert before == dict.fromkeys(("Rain", "RAIN"), ("Rain", "value"))
+        assert inputs(g, x) == dict.fromkeys(("Rain", "RAIN"), (new_name, "value"))
 
 
 @pytest.mark.parametrize("name", ["", "2nd", "a b", "Rainfall", "rainfall", "max", "t", "if"])

@@ -55,7 +55,7 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> None:
     """
     Rename an element, also in the formulas that use it, and link it to those that use
     the new name already, which nothing had. An open input that named the element before
-    stays open. See unread_formulas() for the formulas that are left alone.
+    stays open. See formulas_left_alone() for the formulas that it cannot change.
     Raises EditError, and changes nothing, for a bad name.
     """
     problem = name_problem(graph, new_name, element_id)
@@ -79,15 +79,21 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> None:
         _link_input(graph, expression, name)
 
 
-def unread_formulas(graph: ModelGraph, name: str) -> list[str]:
+def formulas_left_alone(graph: ModelGraph, name: str) -> list[str]:
     """
-    The names of the Expressions with a formula that cannot be used and holds this word.
-    A rename leaves such a formula alone, because nobody can say what the word is there.
+    The names of the Expressions with a formula that still holds this name, which rename()
+    has taken from an element. Either the formula cannot be used, and nobody can say what the
+    word is there, or it would be too long with the new name.
     """
     word = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+
+    def names_it(formula: str) -> bool:
+        references = ExpressionParser.extract_references(formula)
+        return any(ref.partition(".")[0].lower() == name.lower() for ref in references)
+
     return [expression.name for expression in _expressions(graph)
             if word.search(expression.formula)
-            and ExpressionParser.validate_syntax(expression.formula)]
+            and (names_it(expression.formula) or ExpressionParser.validate_syntax(expression.formula))]
 
 
 # ── Elements ──────────────────────────────────────────────────────────────────

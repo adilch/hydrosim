@@ -442,18 +442,20 @@ def test_no_dialog_fills_an_open_input(window, name):
 def test_a_rename_tells_which_formulas_it_left_alone(window, boxes):
     """A file can hold formulas that cannot be read. Nobody can say what is a name in them."""
     show(window, Constant("Rain"), Expression("Good", "Rain * 2"))
-    for name, formula in (("Bad", "max(Rain, 2"), ("Worse", "2 * rain +"), ("Other", "Snow +")):
+    long = "Rain * " + "2 + " * 2_498 + "1"     # 10,000 characters
+    for name, formula in (("Bad", "max(Rain, 2"), ("Worse", "2 * rain +"), ("Other", "Snow +"), ("Long", long)):
         window._graph.add_element(Expression(name, formula))
     window._after_edit()
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Rainfall"))
     assert boxes.shown == [("Formulas left alone", (
-        "The formulas of these elements cannot be read, and still say \"Rain\":\nBad\nWorse\n"
-        "Write the new name there by hand."))]
-    assert element(window, "Good").formula == "Wet * 2" and element(window, "Bad").formula == "max(Rain, 2"
+        "The formulas of these elements still say \"Rain\":\nBad\nWorse\nLong\n"
+        "They cannot be read, or would have more than 10000 characters with the new name. Change them by hand."))]
+    assert element(window, "Good").formula == "Rainfall * 2" and element(window, "Bad").formula == "max(Rain, 2"
+    assert len(long) == 10_000 and element(window, "Long").formula == long
     assert_in_step(window)
     # Without a new name there is nothing to tell, and another spelling is the same name
-    edit(window, "Wet", lambda dialog: dialog._desc_field.setText("As measured"))
+    edit(window, "Rainfall", lambda dialog: dialog._desc_field.setText("As measured"))
     edit(window, "Bad", lambda dialog: dialog._name_field.setText("BAD"))
     assert len(boxes.shown) == 1
 
@@ -474,8 +476,8 @@ def test_removed_links_and_formulas_left_alone_are_told_in_one_box(window, boxes
     assert title == "Links removed"
     assert text.splitlines() == [
         "These links used inputs or outputs that no longer exist:", "Dam.level → Level", "Undo brings them back.", "",
-        "The formulas of these elements cannot be read, and still say \"Lake\":", "Bad",
-        "Write the new name there by hand."]
+        "The formulas of these elements still say \"Lake\":", "Bad",
+        "They cannot be read, or would have more than 10000 characters with the new name. Change them by hand."]
     assert_in_step(window)
 
 

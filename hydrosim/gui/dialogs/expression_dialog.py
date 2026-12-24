@@ -17,7 +17,7 @@ from hydrosim.gui.styles.theme import (
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
-from hydrosim.engine.parser import ExpressionParser, SAFE_FUNCTIONS
+from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser, SAFE_FUNCTIONS
 
 # ── Syntax highlighter ────────────────────────────────────────────────────────
 
@@ -27,6 +27,11 @@ _FN_NAMES = "|".join(re.escape(k) for k in SAFE_FUNCTIONS) if False else \
 import re as _re
 
 class _FormulaHighlighter(QSyntaxHighlighter):
+    """
+    The colours of a formula. One with more than MOST_CHARACTERS has none, because the box
+    would need seconds for each key to lay them out.
+    """
+
     def __init__(self, doc: QTextDocument, element_names: list[str]):
         super().__init__(doc)
         self._rules: list[tuple[QRegularExpression, QTextCharFormat]] = []
@@ -63,7 +68,21 @@ class _FormulaHighlighter(QSyntaxHighlighter):
                 fmt("#4CAF82", bold=True),
             ))
 
+        self._has_colours = not self._is_too_long()
+        doc.contentsChanged.connect(self._follow_length)
+
+    def _is_too_long(self) -> bool:
+        return self.document().characterCount() - 1 > MOST_CHARACTERS   # it counts the end too
+
+    def _follow_length(self) -> None:
+        """At the limit all lines get or lose their colours, and not only the one that was edited."""
+        if self._has_colours == self._is_too_long():
+            self._has_colours = not self._has_colours
+            self.rehighlight()
+
     def highlightBlock(self, text: str) -> None:
+        if self._is_too_long():
+            return
         for regex, fmt in self._rules:
             it = regex.globalMatch(text)
             while it.hasNext():

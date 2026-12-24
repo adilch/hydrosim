@@ -328,14 +328,14 @@ def value_of(formula, **values):
 
 
 def test_the_longest_formula():
-    """One of 100,000 characters works. One more is refused before Python reads it."""
+    """One of 10,000 characters works. One more is refused before Python reads it."""
     start, more = "max(abs(a)", ",abs(a)"
-    formula = start + more * ((100_000 - len(start) - 1) // len(more))
-    formula += " " * (99_999 - len(formula)) + ")"
-    assert len(formula) == 100_000 and value_of(formula, a=-2.0) == 2.0
+    formula = start + more * ((10_000 - len(start) - 1) // len(more))
+    formula += " " * (9_999 - len(formula)) + ")"
+    assert len(formula) == 10_000 and value_of(formula, a=-2.0) == 2.0
     assert ExpressionParser.extract_references(formula) == ["a"]
 
-    message = "The formula is too long: it has 100001 characters, and 100000 is the most"
+    message = "The formula is too long: it has 10001 characters, and 10000 is the most"
     assert ExpressionParser.validate_syntax(formula + " ") == [message]
     assert ExpressionParser.extract_references(formula + " ") == []
     with pytest.raises(ExpressionEvaluationError, match=message):

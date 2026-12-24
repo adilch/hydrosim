@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.gui import catalogue
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -1237,13 +1238,13 @@ class MainWindow(QMainWindow):
                     "Undo brings them back.",
                 )))
             if element.name.lower() != old_name.lower():
-                unread = editing.unread_formulas(self._graph, old_name)
-                if unread:
+                left_alone = editing.formulas_left_alone(self._graph, old_name)
+                if left_alone:
                     parts.append("\n".join((
-                        "The formulas of these elements cannot be read, and still say "
-                        f"\"{old_name}\":",
-                        *unread,
-                        "Write the new name there by hand.",
+                        f"The formulas of these elements still say \"{old_name}\":",
+                        *left_alone,
+                        f"They cannot be read, or would have more than {MOST_CHARACTERS} "
+                        "characters with the new name. Change them by hand.",
                     )))
             if parts:
                 self._warn("Links removed" if dlg.removed_links else "Formulas left alone",
