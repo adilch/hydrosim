@@ -1,6 +1,8 @@
 """Property dialog for Reservoir elements."""
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
@@ -203,6 +205,7 @@ class ReservoirDialog(BaseElementDialog):
                 row[1] if len(row) > 1 else "",
                 row[2] if len(row) > 2 else "",
             )
+        self._cells_at_opening = self._cells()
         lay.addWidget(self._table)
 
         # Table buttons
@@ -261,11 +264,20 @@ class ReservoirDialog(BaseElementDialog):
         return s
 
     def _add_table_row(self, elev="", vol="", area="") -> None:
+        # Curves imported from CSV long ago hold nan where the file had no area
+        if isinstance(area, float) and math.isnan(area):
+            area = None
         r = self._table.rowCount()
         self._table.insertRow(r)
         for c, val in enumerate([elev, vol, area]):
             text = "" if val is None else number_text(val)
             self._table.setItem(r, c, QTableWidgetItem(text))
+
+    def _cells(self) -> list[list[str]]:
+        """The texts of the table."""
+        rows, columns = self._table.rowCount(), self._table.columnCount()
+        return [[self._table.item(r, c).text() for c in range(columns)]
+                for r in range(rows)]
 
     def _add_empty_row(self) -> None:
         self._add_table_row()
@@ -379,7 +391,9 @@ class ReservoirDialog(BaseElementDialog):
             None if self._unbounded_cb.isChecked()
             else self._max_volume_spin.number()
         )
-        self.element.bathymetry, _ = self._get_bathymetry()
+        # A table that was left alone does not show all that the curve holds
+        if self._cells() != self._cells_at_opening:
+            self.element.bathymetry, _ = self._get_bathymetry()
         # Rebuild dynamic ports (level, area) based on new data
         self.element._define_ports()   # ports repeat the units
         self.element.rebuild_output_ports()

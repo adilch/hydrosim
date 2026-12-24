@@ -230,11 +230,27 @@ def test_preview_needs_a_readable_table(dialog_of, boxes):
     assert boxes.shown == [("No Preview", "Row 2: 'abc' is not a number")]
 
 
-def test_a_curve_with_gaps_opens(dialog_of):
-    dialog = dialog_of(Reservoir("A", bathymetry=[[0, 0, None], [1, 5, None], [2, 9]]))
+@pytest.mark.parametrize("gap", [None, float("nan")], ids=["none", "nan"])
+def test_a_curve_with_gaps_opens(dialog_of, gap):
+    curve = [[0, 0, gap], [1, 5, gap], [2, 9]]
+    dialog = dialog_of(Reservoir("A", bathymetry=[list(row) for row in curve]))
     assert dialog._errors == []
+    assert [row[2] for row in table(dialog)] == ["", "", ""]
     dialog._ok_btn.click()
-    assert dialog.element.bathymetry == [[0, 0], [1, 5], [2, 9]]
+    assert repr(dialog.element.bathymetry) == repr(curve)   # nan is not equal to nan
+
+
+def test_an_edited_curve_with_gaps_is_stored_without_them(dialog_of):
+    dialog = dialog_of(Reservoir("A", bathymetry=[[0, 0, float("nan")], [1, 5]]))
+    dialog._table.item(1, 1).setText("6")
+    dialog._ok_btn.click()
+    assert dialog.element.bathymetry == [[0, 0], [1, 6]]
+
+
+def test_nan_typed_as_an_area_is_an_error(dialog_of):
+    dialog = lake_dialog(dialog_of)
+    fill(dialog, ("0", "0", "nan"), ("1", "5"))
+    assert dialog._errors == ["Row 1: 'nan' is not a number"]
 
 
 def test_a_series_with_a_third_column_opens(dialog_of):
