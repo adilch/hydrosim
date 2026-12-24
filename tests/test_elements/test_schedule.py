@@ -188,3 +188,21 @@ def test_every_run_starts_anew():
 ])
 def test_summary(parameters, text):
     assert Schedule("Release", **parameters).summary() == text
+
+
+@pytest.mark.parametrize("start, first, step, off", [
+    (0.2083, 0.2083, 0.25, 0), (0.0417, 0.0417, 1, 0), (0.2083, 3.2083, 0.25, 12), (0.2083, 0.25, 1 / 24, 1),
+    (0.2083, 0.2917, 1 / 24, 2),        # 7/24 is no whole number of steps after 0.2083
+    (0.0556, 1.0556, 1 / 24, 24), (0.0556, 0.3056, 0.25, 1), (0.1429, 7.1429, 1, 7),
+    (0.6667, 0, 1 / 3, 0), (100.25, 100.2917, 1 / 24, 1), (0, 1.0556, 1.0556, 1),
+])
+def test_a_first_day_that_begins_with_a_step(start, first, step, off):
+    """It is on for 1 of 4 steps, and neither a hair of the one before nor of the one after."""
+    pump, graph = Schedule("Pump", amount=100, first_day=first, lasts=step, repeats=True, every=4 * step), ModelGraph()
+    graph.add_element(pump)
+    settings = SimulationSettings(start, round(start + 40 * step, 6), step, "elapsed", None)
+    value, on, count = run_graph(graph, settings, [(pump, port) for port in ("value", "on", "count")])
+    shift = 2 if first == 0 else 0      # it began 2 steps before the run
+    right = [float(n >= off and (n - off + shift) % 4 == 0) for n in range(40)]
+    assert on == right and value == pytest.approx([100 * part for part in right], abs=1e-9)
+    assert count == [float(max(0, (n - off + shift) // 4 + 1)) for n in range(40)]

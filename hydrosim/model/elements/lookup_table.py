@@ -83,7 +83,7 @@ class LookupTable(FieldElement):
         """A run must not need a date that the calendar does not have."""
         if self.read_with not in _LAST:
             return []
-        last_step = max(settings.start_time, settings.runs_to - settings.dt)
+        last_step = max(settings.exact_start, settings.runs_to - settings.dt)
         try:
             RunInfo(settings, {}).date_at(last_step)
         except OverflowError:
@@ -101,17 +101,19 @@ class LookupTable(FieldElement):
         return f"{count} {'point' if count == 1 else 'points'}{how.get(str(self.read_with), '')}"
 
     def initialise(self, state: SimState) -> None:
-        state.memory[self.id] = _Curve(self.points, self.between == "line", self._continues())
+        ahead = 0.0 if self.between == "line" else _HAIR + state.run.settings.typed_late
+        state.memory[self.id] = _Curve(self.points, self.between == "line", self._continues(), ahead)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
+        curve = state.memory[self.id]
         if self.read_with == "input":
             at = connections_in["input"]
         elif self.read_with == "elapsed":
-            at = state.t if self.between == "line" else state.t + _HAIR
+            at = state.t + curve.ahead
         else:
             day = state.run.date_at(state.t)
             at  = day.month if self.read_with == "month" else day.timetuple().tm_yday
-        state.set(self.id, "value", state.memory[self.id].value(at))
+        state.set(self.id, "value", curve.value(at))
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -122,8 +124,9 @@ class LookupTable(FieldElement):
 class _Curve:
     """The points in order, as a run needs them."""
 
-    def __init__(self, points: Sequence[Sequence[float]], by_line: bool, continues: bool):
+    def __init__(self, points: Sequence[Sequence[float]], by_line: bool, continues: bool, ahead: float):
         points = sorted(points)
+        self.ahead      = ahead     # how far after a step begins its time is read
         self._at        = [float(at) for at, _ in points]
         self._values    = [float(value) for _, value in points]
         self._by_line   = by_line

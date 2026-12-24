@@ -97,10 +97,11 @@ class TimeSeries(ElementBase):
 
         return errors
 
-    def prepare(self) -> None:
+    def prepare(self, typed_late: float = 0.0) -> None:
         """
         Build the SciPy interpolator from self.data.
         Must be called after data is set and before compute().
+        typed_late: see SimulationSettings.
         """
         if not self.data:
             # Empty — prepare a zero-returning fallback
@@ -119,11 +120,11 @@ class TimeSeries(ElementBase):
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
-        self._interpolator = (lambda t: read(t + _HAIR)) if is_stepped else read
+        self._interpolator = (lambda t: read(t + _HAIR + typed_late)) if is_stepped else read
         self._prepared = True
 
     def prepare_run(self, run: RunInfo) -> None:
-        self.prepare()
+        self.prepare(run.settings.typed_late)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:

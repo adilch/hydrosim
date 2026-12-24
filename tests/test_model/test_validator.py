@@ -281,6 +281,20 @@ def test_a_time_series_must_last_as_long_as_the_run(data_end, end, dt, runs_to):
         f"'R': data ends at t={data_end} but simulation runs to t={runs_to}. Flat extrapolation will be used."])
 
 
+@pytest.mark.parametrize("start, end, dt, data_end, runs_to", [
+    (0.2083, 3.2083, 0.25, 3.2083, None), (0.2083, 3.2083, 0.25, 3.208333, None),
+    (0.2083, 3.2083, 0.25, 3.2, "3.208333333"), (0, 3.6667, 2, 3.666667, None),     # it goes on to day 4
+])
+def test_a_time_series_that_ends_with_a_rounded_end_time(start, end, dt, data_end, runs_to):
+    g = ModelGraph()
+    rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
+    g.add_element(rain); g.add_element(chart)
+    g.add_connection(_conn(rain, "value", chart, "series_1"))
+    warnings = ModelValidator(g).get_warnings(SimulationSettings(start, end, dt, "elapsed", None))
+    assert [w.message for w in warnings if w.code == "TIMESERIES_SHORT"] == ([] if runs_to is None else [
+        f"'R': data ends at t={data_end} but simulation runs to t={runs_to}. Flat extrapolation will be used."])
+
+
 def test_no_timeseries_warning_when_covers_period():
     g  = ModelGraph()
     ts = TimeSeries(name="R", data=[[0, 0], [365, 5]])

@@ -135,7 +135,7 @@ class SimulationSettingsDialog(QDialog):
         n = max(0, settings.n_steps)
         text = f"Computed: {n:,} timesteps"
         last_day = number_text(settings.runs_to)
-        if n and last_day != number_text(settings.end_time):
+        if n and last_day != number_text(settings.exact_end):
             text += f", up to day {last_day}"
         self._computed_lbl.setText(text)
         self._ok_btn.setEnabled(n > 0)

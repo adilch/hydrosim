@@ -404,6 +404,71 @@ def test_every_step_of_a_long_run_is_in_its_day(typed, start, first_date):
         assert np.array_equal(np.floor(times + 1e-9), exact)
 
 
+# ── A run begins on time, also if its start is rounded ───────────────────────
+
+BEGINS = {0.2083: "5/24", 0.0417: "1/24", 0.3333: "1/3", 0.6667: "2/3", 10.7083: "257/24", 0.0556: "1/18",
+          0.1429: "1/7", 0.208333: "5/24", 0.666667: "2/3", 10.708333: "257/24", 100.25: "401/4"}
+
+
+@pytest.mark.parametrize("start, step, years, first_date", [
+    (start, step, 1, first_date) for first_date in (None, date(2021, 3, 1)) for start in BEGINS
+    for step in (1, 0.25, 0.0417, 0.041667, 0.3333, 0.333333)] + [
+    (start, step, 10, None) for start in (0.2083, 0.6667, 0.0556, 10.708333) for step in (0.0417, 0.333333)])
+def test_a_run_with_a_rounded_start(start, step, years, first_date):
+    """
+    What is typed with the same decimals as the start belongs to the step that begins then: the rows
+    of data, the points of a table and the first day of a schedule. Whole days are where they were.
+    """
+    def typed(days):
+        """So many days after the start, with as many decimals."""
+        return round(start + days, 6 if start in (0.208333, 0.666667, 10.708333) else 4)
+
+    days     = _run_days(first_date, years)
+    whole    = [[day, day] for day in range(days + 101)]
+    same     = [[typed(day), day] for day in range(days + 1)]
+    elements = [
+        TimeSeries("Midnight", data=whole), LookupTable("Days", read_with="elapsed", points=whole, between="previous"),
+        TimeSeries("Same", data=same), LookupTable("Hours", read_with="elapsed", points=same, between="previous"),
+        LookupTable("Month", read_with="month", points=[[m, m] for m in range(1, 13)]),
+        Schedule("Pump", first_day=start, lasts=0.25, repeats=True, every=1),
+        Schedule("Gate", first_day=typed(3), lasts=1, repeats=True, every=7)]
+    g, ports = ModelGraph(), [(element, port) for element in elements for port in element.output_ports]
+    for element in elements:
+        chart = TimeHistoryResult(name=f"{element.name}_Plot")
+        g.add_element(element); g.add_element(chart)
+        for n, port in enumerate(element.output_ports, 1):
+            g.add_connection(_conn(element, port, chart, f"series_{n}"))
+    settings = SimulationSettings(start, typed(days), step, "calendar" if first_date else "elapsed", first_date)
+    results  = SimulationRunner(g, settings).run()
+    assert (settings.start_time, settings.end_time) == (start, typed(days))
+
+    # What it must be, in a part of a day of which every time here is a whole number
+    exact, step = Fraction(BEGINS[start]), MEANT.get(step, Fraction(step))
+    a_day  = math.lcm(exact.denominator, step.denominator, 4)
+    first  = int(exact * a_day)
+    begin  = first + np.arange(round(days / step)) * int(step * a_day)
+    end    = begin + int(step * a_day)
+    day    = begin // a_day
+    after  = (begin - first) // a_day
+    months = np.array([(first_date + timedelta(d) if first_date else date(2001, 1, 1) + timedelta(d % 365)).month
+                       for d in range(days + 101)])
+    expected = [day, day, after, after, months[day], *_on_time(begin, end, first, a_day // 4, a_day),
+                *_on_time(begin, end, first + 3 * a_day, a_day, 7 * a_day)]
+
+    assert results.timesteps[0] == float(exact) and len(results.timesteps) == len(begin)
+    assert np.abs(results.timesteps - begin / a_day).max() < 1e-9
+    for (element, port), right in zip(ports, expected, strict=True):
+        miss = 1e-9 if isinstance(element, Schedule) and port == "value" else 0
+        assert np.abs(results.get_series(element.id, port) - right).max() <= miss, (element.name, port)
+
+
+def test_the_elements_are_told_the_exact_start(monkeypatch):
+    seen = []
+    monkeypatch.setattr(Constant, "initialise", lambda self, state: seen.append(state.t))
+    SimulationRunner(_simple_graph()[0], SimulationSettings(0.2083, 3.2083, 0.25, "elapsed", None)).run()
+    assert seen == [5 / 24]
+
+
 # ── So do the times of the elements ───────────────────────────────────────────
 
 @pytest.mark.parametrize("step, first, lasts, every", [

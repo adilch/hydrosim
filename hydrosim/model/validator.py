@@ -17,6 +17,7 @@ from hydrosim.model.base import (
     SimulationSettings,
     ValidationError,
     ValidationWarning,
+    exact_time,
 )
 from hydrosim.model.fields import number_text
 
@@ -283,7 +284,7 @@ class ModelValidator:
                 continue
             data_end = el.data[-1][0]
             # No step begins after the end time, also if the last one ends after it
-            if data_end < min(settings.end_time, settings.runs_to):
+            if exact_time(data_end) < min(settings.exact_end, settings.runs_to):
                 warnings.append(ValidationWarning(
                     code=WARN_TIMESERIES_SHORT,
                     element_id=el.id,

@@ -56,7 +56,7 @@ class Schedule(FieldElement):
 
     def initialise(self, state: SimState) -> None:
         state.memory[self.id] = _Times(
-            exact_time(self.first_day), exact_time(self.lasts),
+            state.run.settings.exact_point(self.first_day), exact_time(self.lasts),
             exact_time(self.every) if self.repeats else math.inf,
             1 if not self.repeats else math.inf if self.times is None else self.times)
 

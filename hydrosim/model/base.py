@@ -79,8 +79,8 @@ def exact_time(days: float) -> float:
     a whole number of half hours, or such a part. A time with fewer decimals is never as near
     to one of these, unless it is one.
 
-    For every time that is compared with the steps of a run. An element keeps the time as it
-    was typed, and takes the exact one only to calculate.
+    For every time that is compared with the steps of a run. An element and the settings keep
+    a time as it was typed, and take the exact one only to calculate.
     """
     size = abs(days)        # the first day of a Schedule can be before the start
     if not math.isfinite(size * 1440.0):
@@ -98,8 +98,8 @@ def exact_time(days: float) -> float:
 
 @dataclass
 class SimulationSettings:
-    start_time: float
-    end_time:   float
+    start_time: float        # as typed. A run begins at exact_start
+    end_time:   float        # as typed, see exact_end and runs_to
     dt:         float        # see exact_time
     time_mode:  str          # "elapsed" | "calendar"
     start_date: date | None  # only used when time_mode == "calendar"
@@ -108,8 +108,38 @@ class SimulationSettings:
         self.dt = exact_time(self.dt)
 
     @property
+    def exact_start(self) -> float:
+        return exact_time(self.start_time)
+
+    @property
+    def exact_end(self) -> float:
+        return exact_time(self.end_time)
+
+    @property
+    def typed_late(self) -> float:
+        """
+        How long after the exact start the typed one is, or 0. The times of data that were
+        typed like the start, such as 0.6667 and 1.6667, are as late, and belong to the steps
+        that begin at 2/3 and 1 2/3.
+        """
+        return max(0.0, self.start_time - self.exact_start)
+
+    def exact_point(self, t: float) -> float:
+        """
+        The exact time of a point in time, such as the first day of a Schedule. One that was
+        typed a whole number of steps away from the start stays so, also if exact_time() does
+        not know it: with the start at 0.0556, which is 1/18, the time 1.0556 is a day later.
+        """
+        if self.exact_start != self.start_time:
+            days = t - self.start_time
+            miss = math.remainder(days, self.dt)
+            if abs(miss) < 1e-9:
+                return self.exact_start + (days - miss)
+        return exact_time(t)
+
+    @property
     def n_steps(self) -> int:
-        return int(round((self.end_time - self.start_time) / self.dt))
+        return int(round((self.exact_end - self.exact_start) / self.dt))
 
     @property
     def runs_to(self) -> float:
@@ -117,9 +147,9 @@ class SimulationSettings:
         The end of the last step. It is the end time, unless that is no whole number of
         steps away: a run to day 365 in steps of 7 days ends on day 364.
         """
-        end = self.start_time + self.n_steps * self.dt
-        is_whole = math.isclose(end, self.end_time, rel_tol=1e-15, abs_tol=1e-9)
-        return self.end_time if is_whole else end
+        end = self.exact_start + self.n_steps * self.dt
+        is_whole = math.isclose(end, self.exact_end, rel_tol=1e-15, abs_tol=1e-9)
+        return self.exact_end if is_whole else end
 
     @property
     def timesteps(self) -> np.ndarray:
@@ -127,7 +157,7 @@ class SimulationSettings:
         Array of time values at the start of each step. They are dt apart. (start + i * dt
         has other last digits, with which a step can miss the point of data that it is on.)
         """
-        return np.linspace(self.start_time, self.runs_to, self.n_steps, endpoint=False)
+        return np.linspace(self.exact_start, self.runs_to, self.n_steps, endpoint=False)
 
 
 @dataclass(frozen=True)

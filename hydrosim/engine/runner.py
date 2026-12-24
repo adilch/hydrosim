@@ -132,7 +132,7 @@ class SimulationRunner:
 
     def _initialise_state(self, run: RunInfo) -> SimState:
         return SimState(
-            t=self.settings.start_time,
+            t=self.settings.exact_start,
             dt=self.settings.dt,
             step=0,
             values={},

@@ -124,6 +124,19 @@ def test_other_times_are_taken_for_exact_ones_too(typed, exact):
     assert float(exact_time(typed)) == float(exact)
 
 
+@pytest.mark.parametrize("start, end, dt, count, first, runs_to", [
+    (0.2083, 3.2083, 0.25, 12, 5 / 24, 77 / 24), (0.6667, 365.6667, 1, 365, 2 / 3, 365 + 2 / 3),
+    (10.7083, 20, 1, 9, 257 / 24, 257 / 24 + 9), (0, 0.7083, 1 / 24, 17, 0, 17 / 24),
+    (0.1429, 1, 1 / 7, 6, 1 / 7, 1), (0.3333, 0.6667, 0.0001, 3333, 1 / 3, 1 / 3 + 0.3333), (100.25, 101.25, 0.25, 4, 100.25, 101.25), (2.37, 5.37, 1, 3, 2.37, 5.37),
+])
+def test_the_start_and_the_end_of_a_run_are_exact(start, end, dt, count, first, runs_to):
+    """The numbers that were typed stay, for the dialog and the file."""
+    settings = SimulationSettings(start, end, dt, "elapsed", None)
+    assert (settings.n_steps, settings.timesteps[0]) == (count, first)
+    assert settings.runs_to == pytest.approx(runs_to, rel=0, abs=1e-12)
+    assert (settings.start_time, settings.end_time) == (start, end)
+
+
 def test_connection_auto_id():
     c = Connection("", "a", "value", "b", "inflow")
     assert len(c.id) == 36

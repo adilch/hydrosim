@@ -229,6 +229,8 @@ def test_settings_without_a_step_are_refused(settings_dialog, qtbot):
     (0.0, 365.0, 0.04166666667, "8,760 timesteps"), (0.0, 365.0, 0.041667, "8,760 timesteps"),
     (999999.0, 1000000.0, 0.33334, "3 timesteps"),      # up to day 1000000.00002
     (0.0, 5.0, 30.0, "0 timesteps"),
+    (0.2083, 3.2083, 0.25, "12 timesteps"), (0.0, 0.7083, 1 / 24, "17 timesteps"),      # rounded, as typed
+    (0.2083, 3.5, 0.25, "13 timesteps, up to day 3.458333333"),
 ])
 def test_settings_say_up_to_when_the_run_goes(settings_dialog, start, end, dt, text):
     """If that is not the end time."""
@@ -246,6 +248,15 @@ def test_a_typed_time_step_is_the_exact_one(settings_dialog, qtbot, typed, dt, c
     type_into(qtbot, dialog._dt_spin, typed)
     assert dialog.get_settings().dt == dt
     assert dialog._computed_lbl.text() == f"Computed: {count}{'' if 'day' in count else ' timesteps'}"
+
+
+def test_a_rounded_start_stays_as_it_was_typed(settings_dialog, qtbot):
+    dialog = settings_dialog(0.0, 3650.0, 1.0, "elapsed", None)
+    type_into(qtbot, dialog._start_spin, "0.2083")
+    type_into(qtbot, dialog._end_spin, "3.2083")
+    settings = dialog.get_settings()
+    assert (settings.start_time, settings.end_time, settings.n_steps) == (0.2083, 3.2083, 3)
+    assert settings_dialog(0.2083, 3.2083, 1.0, "elapsed", None)._start_spin.number() == 0.2083
 
 
 def test_settings_say_up_to_when_a_run_with_dates_goes(settings_dialog, qtbot):
