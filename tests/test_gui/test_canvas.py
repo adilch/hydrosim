@@ -103,7 +103,6 @@ def test_sync_shows_the_elements_of_a_restored_model(window):
     window._scene.sync(window._graph)
 
     window._graph, _ = snapshot.restore(before)
-    window._set_modified(False)
     window._scene.sync(window._graph)
 
     assert item(window, "SoilMoisture") is card
@@ -289,7 +288,8 @@ def test_opening_the_same_file_again_starts_fresh(window):
 
 def test_the_window_keeps_its_files_in_the_temporary_home(window, home):
     path = open_example(window, HAWKESBURY)
-    window._set_modified(True)
+    editing.delete(window._graph, [item(window, "PET").element.id])
+    window._after_edit()
     window._autosave()
     assert Path.home() == home and path.parent == home
     kept = {p.name for p in (home / ".hydrosim").rglob("*") if p.is_file()}
@@ -298,7 +298,7 @@ def test_the_window_keeps_its_files_in_the_temporary_home(window, home):
 
 def test_boxes_answer_from_the_replies(window, boxes):
     window._graph.add_element(Constant("Rain"))
-    window._set_modified(True)
+    window._after_edit()
     boxes.replies = [QMessageBox.StandardButton.Save, ""]
     window._on_new()
     assert boxes.shown == [

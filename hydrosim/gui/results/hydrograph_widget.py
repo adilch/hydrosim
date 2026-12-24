@@ -646,6 +646,7 @@ class ResultTab(QWidget):
         self._results_store  = results_store
         self._graph          = graph
         self._configs:       list[SeriesConfig] = []
+        self._drawn_look:    tuple = ()
 
         self._build_configs()
 
@@ -957,10 +958,26 @@ class ResultTab(QWidget):
         legend_loc = self._get_legend_loc()
         self._plot.redraw(time_arr, self._configs, self._results_store,
                           self._result_element, legend_loc=legend_loc)
+        self._drawn_look = self._look()
         # Table is populated lazily when user switches to table view
 
     def _on_series_changed(self) -> None:
         self._draw()
+
+    def _look(self) -> tuple:
+        """What the drawing takes from the chart's settings."""
+        chart = self._result_element
+        return (chart.title or chart.name, chart.y_axis_label, chart.y_axis_units,
+                chart.y_min, chart.y_max)
+
+    def rebind(self, result_element: "TimeHistoryResult") -> None:
+        """
+        Take the settings from this element, which has the id of the old one. Draws
+        again only if they look different, because that undoes the user's zoom.
+        """
+        self._result_element = result_element
+        if self._look() != self._drawn_look:
+            self._draw()
 
     def refresh(self, results_store: "ResultsStore") -> None:
         self._results_store = results_store
@@ -1078,6 +1095,15 @@ class ResultsDashboard(QMainWindow):
             tab.refresh(results_store)
         self._update_status(results_store)
 
+    def rebind(self, graph: "ModelGraph") -> None:
+        self._graph = graph
+        for element_id, tab in self._tabs.items():
+            element = graph.elements.get(element_id)
+            if element is not None:
+                tab.rebind(element)
+                self._tab_widget.setTabText(
+                    self._tab_widget.indexOf(tab), element.title or element.name)
+
     def close_all_tabs(self) -> None:
         self._tab_widget.clear()
         self._tabs.clear()
@@ -1149,6 +1175,18 @@ class ResultWindowManager:
     def __init__(self):
         self._dashboard: ResultsDashboard | None = None
 
+    def add_result(
+        self,
+        result_element: "TimeHistoryResult",
+        results_store:  "ResultsStore",
+        graph:          "ModelGraph",
+        parent=None,
+    ) -> None:
+        """Fill the tab of a chart, and leave the window hidden if it is."""
+        if self._dashboard is None:
+            self._dashboard = ResultsDashboard(parent)
+        self._dashboard.show_result(result_element, results_store, graph)
+
     def show_result(
         self,
         result_element: "TimeHistoryResult",
@@ -1156,10 +1194,7 @@ class ResultWindowManager:
         graph:          "ModelGraph",
         parent=None,
     ) -> ResultsDashboard:
-        if self._dashboard is None:
-            self._dashboard = ResultsDashboard(parent)
-
-        self._dashboard.show_result(result_element, results_store, graph)
+        self.add_result(result_element, results_store, graph, parent)
         self._dashboard.show()
         self._dashboard.raise_()
         self._dashboard.activateWindow()
@@ -1168,6 +1203,19 @@ class ResultWindowManager:
     def refresh_all(self, results_store: "ResultsStore") -> None:
         if self._dashboard and self._dashboard.isVisible():
             self._dashboard.refresh_all(results_store)
+
+    def has(self, element_id: str) -> bool:
+        """Whether there is a tab for this chart: it was part of the model that ran."""
+        return self._dashboard is not None and element_id in self._dashboard._tabs
+
+    def rebind(self, graph: "ModelGraph") -> None:
+        """
+        To call when the model was edited or replaced: the open tabs show the charts
+        with the settings they have in `graph`. The results stay those of the run, and
+        a tab whose chart is gone keeps what it shows.
+        """
+        if self._dashboard:
+            self._dashboard.rebind(graph)
 
     def close_all(self) -> None:
         if self._dashboard:

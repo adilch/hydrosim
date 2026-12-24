@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
+from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, number_text
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
 from hydrosim.model import editing
 from hydrosim.model.base import InterpolationType, TimeSeriesType
@@ -107,8 +107,8 @@ class TimeSeriesDialog(BaseElementDialog):
     def _add_table_row(self, t: float = 0.0, v: float = 0.0) -> None:
         row = self._table.rowCount()
         self._table.insertRow(row)
-        self._table.setItem(row, 0, QTableWidgetItem(str(t)))
-        self._table.setItem(row, 1, QTableWidgetItem(str(v)))
+        self._table.setItem(row, 0, QTableWidgetItem(number_text(t)))
+        self._table.setItem(row, 1, QTableWidgetItem(number_text(v)))
 
     def _add_empty_row(self) -> None:
         last_t = 0.0

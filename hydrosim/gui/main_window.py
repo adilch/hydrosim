@@ -18,10 +18,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui.dialogs import number_text
 from hydrosim.gui.simulation_thread import SimulationThread
-from hydrosim.model import editing
+from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.history import History
 
 from hydrosim.gui.styles.theme import (
     APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CAT_EXPR, CAT_RESULT,
@@ -233,7 +235,7 @@ class _Toolbar(QWidget):
         self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
 
     def update_meta(self, dt: float, n_steps: int) -> None:
-        self._meta_label.setText(f"Δt = {dt} day · {n_steps} steps")
+        self._meta_label.setText(f"Δt = {number_text(dt)} day · {n_steps} steps")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -420,10 +422,10 @@ class MainWindow(QMainWindow):
 
         # Model state
         self._model_path:   Path | None = None
-        self._modified:     bool        = False
-        self._sim_settings  = SimulationSettings(0.0, 365.0, 1.0, "elapsed", None)
         self._results_store = None
-        self._sim_thread    = None
+        self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
+        self._sim_thread:   SimulationThread | None = None   # only during a run
+        self._run_count     = 0
 
         # Debug mode — off by default
         self._debug_mode:     bool = False
@@ -435,6 +437,7 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         self._setup_menus()
         self._connect_signals()
+        self._start_model(ModelGraph(), self._default_settings(), saved=True)
 
     # ── UI construction ───────────────────────────────────────────────────────
 
@@ -518,9 +521,7 @@ class MainWindow(QMainWindow):
         """Real canvas (Phase 7)."""
         from hydrosim.gui.canvas.scene import HydroScene
         from hydrosim.gui.canvas.view  import HydroView
-        from hydrosim.model.graph      import ModelGraph
 
-        self._graph  = ModelGraph()
         self._scene  = HydroScene()
         self._canvas = HydroView(self._scene)
 
@@ -554,6 +555,19 @@ class MainWindow(QMainWindow):
         file_menu.addMenu(self._recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(self._act_exit)
+
+        # ── Edit ──────────────────────────────────────────────────────────
+        edit_menu = mb.addMenu("Edit")
+
+        self._act_undo   = QAction("Undo",   self, shortcut="Ctrl+Z")
+        self._act_redo   = QAction("Redo",   self)
+        self._act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        self._act_delete = QAction("Delete", self)   # the canvas handles the key
+
+        edit_menu.addAction(self._act_undo)
+        edit_menu.addAction(self._act_redo)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self._act_delete)
 
         # ── Simulation ────────────────────────────────────────────────────
         sim_menu = mb.addMenu("Simulation")
@@ -642,6 +656,10 @@ class MainWindow(QMainWindow):
         self._act_save_as.triggered.connect(self._on_save_as)
         self._act_exit.triggered.connect(self.close)
 
+        self._act_undo.triggered.connect(self._on_undo)
+        self._act_redo.triggered.connect(self._on_redo)
+        self._act_delete.triggered.connect(self._scene.delete_selected)
+
         self._act_run.triggered.connect(self._on_run)
         self._act_stop.triggered.connect(self._on_stop)
         self._act_sim_settings.triggered.connect(self._on_sim_settings)
@@ -659,13 +677,6 @@ class MainWindow(QMainWindow):
         self._statusbar.zoom_in_clicked.connect(self._canvas.zoom_in)
         self._statusbar.zoom_out_clicked.connect(self._canvas.zoom_out)
         self._statusbar.zoom_reset_clicked.connect(self._canvas.zoom_reset)
-
-        self._scene.element_added.connect(
-            lambda _: self.set_element_count(self._graph.element_count)
-        )
-        self._scene.element_removed.connect(
-            lambda _: self.set_element_count(self._graph.element_count)
-        )
 
         # AutoSave every 5 minutes when there are unsaved changes
         self._autosave_timer = QTimer(self)
@@ -724,21 +735,76 @@ class MainWindow(QMainWindow):
         self.log(f"ERROR — {title}: {message}")
         QMessageBox.critical(self, title, message)
 
+    # ── The model and its history ─────────────────────────────────────────────
+
+    @staticmethod
+    def _default_settings() -> SimulationSettings:
+        """The run settings of a new model."""
+        return SimulationSettings(0.0, 365.0, 1.0, "elapsed", None)
+
+    @property
+    def _modified(self) -> bool:
+        """Whether the model differs from its file."""
+        return self._history.current != self._saved_state
+
+    def _start_model(
+        self, graph: ModelGraph, settings: SimulationSettings, saved: bool
+    ) -> None:
+        """
+        Show another model, with a new history and without results. Set _model_path
+        first. saved=False: it was never saved in this form, so it stays marked as
+        unsaved until it is.
+        """
+        self._end_run()
+        self.set_simulation_running(False)
+        # Empty first: this model can have the ids of the one that was open, and its
+        # cards would keep their selection and result marks
+        self._scene.sync(ModelGraph())
+        self._graph        = graph
+        self._sim_settings = settings
+        self._scene.sync(graph)
+        self._history      = History(snapshot.take(graph, settings))
+        self._saved_state: str | None = self._history.current if saved else None
+        self._on_clear_results()
+
+    def _on_undo(self) -> None:
+        self._go_to(self._history.undo())
+
+    def _on_redo(self) -> None:
+        self._go_to(self._history.redo())
+
+    def _go_to(self, state: str) -> None:
+        """Show another state of the same model. Selection, view and results stay."""
+        self._graph, self._sim_settings = snapshot.restore(state)
+        self._scene.sync(self._graph)
+        self._result_mgr.rebind(self._graph)
+        self._show_model_state()
+
+    def _show_model_state(self) -> None:
+        """All that the window shows about the model outside the canvas."""
+        name = self._get_model_name()
+        self.setWindowTitle(f"HydroSim — {name}{'*' if self._modified else ''}")
+        self._statusbar.set_model_name(name)
+        self._statusbar.set_element_count(self._graph.element_count)
+        self._act_undo.setEnabled(self._history.can_undo)
+        self._act_redo.setEnabled(self._history.can_redo)
+        self._toolbar.update_meta(self._sim_settings.dt, self._sim_settings.n_steps)
+
+        has_results = self._results_store is not None
+        current = (has_results
+                   and self._run_numbers == snapshot.numbers(self._history.current))
+        self._toolbar.set_results_available(current)
+        self._stale_banner.setVisible(has_results and not current)
+        self._scene.mark_results_available(
+            [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
+
     # ── File operations ───────────────────────────────────────────────────────
 
     def _on_new(self) -> None:
         if not self._confirm_discard_changes():
             return
-        self._toolbar.set_results_available(False)
-        self._graph        = ModelGraph()
-        self._scene.sync(self._graph)
-        self._model_path   = None
-        self._results_store = None
-        self._result_mgr.close_all()
-        self._scene.clear_results_markers()
-        self.set_model_name("Untitled", modified=False)
-        self.set_element_count(0)
-        self._statusbar.set_sim_state("idle")
+        self._model_path = None
+        self._start_model(ModelGraph(), self._default_settings(), saved=True)
 
     def _on_open(self) -> None:
         if not self._confirm_discard_changes():
@@ -769,14 +835,14 @@ class MainWindow(QMainWindow):
     def _save_to(self, path: Path) -> None:
         from hydrosim.model.serialiser import ModelSerialiser
         try:
-            settings = self._sim_settings or SimulationSettings(0, 365, 1.0, "elapsed", None)
             ModelSerialiser.save(
-                self._graph, settings, path,
+                self._graph, self._sim_settings, path,
                 metadata={"name": path.stem}
             )
-            self._model_path = path
+            self._model_path  = path
+            self._saved_state = self._history.current
             self._add_recent_file(path)
-            self.set_model_name(path.stem, modified=False)
+            self._show_model_state()
             self._statusbar.set_sim_state("idle", "Saved")
         except Exception as exc:
             self._error("Save Error", str(exc))
@@ -803,34 +869,28 @@ class MainWindow(QMainWindow):
             self._error("Could Not Open", str(exc))
             return
 
-        # Empty first: this file can have the ids of the model that was open, and
-        # its cards would keep their selection and result marks
-        self._scene.sync(ModelGraph())
-        self._graph         = graph
-        self._sim_settings  = settings
-        self._model_path    = path
-        self._results_store = None
-        self._result_mgr.close_all()
-        self._toolbar.set_results_available(False)
-        self._scene.sync(graph)
+        self._model_path = path
+        self._start_model(graph, settings, saved=True)
         self._add_recent_file(path)
-        self.set_model_name(path.stem, modified=False)
-        self.set_element_count(graph.element_count)
-        if self._sim_settings:
-            self._toolbar.update_meta(self._sim_settings.dt, self._sim_settings.n_steps)
         self._statusbar.set_sim_state("idle", "Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
 
     # ── Simulation ────────────────────────────────────────────────────────────
 
     def _on_run(self) -> None:
-        if not hasattr(self, "_graph") or self._graph.element_count == 0:
+        if self._sim_thread is not None:
+            return
+        if self._graph.element_count == 0:
             self._warn("Cannot Run", "Add elements to the model first.")
             return
 
+        # The run gets a model of its own, so that this one can be edited meanwhile
+        graph, settings = snapshot.restore(self._history.current)
+        numbers = snapshot.numbers(self._history.current)
+
         # Validate before threading
         from hydrosim.model.validator import ModelValidator
-        validator = ModelValidator(self._graph)
+        validator = ModelValidator(graph)
         errors    = validator.validate_all()
         if errors:
             msgs = "\n".join(f"  • {e.message}" for e in errors[:8])
@@ -839,19 +899,16 @@ class MainWindow(QMainWindow):
                 self.log(f"Model validation failed — {len(errors)} error(s):")
                 for e in errors:
                     el_name = ""
-                    if e.element_id and e.element_id in self._graph.elements:
-                        el_name = f" [{self._graph.elements[e.element_id].name}]"
+                    if e.element_id and e.element_id in graph.elements:
+                        el_name = f" [{graph.elements[e.element_id].name}]"
                     self.log(f"  ✗  {e.code}{el_name}: {e.message}"
                              + (f"  → {e.suggestion}" if e.suggestion else ""))
             else:
                 QMessageBox.warning(self, f"Model has {len(errors)} error(s)", msgs)
             return
 
-        settings = self._sim_settings or SimulationSettings(0.0, 365.0, 1.0, "elapsed", None)
-
         # Clear old results
         self._on_clear_results()
-        self._scene.clear_results_markers()
 
         self.set_simulation_running(True)
         if self._debug_mode:
@@ -862,53 +919,72 @@ class MainWindow(QMainWindow):
             )
         self.log(f"Run: {settings.n_steps} steps, dt={settings.dt}")
 
+        self._run_count += 1
         self._sim_thread = SimulationThread(
-            self._graph, settings,
+            graph, settings,
             debug_mode=self._debug_mode,
             debug_interval=self._debug_interval,
         )
-        self._sim_thread.progress.connect(self._on_sim_progress)
-        self._sim_thread.log_msg.connect(self.log)
-        self._sim_thread.finished.connect(self._on_sim_finished)
-        self._sim_thread.stopped.connect(self._on_sim_stopped)
-        self._sim_thread.error.connect(self._on_sim_error)
+        self._listen(self._sim_thread.progress, self._on_sim_progress)
+        self._listen(self._sim_thread.log_msg, self.log)
+        self._listen(self._sim_thread.finished,
+                     lambda results: self._on_sim_finished(results, graph, numbers))
+        self._listen(self._sim_thread.stopped, self._on_sim_stopped)
+        self._listen(self._sim_thread.error, self._on_sim_error)
         self._sim_thread.start()
 
+    def _listen(self, signal, handler) -> None:
+        """
+        Connect a signal of the present run. It is ignored once the run is ended: one
+        that is on its way at that moment still arrives.
+        """
+        run = self._run_count
+
+        def receive(*args) -> None:
+            if self._sim_thread is not None and self._run_count == run:
+                handler(*args)
+
+        signal.connect(receive)
+
+    def _end_run(self) -> None:
+        """
+        Stop the run, if there is one, and wait for its thread. To call as well when it
+        has reported its end: that is just before the thread ends.
+        """
+        thread, self._sim_thread = self._sim_thread, None
+        if thread is not None:
+            thread.request_stop()
+            thread.wait()
+
     def _on_stop(self) -> None:
-        if hasattr(self, "_sim_thread") and self._sim_thread.isRunning():
+        if self._sim_thread is not None:
             self._sim_thread.request_stop()
 
     def _on_sim_progress(self, fraction: float) -> None:
         self._toolbar.set_progress(fraction)
 
-    def _on_sim_finished(self, results) -> None:
+    def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
+        """graph is the model that ran, and numbers its snapshot.numbers."""
+        self._end_run()
         self.set_simulation_running(False)
         self.set_simulation_complete(results.completed_steps, results.run_duration_s, results)
-        self._show_stale_banner(False)
+        self._run_numbers = numbers
         # Populate result tabs in the background (don't auto-open the window)
-        self._populate_result_tabs(results)
-        # Enable the Results button now that we have fresh results
-        self._toolbar.set_results_available(True)
+        self._populate_result_tabs(results, graph)
+        self._result_mgr.rebind(self._graph)
+        self._show_model_state()
         if self._debug_mode:
             self.log(
                 "[DEBUG] Run complete. Check log above for element snapshots "
                 "and water balance."
             )
 
-    def _populate_result_tabs(self, results_store) -> None:
+    def _populate_result_tabs(self, results_store, graph: ModelGraph) -> None:
         """Populate ResultsDashboard tabs without showing the window."""
         from hydrosim.model.elements.timehistory import TimeHistoryResult
-        result_elements = [
-            el for el in self._graph.elements.values()
-            if isinstance(el, TimeHistoryResult)
-        ]
-        if not result_elements:
-            return
-        for el in result_elements:
-            self._result_mgr.show_result(el, results_store, self._graph, parent=self)
-        # Hide the dashboard — user must click Results to see it
-        if self._result_mgr._dashboard:
-            self._result_mgr._dashboard.hide()
+        for el in graph.elements.values():
+            if isinstance(el, TimeHistoryResult):
+                self._result_mgr.add_result(el, results_store, graph, parent=self)
 
     def _on_show_results(self) -> None:
         """Results toolbar button clicked — show the dashboard."""
@@ -918,12 +994,14 @@ class MainWindow(QMainWindow):
             self._result_mgr._dashboard.activateWindow()
 
     def _on_sim_stopped(self, results) -> None:
+        self._end_run()
         self._toolbar.set_simulation_state("stopped")
         self._act_run.setEnabled(True)
         self._act_stop.setEnabled(False)
         self._statusbar.set_sim_state("stopped")
 
     def _on_sim_error(self, msg: str) -> None:
+        self._end_run()
         self._toolbar.set_simulation_state("idle")
         self._act_run.setEnabled(True)
         self._act_stop.setEnabled(False)
@@ -934,26 +1012,17 @@ class MainWindow(QMainWindow):
 
     def _on_sim_settings(self) -> None:
         from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
-        settings = self._sim_settings or SimulationSettings(0.0, 365.0, 1.0, "elapsed", None)
-        dlg = SimulationSettingsDialog(settings, parent=self)
+        dlg = SimulationSettingsDialog(self._sim_settings, parent=self)
         if dlg.exec():
             self._sim_settings = dlg.get_settings()
-            self._toolbar.update_meta(self._sim_settings.dt, self._sim_settings.n_steps)
+            self._after_edit()
 
     def _on_clear_results(self) -> None:
         self._results_store = None
+        self._run_numbers   = None
         self._result_mgr.close_all()
-        self._scene.clear_results_markers()
         self._statusbar.set_sim_state("idle")
-        self._toolbar.set_results_available(False)
-
-    # ── Stale-results banner ──────────────────────────────────────────────────
-
-    def _show_stale_banner(self, visible: bool) -> None:
-        """Show/hide a warning strip below the toolbar when results are out of date."""
-        if not hasattr(self, "_stale_banner"):
-            return
-        self._stale_banner.setVisible(visible)
+        self._show_model_state()
 
     # ── Recent files ──────────────────────────────────────────────────────────
 
@@ -1014,9 +1083,14 @@ class MainWindow(QMainWindow):
     # ── Edits ─────────────────────────────────────────────────────────────────
 
     def _after_edit(self) -> None:
-        """The one call after every change to the model: show it, mark it unsaved."""
+        """
+        The one call after every change to the model or its run settings: make it a
+        step that can be undone, and show it. One that changed nothing is no step.
+        """
+        self._history.record(snapshot.take(self._graph, self._sim_settings))
         self._scene.sync(self._graph)
-        self._set_modified(True)
+        self._result_mgr.rebind(self._graph)
+        self._show_model_state()
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
         """User dropped a palette item: add the element there and open its dialog."""
@@ -1087,9 +1161,7 @@ class MainWindow(QMainWindow):
         element = self._graph.elements.get(element_id)
         if element is None:
             return
-        from hydrosim.model.elements.timehistory import TimeHistoryResult
-        if (isinstance(element, TimeHistoryResult)
-                and self._results_store is not None):
+        if self._result_mgr.has(element_id):
             self._result_mgr.show_result(
                 element, self._results_store, self._graph, parent=self
             )
@@ -1117,16 +1189,6 @@ class MainWindow(QMainWindow):
         editing.delete(self._graph, element_ids, connection_ids)
         self._after_edit()
 
-    def _set_modified(self, modified: bool) -> None:
-        self._modified = modified
-        name = self._get_model_name()
-        star = "*" if modified else ""
-        self.setWindowTitle(f"HydroSim — {name}{star}")
-        if modified and self._results_store is not None:
-            # Model changed after a run — results are stale
-            self._show_stale_banner(True)
-            self._toolbar.set_results_available(False)
-
     def _get_model_name(self) -> str:
         if self._model_path:
             return self._model_path.stem
@@ -1148,15 +1210,6 @@ class MainWindow(QMainWindow):
         )
 
     # ── Public API (called by canvas/simulation in later phases) ──────────────
-
-    def set_model_name(self, name: str, modified: bool = False) -> None:
-        self._modified = modified
-        title = f"HydroSim — {name}{'*' if modified else ''}"
-        self.setWindowTitle(title)
-        self._statusbar.set_model_name(name)
-
-    def set_element_count(self, n: int) -> None:
-        self._statusbar.set_element_count(n)
 
     def set_zoom_pct(self, pct: int) -> None:
         self._statusbar.set_zoom(pct)
@@ -1184,13 +1237,6 @@ class MainWindow(QMainWindow):
         if results_store is not None:
             self._results_store = results_store
             self._result_mgr.refresh_all(results_store)
-            # Mark TimeHistoryResult cards with green dot
-            from hydrosim.model.elements.timehistory import TimeHistoryResult
-            result_ids = [
-                eid for eid, el in self._graph.elements.items()
-                if isinstance(el, TimeHistoryResult)
-            ]
-            self._scene.mark_results_available(result_ids)
 
     def log(self, message: str) -> None:
         self._log_dock.append(message)
@@ -1289,3 +1335,5 @@ class MainWindow(QMainWindow):
                 event.ignore()
         else:
             event.accept()
+        if event.isAccepted():
+            self._end_run()

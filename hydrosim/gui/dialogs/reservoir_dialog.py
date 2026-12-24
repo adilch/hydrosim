@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs import BaseElementDialog, number_text
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
@@ -266,7 +266,7 @@ class ReservoirDialog(BaseElementDialog):
         r = self._table.rowCount()
         self._table.insertRow(r)
         for c, val in enumerate([elev, vol, area]):
-            self._table.setItem(r, c, QTableWidgetItem("" if val == "" else str(val)))
+            self._table.setItem(r, c, QTableWidgetItem(number_text(val)))
 
     def _add_empty_row(self) -> None:
         self._add_table_row()

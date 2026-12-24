@@ -21,6 +21,14 @@ COMMON_UNITS = ["-", "m3", "m3/s", "mm", "mm/day", "m", "km2",
                 "ML", "ML/day", "m2", "s/m^(1/3)", "°C", "kPa"]
 
 
+def number_text(value) -> str:
+    """
+    A number as text, with all its digits: 80 for 80.0 as well as for 80, because
+    an undo turns the one into the other.
+    """
+    return str(value).removesuffix(".0")
+
+
 def _make_icon_px(type_name: str, size: int, cat: str) -> QPixmap | None:
     from hydrosim.gui.canvas.element_item import _load_svg_icon, _ICON_MAP
     from PyQt6.QtGui import QColor

@@ -14,16 +14,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-matplotlib"))
 
 import pytest
-from PyQt6.QtCore import QEvent, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.model import snapshot
-from hydrosim.model.base import PortType
+from hydrosim.model.base import ElementBase, PortType
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_model.test_examples import EXAMPLES
+
+LEFT = Qt.MouseButton.LeftButton
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -103,10 +105,11 @@ def window(qtbot, home, boxes) -> MainWindow:
 
 def _close_without_question(window: MainWindow) -> None:
     """
-    Drop unsaved work and close. The window is also deleted, because its autosave
-    timer would otherwise go on after the test, with the real home folder back.
+    Drop unsaved work and close, which also ends a run. The window is deleted too,
+    because its autosave timer would otherwise go on after the test, with the real
+    home folder back.
     """
-    window._modified = False
+    window._saved_state = window._history.current
     window.close()
     window.deleteLater()
     QApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
@@ -125,6 +128,56 @@ def open_example(window: MainWindow, name: str) -> Path:
 def item(window: MainWindow, name: str) -> ElementItem:
     """The card on the canvas of the element with this name."""
     return window._scene.element_items[window._graph.get_element_by_name(name).id]
+
+
+def element(window: MainWindow, name: str) -> ElementBase | None:
+    return window._graph.get_element_by_name(name)
+
+
+def state(window: MainWindow) -> str:
+    """The model and its run settings as text, taken now."""
+    return snapshot.take(window._graph, window._sim_settings)
+
+
+def press(window: MainWindow, qtbot, key, modifier=Qt.KeyboardModifier.NoModifier) -> None:
+    """Press a key while the canvas has the focus."""
+    qtbot.keyClick(window._canvas, key, modifier)
+
+
+def place(window: MainWindow, shown, x=100.0, y=20.0) -> QPoint:
+    """Where a point of a card or a dot is in the view, for the mouse."""
+    return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
+
+
+def edit(window: MainWindow, name: str, change: Callable[[QDialog], None]) -> None:
+    """Open the dialog of an element, call change(dialog) and click OK."""
+    def act(dialog):
+        change(dialog)
+        assert dialog._ok_btn.isEnabled(), dialog._errors
+        dialog._ok_btn.click()
+
+    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
+
+
+def drag(window: MainWindow, qtbot, card: ElementItem, *steps: int) -> None:
+    """Drag a card with the mouse, by these distances from where it was taken."""
+    viewport, start = window._canvas.viewport(), place(window, card)
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    for step in steps:
+        qtbot.mouseMove(viewport, start + QPoint(step, step))
+    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(steps[-1], steps[-1]))
+
+
+def draw_link(window: MainWindow, qtbot, source: str, output: str,
+              target: str, input_name: str) -> None:
+    """Zoom to fit, then drag a link with the mouse from one dot to another."""
+    window._canvas.zoom_to_fit()
+    viewport = window._canvas.viewport()
+    start = item(window, source).get_port_item(output, PortType.OUTPUT)
+    end = item(window, target).get_port_item(input_name, PortType.INPUT)
+    qtbot.mousePress(viewport, LEFT, pos=place(window, start, 0, 0))
+    qtbot.mouseMove(viewport, place(window, end, 0, 0))
+    qtbot.mouseRelease(viewport, LEFT, pos=place(window, end, 0, 0))
 
 
 def assert_in_step(window: MainWindow) -> None:
@@ -173,10 +226,11 @@ def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> No
     """
     errors: list[BaseException] = []
     dialogs: list[QDialog] = []
+    window = QApplication.activeWindow()
 
     def look_for_dialog() -> None:
         dialog = QApplication.activeModalWidget()
-        if not isinstance(dialog, QDialog):
+        if not isinstance(dialog, QDialog) or not dialog.isActiveWindow():
             return
         timer.stop()
         dialogs.append(dialog)
@@ -195,6 +249,10 @@ def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> No
         open_it()
     finally:
         timer.stop()
+        # Windows gives the keyboard back to the window, the offscreen platform does not
+        if window is not None:
+            window.activateWindow()
+            QApplication.processEvents()
     if errors:
         raise errors[0]
     if not dialogs:

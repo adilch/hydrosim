@@ -1159,6 +1159,9 @@ User selects correct columns and imports successfully.
 | Save | Ctrl+S |
 | Save As | Ctrl+Shift+S |
 | Exit | Ctrl+Q |
+| **Edit** | |
+| Undo | Ctrl+Z |
+| Redo | Ctrl+Y |
 | **Simulation** | |
 | Simulation Settings | Ctrl+T |
 | Run | F5 |

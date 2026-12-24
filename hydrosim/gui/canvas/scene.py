@@ -268,15 +268,21 @@ class HydroScene(QGraphicsScene):
             self._cancel_drag()
             event.accept()
             return
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            selected = self.selectedItems()
-            elements = [i.element.id for i in selected if isinstance(i, ElementItem)]
-            links    = [i.connection.id for i in selected if isinstance(i, ConnectionItem)]
-            if elements or links:
-                self.delete_requested.emit(elements, links)
-                event.accept()
-                return
+        if (event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+                and self.delete_selected()):
+            event.accept()
+            return
         super().keyPressEvent(event)
+
+    def delete_selected(self) -> bool:
+        """Ask for the selected cards and links to be deleted. False if there are none."""
+        selected = self.selectedItems()
+        elements = [i.element.id for i in selected if isinstance(i, ElementItem)]
+        links    = [i.connection.id for i in selected if isinstance(i, ConnectionItem)]
+        if not elements and not links:
+            return False
+        self.delete_requested.emit(elements, links)
+        return True
 
     def _cancel_drag(self) -> None:
         if self._temp_line:
@@ -307,9 +313,6 @@ class HydroScene(QGraphicsScene):
     # ── Results highlighting ──────────────────────────────────────────────────
 
     def mark_results_available(self, element_ids: list[str]) -> None:
+        """Put the green dot on these cards, and on no others."""
         for eid, item in self.element_items.items():
             item.set_has_results(eid in element_ids)
-
-    def clear_results_markers(self) -> None:
-        for item in self.element_items.values():
-            item.set_has_results(False)

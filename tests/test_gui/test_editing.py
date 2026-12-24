@@ -4,24 +4,17 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from hydrosim.model import editing, snapshot
-from hydrosim.model.base import PortType
+from hydrosim.model import editing
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.test_gui.conftest import assert_in_step, in_dialog, item, open_example
+from tests.test_gui.conftest import (
+    LEFT, assert_in_step, drag, draw_link, edit, element, in_dialog, item, open_example,
+    place, press, state,
+)
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
 BLUE_MOUNTAINS = "BlueMountains_Reservoir_2020"
-LEFT = Qt.MouseButton.LeftButton
-
-
-def element(window, name):
-    return window._graph.get_element_by_name(name)
-
-
-def state(window):
-    return snapshot.take(window._graph, window._sim_settings)
 
 
 def link_between(window, source, target):
@@ -38,25 +31,6 @@ def sources(window, name):
     return {link.to_port_name:
             f"{graph.get_element(link.from_element_id).name}.{link.from_port_name}"
             for link in graph.get_connections_to(element(window, name).id)}
-
-
-def press(window, qtbot, key):
-    qtbot.keyClick(window._canvas, key)
-
-
-def place(window, shown, x=100.0, y=20.0):
-    """Where a point of a card or a dot is in the view, for the mouse."""
-    return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
-
-
-def edit(window, name, change):
-    """Open the dialog of an element, call change(dialog) and click OK."""
-    def act(dialog):
-        change(dialog)
-        assert dialog._ok_btn.isEnabled(), dialog._errors
-        dialog._ok_btn.click()
-
-    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
 
 
 # ── Deleting ──────────────────────────────────────────────────────────────────
@@ -118,15 +92,6 @@ def test_delete_key_without_a_selection_does_nothing(window, qtbot):
 
 
 # ── Moving ────────────────────────────────────────────────────────────────────
-
-def drag(window, qtbot, card, *steps):
-    """Drag a card with the mouse, by these distances from where it was taken."""
-    viewport, start = window._canvas.viewport(), place(window, card)
-    qtbot.mousePress(viewport, LEFT, pos=start)
-    for step in steps:
-        qtbot.mouseMove(viewport, start + QPoint(step, step))
-    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(steps[-1], steps[-1]))
-
 
 @pytest.fixture
 def moves(window):
@@ -258,16 +223,6 @@ def test_drop_from_the_list(window, kind, name):
 
 
 # ── Linking ───────────────────────────────────────────────────────────────────
-
-def draw_link(window, qtbot, source, output, target, input_name):
-    window._canvas.zoom_to_fit()
-    viewport = window._canvas.viewport()
-    start = item(window, source).get_port_item(output, PortType.OUTPUT)
-    end = item(window, target).get_port_item(input_name, PortType.INPUT)
-    qtbot.mousePress(viewport, LEFT, pos=place(window, start, 0, 0))
-    qtbot.mouseMove(viewport, place(window, end, 0, 0))
-    qtbot.mouseRelease(viewport, LEFT, pos=place(window, end, 0, 0))
-
 
 def show(window, *elements):
     for new in elements:

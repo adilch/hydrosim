@@ -146,9 +146,13 @@ class TimeHistoryDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
+        name, title = self._name_field.text().strip(), self._title_field.text().strip()
+        # An empty title is shown as the name. OK without a change leaves it empty,
+        # or there would be a step to undo that nobody made.
+        if (name, title) != (self.element.name, self.element.title or self.element.name):
+            self.element.title    = title
+        editing.rename(self.graph, self.element.id, name)
         self.element.description  = self._desc_field.text().strip()
-        self.element.title        = self._title_field.text().strip()
         self.element.y_axis_label = self._ylabel_field.text().strip()
         self.element.y_axis_units = self._yunits_field.text().strip() or "-"
         self.element.show_grid    = self._grid_cb.isChecked()

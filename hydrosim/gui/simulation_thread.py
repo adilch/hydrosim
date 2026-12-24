@@ -41,6 +41,7 @@ class SimulationThread(QThread):
         self._debug_mode     = debug_mode
         self._debug_interval = debug_interval
         self._runner         = None
+        self._stop_requested = False
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -189,7 +190,7 @@ class SimulationThread(QThread):
 
         try:
             results = self._runner.run(
-                progress_callback=lambda p: self.progress.emit(p),
+                progress_callback=self._on_progress,
                 debug_callback=debug_cb,
                 debug_interval=self._debug_interval,
             )
@@ -222,8 +223,15 @@ class SimulationThread(QThread):
                 self.log_msg.emit(traceback.format_exc())
             self.error.emit(str(exc))
 
+    def _on_progress(self, fraction: float) -> None:
+        # The runner forgets a stop that it gets before its first step
+        if self._stop_requested:
+            self._runner.stop()
+        self.progress.emit(fraction)
+
     def request_stop(self) -> None:
-        """Thread-safe — can be called from the GUI thread."""
+        """Thread-safe — can be called from the GUI thread, also before the run begins."""
+        self._stop_requested = True
         if self._runner is not None:
             self._runner.stop()
 
