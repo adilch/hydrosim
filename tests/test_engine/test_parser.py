@@ -319,3 +319,85 @@ def test_unknown_output_is_an_error():
 ])
 def test_logic_in_formulas(formula, expected):
     assert ExpressionParser(formula, {}).evaluate({"a": 1.0, "b": 0.0}, 0.0, 1.0) == expected
+
+
+# ── plain answers for odd formulas ────────────────────────────────────────────
+
+def value_of(formula, **values):
+    return ExpressionParser(formula, {}).evaluate(values, 0.0, 1.0)
+
+
+def test_the_longest_formula():
+    """One of 100,000 characters works. One more is refused before Python reads it."""
+    start, more = "max(abs(a)", ",abs(a)"
+    formula = start + more * ((100_000 - len(start) - 1) // len(more))
+    formula += " " * (99_999 - len(formula)) + ")"
+    assert len(formula) == 100_000 and value_of(formula, a=-2.0) == 2.0
+    assert ExpressionParser.extract_references(formula) == ["a"]
+
+    message = "The formula is too long: it has 100001 characters, and 100000 is the most"
+    assert ExpressionParser.validate_syntax(formula + " ") == [message]
+    assert ExpressionParser.extract_references(formula + " ") == []
+    with pytest.raises(ExpressionEvaluationError, match=message):
+        ExpressionParser(formula + " ", {})
+
+
+@pytest.mark.parametrize("formula, problems", [
+    ("abs + abs * (max - abs)", ['"abs" is a function and needs brackets', '"max" is a function and needs brackets']),
+    ("'a' + 'b'", ["Only numbers can be used as values, such as 2.5"]),
+    ("[1] + [2] + 'a'", ["Only numbers, names, functions, + - * / ** %, comparisons, and, or, not can be used",
+                         "Only numbers can be used as values, such as 2.5"]),
+])
+def test_the_same_problem_is_told_once(formula, problems):
+    assert sorted(ExpressionParser.validate_syntax(formula)) == sorted(problems)
+
+
+@pytest.mark.parametrize("formula, name", [("round(1, 2, 3)", "round"), ("round()", "round"), ("if_(1, 2)", "if_")])
+def test_a_wrong_number_of_values_names_the_function_as_it_was_typed(formula, name):
+    with pytest.raises(ExpressionEvaluationError) as caught:
+        value_of(formula)
+    assert str(caught.value).startswith(f"{name}() ")
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("round(2.346, 2**1)", 2.35), ("round(1234, -(2**1))", 1200), ("round(2.346, 3 - 2**1)", 2.3),
+    ("round(2.346, 4 / 2)", 2.35), ("round(2.346, 1 + 1)", 2.35), ("round(round(2.346, 2**1), 2**0)", 2.4),
+    ("round(a, 2**1) + round(a)", 4.35),
+])
+def test_a_calculated_number_of_digits(formula, expected):
+    assert value_of(formula, a=2.346) == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("digits", ["2.0", "-2.0", "a", "a ** 1", "a * 2**1", "2 ** 0.5", "5 / 2", "max(1, 2) ** 1"])
+def test_other_numbers_of_digits_are_still_refused(digits):
+    """The value of an element is no written number, whatever it is."""
+    with pytest.raises(ExpressionEvaluationError):
+        value_of(f"round(5, {digits})", a=2.0)
+
+
+def test_a_huge_calculated_number_of_digits():
+    """The value is that of a written one, and it comes at once."""
+    written = "1" + "0" * 300
+    assert value_of("round(5, 10 ** 300)") == value_of(f"round(5, {written})") == 5
+    assert value_of("round(5, -(10 ** 300))") == value_of(f"round(5, -{written})") == 0
+    for digits in ("10 ** 400", "9 ** 9 ** 9"):
+        with pytest.raises(ExpressionEvaluationError, match="too large"):
+            value_of(f"round(5, {digits})")
+
+
+@pytest.mark.parametrize("formula", [
+    "(-8) ** 0.5", "a ** 0.5", "a ** 0.5 + 1", "-(a ** 0.5)", "max(1, a ** 0.5)", "sqrt(a ** 0.5)", "round(a ** 0.5)",
+    "round(1, (-8) ** 0.5)", "floor(a ** 0.5)", "a ** 0.5 % 2", "a ** 0.5 < 1", "(a ** 0.5) ** 2"])
+def test_a_root_of_a_number_below_0(formula):
+    with pytest.raises(ExpressionEvaluationError) as caught:
+        value_of(formula, a=-8.0)
+    assert str(caught.value) == "A number below 0 can only be raised to a whole power"
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("(-8) ** 3", -512), ("a ** -1", -0.125), ("if_(a < 0, 5, a ** 0.5)", 5), ("5 if a < 0 else a ** 0.5", 5),
+    ("abs(a ** 0.5)", 8 ** 0.5),
+])
+def test_a_root_that_does_no_harm(formula, expected):
+    """As always: if_() works out both of its values, and gives the right one."""
+    assert value_of(formula, a=-8.0) == pytest.approx(expected)

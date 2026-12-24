@@ -4,12 +4,12 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QLabel, QMessageBox, QPushButton, QScrollArea, QTableWidget,
+    QApplication, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QTableWidget,
 )
 
 from hydrosim.model import editing
 from hydrosim.model.elements import (
-    Constant, Expression, Splitter, TimeHistoryResult, WaterStore,
+    Constant, Expression, Reservoir, Splitter, TimeHistoryResult, WaterStore,
 )
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
@@ -417,6 +417,65 @@ def test_every_dialog_renames(window, example, name):
         assert element(window, "User").formula == f"NewName.{outputs[0]} * 2"
     assert set(window._graph.connections) == links
     assert not ModelValidator(window._graph).validate_all()
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("name", ["Rain", "Store", "Lake", "Weir", "Sum"])
+def test_no_dialog_fills_an_open_input(window, name):
+    """The user removed the links. Neither a new name nor OK alone brings them back."""
+    show(window, Constant("Rain"), WaterStore("Store"), Reservoir("Lake"), Splitter("Weir", outlets=[["Town", 0.1]]),
+         Expression("Sum", "1 + 1"), Expression("User", f"{name} * 2 + {name}"))
+    editing.delete(window._graph, [], window._graph.connections)
+    window._after_edit()
+
+    def change(dialog):
+        next(box for box in dialog.findChildren(QLineEdit) if box.text() == name).setText("NewName")
+
+    edit(window, name, lambda dialog: None)
+    assert sources(window, "User") == {}
+    edit(window, name, change)
+    assert element(window, "User").formula == "NewName * 2 + NewName"
+    assert sources(window, "User") == {}
+    assert_in_step(window)
+
+
+def test_a_rename_tells_which_formulas_it_left_alone(window, boxes):
+    """A file can hold formulas that cannot be read. Nobody can say what is a name in them."""
+    show(window, Constant("Rain"), Expression("Good", "Rain * 2"))
+    for name, formula in (("Bad", "max(Rain, 2"), ("Worse", "2 * rain +"), ("Other", "Snow +")):
+        window._graph.add_element(Expression(name, formula))
+    window._after_edit()
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    assert boxes.shown == [("Formulas left alone", (
+        "The formulas of these elements cannot be read, and still say \"Rain\":\nBad\nWorse\n"
+        "Write the new name there by hand."))]
+    assert element(window, "Good").formula == "Wet * 2" and element(window, "Bad").formula == "max(Rain, 2"
+    assert_in_step(window)
+    # Without a new name there is nothing to tell, and another spelling is the same name
+    edit(window, "Wet", lambda dialog: dialog._desc_field.setText("As measured"))
+    edit(window, "Bad", lambda dialog: dialog._name_field.setText("BAD"))
+    assert len(boxes.shown) == 1
+
+
+def test_removed_links_and_formulas_left_alone_are_told_in_one_box(window, boxes):
+    lake = Reservoir("Lake", bathymetry=[[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]])
+    show(window, lake, Expression("Level", "Lake.level"))
+    window._graph.add_element(Expression("Bad", "Lake +"))
+    window._after_edit()
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+
+    def change(dialog):
+        dialog._name_field.setText("Dam")
+        dialog._clear_all()
+
+    edit(window, "Lake", change)
+    (title, text), = boxes.shown
+    assert title == "Links removed"
+    assert text.splitlines() == [
+        "These links used inputs or outputs that no longer exist:", "Dam.level → Level", "Undo brings them back.", "",
+        "The formulas of these elements cannot be read, and still say \"Lake\":", "Bad",
+        "Write the new name there by hand."]
     assert_in_step(window)
 
 

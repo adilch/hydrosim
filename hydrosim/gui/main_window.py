@@ -1225,15 +1225,29 @@ class MainWindow(QMainWindow):
         """Open the appropriate property dialog for an element."""
         klass = catalogue.entry(type(element).__name__).dialog
         dlg = klass(element, self._graph, parent=self)
+        old_name = element.name
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
             self._after_edit()
+            parts = []
             if dlg.removed_links:
-                self._warn("Links removed", "\n".join((
+                parts.append("\n".join((
                     "These links used inputs or outputs that no longer exist:",
                     *dlg.removed_links,
                     "Undo brings them back.",
                 )))
+            if element.name.lower() != old_name.lower():
+                unread = editing.unread_formulas(self._graph, old_name)
+                if unread:
+                    parts.append("\n".join((
+                        "The formulas of these elements cannot be read, and still say "
+                        f"\"{old_name}\":",
+                        *unread,
+                        "Write the new name there by hand.",
+                    )))
+            if parts:
+                self._warn("Links removed" if dlg.removed_links else "Formulas left alone",
+                           "\n\n".join(parts))
 
     def _on_element_double_clicked(self, element_id: str) -> None:
         """Canvas double-click → open result viewer or property dialog."""

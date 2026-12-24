@@ -47,6 +47,11 @@ def _power(base: float, exponent: float) -> float:
     return float(base) ** float(exponent)
 
 
+def _whole(number: float) -> float:
+    # The digits of round() as a calculation: 2 ** 1 is 2.0, and round() takes only 2
+    return int(number) if isinstance(number, float) and number.is_integer() else number
+
+
 SAFE_FUNCTIONS: dict[str, object] = {
     "abs":   abs,
     "sqrt":  math.sqrt,
@@ -63,11 +68,14 @@ SAFE_FUNCTIONS: dict[str, object] = {
     "ceil":  math.ceil,
     "if_":   lambda cond, a, b: a if cond else b,
 }
+# As they are typed, because Python names them in its messages: "round() takes …"
+for _name in ("round", "if_"):
+    SAFE_FUNCTIONS[_name].__qualname__ = _name
 
 # Restricted globals — no builtins at all; only our functions are available.
 # A formula cannot name "__power" itself: names that start with "__" are refused.
 _RESTRICTED_GLOBALS: dict[str, object] = {
-    "__builtins__": {}, "__power": _power, **SAFE_FUNCTIONS,
+    "__builtins__": {}, "__power": _power, "__whole": _whole, **SAFE_FUNCTIONS,
 }
 
 _RESERVED = frozenset(SAFE_FUNCTIONS.keys()) | {"t", "dt", "True", "False", "None"}
@@ -91,14 +99,16 @@ def spelling_problem(name: str) -> str:
 
 # ── Checking and compiling ────────────────────────────────────────────────────
 
+# Far more than anybody types, and still checked and calculated in a fraction of a second
+_MOST_CHARACTERS = 100_000
+
 _TOO_COMPLEX = "The formula is too long or too deeply nested"
 
 
 def _problems(tree: ast.AST) -> list[str]:
-    """What in a parsed formula is not allowed; empty = nothing."""
+    """What in a parsed formula is not allowed, each thing once; empty = nothing."""
     problems: list[str] = []
-    called: set[ast.AST] = set()     # the names in "max(…)"
-    dotted: set[ast.AST] = set()     # the "S" in "S.overflow"
+    in_place: set[ast.AST] = set()   # the "max" in "max(…)", and the "S" in "S.overflow"
 
     # ast.walk() comes to a node before the nodes inside it
     for node in ast.walk(tree):
@@ -113,7 +123,7 @@ def _problems(tree: ast.AST) -> list[str]:
         elif isinstance(node, ast.Name):
             if node.id.startswith("__"):
                 problems.append(f'A name cannot start with two underscores: "{node.id}"')
-            elif node.id in SAFE_FUNCTIONS and node not in called | dotted:
+            elif node.id in SAFE_FUNCTIONS and node not in in_place:
                 problems.append(f'"{node.id}" is a function and needs brackets')
         elif isinstance(node, ast.Attribute):
             if not isinstance(node.value, ast.Name):
@@ -121,7 +131,7 @@ def _problems(tree: ast.AST) -> list[str]:
             elif node.attr.startswith("__"):
                 problems.append(f'A name cannot start with two underscores: "{node.attr}"')
             else:
-                dotted.add(node.value)
+                in_place.add(node.value)
         elif isinstance(node, ast.Call):
             function = node.func
             if not isinstance(function, ast.Name):
@@ -129,10 +139,17 @@ def _problems(tree: ast.AST) -> list[str]:
             elif function.id not in SAFE_FUNCTIONS:
                 problems.append(f'"{function.id}" is not a function')
             else:
-                called.add(function)
+                in_place.add(function)
                 if node.keywords:
                     problems.append(f'"{function.id}" takes its values without names')
-    return problems
+    return list(dict.fromkeys(problems))
+
+
+def _is_calculation(node: ast.AST) -> bool:
+    """If it is a calculation with written numbers and nothing else, such as 2 ** 1."""
+    allowed = (ast.BinOp, ast.UnaryOp, ast.Constant, ast.operator, ast.unaryop)
+    return (all(isinstance(part, allowed) for part in ast.walk(node))
+            and any(isinstance(part, ast.BinOp) for part in ast.walk(node)))
 
 
 def _rewritten(node: ast.AST) -> ast.AST:
@@ -154,11 +171,20 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
     """The code of a formula, or None and what is wrong with it."""
     if not formula.strip():
         return None, ["Formula is empty"]
+    if len(formula) > _MOST_CHARACTERS:
+        return None, [f"The formula is too long: it has {len(formula)} characters, "
+                      f"and {_MOST_CHARACTERS} is the most"]
     try:
         tree = ast.parse(formula, mode="eval")
         problems = _problems(tree)
         if problems:
             return None, problems
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and node.func.id == "round"
+                    and len(node.args) == 2 and _is_calculation(node.args[1])):
+                digits   = node.args[1]
+                function = ast.copy_location(ast.Name("__whole", ast.Load()), digits)
+                node.args[1] = ast.copy_location(ast.Call(function, [digits], []), digits)
         # Bottom up, without recursion, which a long sum would take too deep
         for node in reversed(list(ast.walk(tree))):
             for field, value in ast.iter_fields(node):
@@ -177,7 +203,7 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
 
 def _reference_nodes(formula: str) -> list[ast.Name | ast.Attribute]:
     """Where a formula names an element, "A" or "S.overflow". Empty if it cannot be read."""
-    if not formula.strip():
+    if not formula.strip() or len(formula) > _MOST_CHARACTERS:
         return []
     try:
         tree = ast.parse(formula, mode="eval")
@@ -255,6 +281,10 @@ class ExpressionParser:
             raise ExpressionEvaluationError("The result is too large") from exc
         except NameError as exc:
             raise ExpressionEvaluationError(f"Unknown variable: {exc}") from exc
+        except TypeError as exc:
+            # Only a power can give a complex number, which nothing but abs() takes
+            message = "A number below 0 can only be raised to a whole power"
+            raise ExpressionEvaluationError(message if "complex" in str(exc) else str(exc)) from exc
         except Exception as exc:
             raise ExpressionEvaluationError(str(exc)) from exc
 

@@ -119,6 +119,29 @@ def test_rename_merges_two_spellings():
     assert g.get_execution_order()[-1] is x
 
 
+@pytest.mark.parametrize("old, new, before, after", [
+    ("Rain", "Wet", "Rain * 2", "Wet * 2"),
+    ("Rain", "RAIN", "rain * 2 + Rain.value", "RAIN * 2 + RAIN.value"),
+    ("S", "Lake", "S.overflow - s", "Lake.overflow - Lake"),
+    ("Rain", "Wet", "Rain + Wet", "Wet + Wet"),     # it was open before it got the name that is new
+])
+def test_rename_leaves_an_open_input_open(old, new, before, after):
+    """The user removed its link, and did not ask for another one."""
+    g, x = model(X=before)
+    editing.delete(g, [], g.connections)
+    editing.rename(g, by_name(g, old).id, new)
+    assert x.formula == after and inputs(g, x) == {}
+
+
+def test_rename_links_only_what_waited_for_the_new_name():
+    g, x = model(X="Rain + wet + Wet.nothing", Y="Rain + Wet")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert x.formula == "Wet + wet + Wet.nothing"
+    assert inputs(g, x) == {"wet": ("Wet", "value")}
+    assert inputs(g, by_name(g, "Y")) == {"Wet": ("Wet", "value")}
+
+
 def test_rename_leaves_an_output_after_a_spaced_dot():
     g, x = model(X="S . overflow * 2")
     editing.add(g, Constant(name="overflow"))
@@ -161,6 +184,32 @@ def test_rename_with_brackets_and_line_breaks(before, after):
     editing.rename(g, by_name(g, "S").id, "Lake")
     assert x.formula == after and _sources(g, x) == links
     assert reopened(g) == state(g)
+
+
+def test_rename_with_two_names_that_differ_in_case():
+    """Only a file that was changed by hand has them. A formula follows the one that it spells."""
+    g = ModelGraph()
+    first, second = Constant("Rain", 1.0), Constant("rain", 2.0)
+    x = Expression("X", "Rain + rain + RAIN")
+    for element in (first, second, x):
+        g.add_element(element)
+    for source, port in ((first, "Rain"), (second, "rain"), (first, "RAIN")):
+        editing.link(g, source.id, "value", x.id, port)
+    editing.rename(g, second.id, "Wet")
+    assert x.formula == "Rain + Wet + RAIN"
+    assert inputs(g, x) == {"Rain": ("Rain", "value"), "Wet": ("Wet", "value"), "RAIN": ("Rain", "value")}
+    editing.rename(g, first.id, "Dry")      # the only one now, in any case
+    assert x.formula == "Dry + Wet + Dry"
+
+
+def test_formulas_that_cannot_be_read():
+    """rename() leaves them alone, and this tells which ones they are."""
+    g, x = model(X="Rain + ", Y="max(rain, 2", Z="Rain * 2", U="Rainfall +", V="S.overflow + 1  # Rain",
+                 W="Rain " + "+ 1" * 40_000, T="'Rain' + 1", R="")
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert (x.formula, by_name(g, "Z").formula) == ("Rain + ", "Wet * 2")
+    assert editing.unread_formulas(g, "Rain") == ["X", "Y", "W", "T"]
+    assert editing.unread_formulas(g, "Snow") == []
 
 
 @pytest.mark.parametrize("name", ["", "2nd", "a b", "Rainfall", "rainfall", "max", "t", "if"])
@@ -755,6 +804,36 @@ def test_a_formula_that_waits_for_an_outlet_is_not_linked_to_a_renamed_one():
     assert x.formula == "Dam.City + 1" and inputs(g, x) == {}
 
 
+@pytest.mark.parametrize("formula, after, expected", [
+    ("Dam.town + Dam.Town", "Dam.town + Dam.City", {"Dam.town": "town", "Dam.City": "City"}),
+    ("Dam.TOWN * 2", "Dam.TOWN * 2", {"Dam.TOWN": "town"}),     # nobody can say which one it means
+])
+def test_outlets_that_differ_in_case(formula, after, expected):
+    """Only a file that was changed by hand has them. Town gets a new name, and town does not."""
+    g, x = ModelGraph(), Expression("X", formula)
+    dam = Dam("Dam", users=[["town", 1], ["Town", 2]])
+    for element in (dam, x):
+        g.add_element(element)
+    for port in x.input_ports:
+        editing.link(g, dam.id, "Town" if port == "Dam.Town" else "town", x.id, port)
+    assert editing.set_parameters(g, dam.id, {"users": [["town", 1], ["City", 2]]}, [0, 1]) == []
+    assert x.formula == after
+    assert inputs(g, x) == {port: ("Dam", output) for port, output in expected.items()}
+
+
+def test_an_outlet_that_differs_in_case_from_another_output():
+    """A formula that says "remainder" does not follow the outlet that was called Remainder."""
+    g, x = ModelGraph(), Expression("X", "Weir.remainder + Weir.Remainder")
+    weir = Splitter("Weir", outlets=[["Remainder", 0.3]])
+    for element in (weir, x):
+        g.add_element(element)
+    for port in ("remainder", "Remainder"):
+        editing.link(g, weir.id, port, x.id, f"Weir.{port}")
+    assert editing.set_parameters(g, weir.id, {"outlets": [["City", 0.3]]}) == []
+    assert x.formula == "Weir.remainder + Weir.City"
+    assert inputs(g, x) == {"Weir.remainder": ("Weir", "remainder"), "Weir.City": ("Weir", "City")}
+
+
 @pytest.mark.parametrize("name", ["farm", "max", "rain", "unmet", "inflow_2", "Town_demand", ""])
 def test_a_bad_outlet_name_changes_nothing(name):
     g, dam, chart, x = dam_model()
@@ -1154,6 +1233,22 @@ def test_clearing_the_curve(tmp_path):
     assert repairs == [] and state(reopened) == state(g)
 
     reservoir.bathymetry = curve
+    before = list(reservoir.output_ports)
     reservoir.rebuild_output_ports()
-    assert editing.refresh_links(g, reservoir.id) == []
+    assert editing.refresh_links(g, reservoir.id, before) == []
     assert inputs(g, evaporation)["BlueReservoir.area"] == ("BlueReservoir", "area")
+
+
+def test_refresh_links_fills_only_what_names_an_added_output():
+    """The user removed the link to the volume. The curve brings back the level, and no more."""
+    g, x = ModelGraph(), Expression("X", "R + r.volume + R.level")
+    reservoir = Reservoir("R")
+    for element in (reservoir, x):
+        editing.add(g, element)
+    editing.delete(g, [], g.connections)
+    before = list(reservoir.output_ports)
+    assert editing.refresh_links(g, reservoir.id, before) == [] and inputs(g, x) == {}
+    reservoir.bathymetry = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]]
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id, before) == []
+    assert inputs(g, x) == {"R.level": ("R", "level")}

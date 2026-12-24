@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import copy
 import itertools
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
-from hydrosim.model.graph import ModelGraph, with_new_ports
+from hydrosim.model.graph import ModelGraph
 
 
 class EditError(ValueError):
@@ -52,16 +53,41 @@ def free_name(graph: ModelGraph, base: str) -> str:
 
 def rename(graph: ModelGraph, element_id: str, new_name: str) -> None:
     """
-    Rename an element, and link it to the formulas that already use the new name.
+    Rename an element, also in the formulas that use it, and link it to those that use
+    the new name already, which nothing had. An open input that named the element before
+    stays open. See unread_formulas() for the formulas that are left alone.
     Raises EditError, and changes nothing, for a bad name.
     """
     problem = name_problem(graph, new_name, element_id)
     if problem:
         raise EditError(problem)
-    if new_name == graph.get_element(element_id).name:
+    element = graph.get_element(element_id)
+    if new_name == element.name:
         return
+
+    waiting = []
+    if graph.get_element_by_name(new_name) is None:   # or it is the old name in another case
+        new_reference = graph.with_new_name(element_id, new_name)
+        for expression in _expressions(graph):
+            # An input that named the element can get the same name, and is one with it then
+            after = [new_reference(name) for name in expression.input_ports]
+            waiting += [(expression, name) for name in expression.input_ports
+                        if name.partition(".")[0].lower() == new_name.lower()
+                        and after.count(name) == 1]
     graph.rename_element(element_id, new_name)
-    refresh_links(graph, element_id)
+    for expression, name in waiting:
+        _link_input(graph, expression, name)
+
+
+def unread_formulas(graph: ModelGraph, name: str) -> list[str]:
+    """
+    The names of the Expressions with a formula that cannot be used and holds this word.
+    A rename leaves such a formula alone, because nobody can say what the word is there.
+    """
+    word = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+    return [expression.name for expression in _expressions(graph)
+            if word.search(expression.formula)
+            and ExpressionParser.validate_syntax(expression.formula)]
 
 
 # ── Elements ──────────────────────────────────────────────────────────────────
@@ -165,7 +191,7 @@ def set_parameters(
     # Two inputs of a formula can get the same name, and are one input then: "Weir.Town +
     # Weir.Farm", if Town is removed and Farm is called Town. It is linked only if they
     # did not differ in what they named and read.
-    new_name = with_new_ports(element.name, renamed)
+    new_name = graph.with_new_ports(element_id, renamed)
     inputs   = _inputs_that_name(graph, element, new_name)
 
     def loses_its_link(conn: Connection) -> bool:
@@ -180,8 +206,8 @@ def set_parameters(
     links   = [conn for conn in graph.connections.values() if loses_its_link(conn)]
     removed = [_remove_link(graph, conn) for conn in links]
 
-    element.set_parameters(values)
     graph.rename_ports(element_id, renamed)
+    element.set_parameters(values)
 
     nothing = (element_id, None)
     for (expression_id, name), before in inputs.items():
@@ -279,12 +305,15 @@ def link(
     return conn
 
 
-def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
+def refresh_links(
+    graph: ModelGraph, element_id: str, outputs_before: Iterable[str] = ()
+) -> list[str]:
     """
-    Bring the links of an element in line after its name or its outputs changed.
+    Bring the links of an element in line after it was added or its outputs changed.
     Links to inputs or outputs it no longer has are removed, and returned as
     "BlueReservoir.area → EvapLoss". Then formulas with another unlinked input that
-    names this element are linked to it, except where that would make a loop.
+    names an output that it did not have before are linked to it, except where that
+    would make a loop.
     """
     element = graph.get_element(element_id)
     removed, left_open = [], set()
@@ -299,8 +328,9 @@ def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
 
     for expression in _expressions(graph):
         for name in expression.input_ports:
-            source, _ = named_output(graph, name)
-            if source is element and (expression.id, name) not in left_open:
+            source, output = named_output(graph, name)
+            if (source is element and output not in outputs_before
+                    and (expression.id, name) not in left_open):
                 _link_input(graph, expression, name)
     return removed
 

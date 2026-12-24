@@ -6,7 +6,7 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 import networkx as nx
 
@@ -19,20 +19,14 @@ from hydrosim.model.base import (
 )
 
 
-def with_new_ports(element_name: str, new_names: Mapping[str, str]) -> Callable[[str], str]:
+def _means(name: str, names: Iterable[str]) -> Callable[[str], bool]:
     """
-    A function that gives the name of an input of a formula with the new name of the output
-    of an element, as {old: new}: "Dam.Town" becomes "Dam.City".
+    A function that tells if a formula means `name` by a word, which can be in any case.
+    If another of the `names` differs from it only in its case, as in a file that was
+    changed by hand, only the same spelling is sure to mean it.
     """
-    in_any_case = {old.lower(): new for old, new in new_names.items()}
-
-    def new_name(reference: str) -> str:
-        name, dot, output = reference.partition(".")
-        if not dot or name.lower() != element_name.lower():
-            return reference
-        return f"{name}.{in_any_case.get(output.lower(), output)}"
-
-    return new_name
+    same = [other for other in names if other.lower() == name.lower()]
+    return lambda word: word == name if len(same) > 1 else word.lower() == name.lower()
 
 
 class ModelGraph:
@@ -109,42 +103,70 @@ class ModelGraph:
             raise ValueError(
                 f"Element name '{new_name}' is already used by '{existing.id}'"
             )
-        old_name = element.name
-        if new_name == old_name:
+        if new_name == element.name:
             return
+        in_formulas  = self.with_new_name(element_id, new_name)
         element.name = new_name
+        self._replace_in_formulas(in_formulas)
 
-        def with_new_name(reference: str) -> str:
+    def with_new_name(self, element_id: str, new_name: str) -> Callable[[str], str]:
+        """
+        A function that gives the name of an input of a formula after an element gets a
+        new name: "Rain" becomes "Wet", and "Dam.Town" becomes "Lake.Town".
+        """
+        is_element = self._is_named(element_id)
+
+        def new_reference(reference: str) -> str:
             name, dot, output = reference.partition(".")
-            return new_name + dot + output if name.lower() == old_name.lower() else reference
+            return new_name + dot + output if is_element(name) else reference
 
-        self._replace_in_formulas(with_new_name)
+        return new_reference
+
+    def with_new_ports(
+        self, element_id: str, new_names: Mapping[str, str]
+    ) -> Callable[[str], str]:
+        """
+        The same for new names of the outputs that an element has now, as {old: new}:
+        "Dam.Town" becomes "Dam.City".
+        """
+        is_element = self._is_named(element_id)
+        outputs    = self._elements[element_id].output_ports
+        renamed    = [(_means(old, outputs), new) for old, new in new_names.items()]
+
+        def new_reference(reference: str) -> str:
+            name, _, output = reference.partition(".")
+            if not is_element(name):
+                return reference
+            new = next((new for is_output, new in renamed if is_output(output)), None)
+            return f"{name}.{new}" if new else reference
+
+        return new_reference
 
     def rename_ports(self, element_id: str, new_names: Mapping[str, str]) -> None:
         """
-        Follow an element whose inputs and outputs have new names, as {old: new}, in its
-        links and in the formulas that use it: "Dam.Town" becomes "Dam.City". All names
-        change at the same time, so two of them can be swapped.
+        Give inputs and outputs of an element new names, as {old: new}, in its links and in
+        the formulas that use it: "Dam.Town" becomes "Dam.City". All names change at the
+        same time, so two of them can be swapped. To call before the element changes.
         """
         if not new_names:
             return
+        in_formulas = self.with_new_ports(element_id, new_names)
         for link in self.get_connections_from(element_id):
             link.from_port_name = new_names.get(link.from_port_name, link.from_port_name)
         for link in self.get_connections_to(element_id):
             link.to_port_name = new_names.get(link.to_port_name, link.to_port_name)
 
-        self._replace_in_formulas(with_new_ports(self._elements[element_id].name, new_names))
+        self._replace_in_formulas(in_formulas)
 
     def write_main_output(self, element_id: str, output: str) -> None:
         """
         Write "Weir.Town" wherever a formula says only "Weir". To call with the output
         that the name alone stands for, before it stands for another one.
         """
-        element_name = self._elements[element_id].name
+        is_element = self._is_named(element_id)
 
         def with_output(reference: str) -> str:
-            is_bare = reference.lower() == element_name.lower()
-            return f"{reference}.{output}" if is_bare else reference
+            return f"{reference}.{output}" if is_element(reference) else reference
 
         self._replace_in_formulas(with_output, (element_id, output))
 
@@ -376,6 +398,10 @@ class ModelGraph:
         return {el.name.lower(): el.id for el in self._elements.values()}
 
     # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _is_named(self, element_id: str) -> Callable[[str], bool]:
+        """A function that tells if a formula means this element by a word."""
+        return _means(self._elements[element_id].name, [el.name for el in self._elements.values()])
 
     def _set_input_count(self, element: ElementBase, count: int) -> None:
         """Give an element so many growing inputs, or as many as it can have."""

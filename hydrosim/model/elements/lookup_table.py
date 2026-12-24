@@ -41,6 +41,7 @@ class LookupTable(FieldElement):
             ("elapsed", "Days since the start")), help=(
                 "A month or a day is the one at the start of each step. In a run without "
                 "dates, day 0 is 1 January of a year with 365 days.\n"
+                "For the days since the start, day 0 is the start date, or time 0.\n"
                 "Only a linked value needs the input. Any other choice removes it and its link.")),
         Field("points", "Points", "table", (), columns=(_READ_AT, _VALUE), help=(
             "In any order. A pattern is not joined from December to January: with points for "
