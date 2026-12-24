@@ -412,6 +412,15 @@ class ElementBase(ABC):
     def start_step(self, state: SimState) -> None:
         """Set the outputs for this step. Called only if READY_AT_START is true."""
 
+    def balance_ports(self) -> tuple[str, dict[str, int]] | None:
+        """
+        For an element that stores water: the output with the stored amount, and all
+        inputs and outputs with a flow that changes it, 1 for one that adds water and -1
+        for one that takes it. A run adds them up, and the run log reports them. None
+        for an element without a water balance.
+        """
+        return None
+
     # ── Concrete helpers ──────────────────────────────────────────────────────
 
     def is_stock(self) -> bool:

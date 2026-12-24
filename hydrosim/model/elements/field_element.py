@@ -104,6 +104,10 @@ class FieldElement(ElementBase):
     def category(self) -> ElementCategory:
         return self.CATEGORY
 
+    def is_stock(self) -> bool:
+        """An element with a level is a stock. Else its level would not end a loop."""
+        return bool(self.LEVEL_PORTS)
+
     def validate(self) -> list[ValidationError]:
         problems = [f.problem(getattr(self, f.key))
                     for f in self.present_fields() if self.applies(f)]

@@ -13,7 +13,7 @@ from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QTableWidget,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -177,6 +177,23 @@ class FieldDialog(BaseElementDialog):
         width = max(hint.width(), self.minimumWidth())
         around_the_body = hint.height() - scroll.sizeHint().height()
         return QSize(width, around_the_body + self._body_widget.heightForWidth(width))
+
+    def setVisible(self, visible: bool) -> None:
+        """
+        Open as high as needed, because Qt would give a new window at most two thirds of
+        the screen. The scroll bar is off until the window has its size. Else it can stay
+        though everything fits, if beside it the texts need one more line.
+        """
+        if not visible or self.isVisible():
+            super().setVisible(visible)
+            return
+        hint, scroll = self.sizeHint(), self.findChild(QScrollArea)
+        title = self.style().pixelMetric(QStyle.PixelMetric.PM_TitleBarHeight)
+        room  = self.screen().availableGeometry().height() - title
+        self.resize(hint.width(), min(hint.height(), room))
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        super().setVisible(True)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def _on_name(self, text: str) -> None:
         self._name = text.strip()

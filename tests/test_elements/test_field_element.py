@@ -455,6 +455,12 @@ def test_levels_outside_storage_are_remembered():
     assert state.get_step_start("T", "total") == 5.0 and state.get("T", "total") == 9.0
 
 
+@pytest.mark.parametrize("cls", [Reach, *NEW_TYPES])
+def test_an_element_with_a_level_is_a_stock(cls):
+    """Or the level would count as a flow, and a formula that reads it could make a loop."""
+    assert cls("E").is_stock() == (len(cls.LEVEL_PORTS) > 0)
+
+
 class Recorder(FieldElement):
     """Notes in LOG what the runner calls."""
     CATEGORY = ElementCategory.INPUT

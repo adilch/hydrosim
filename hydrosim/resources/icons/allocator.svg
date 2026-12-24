@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A pipe to three users: the first gets all it needs, the last nothing -->
+  <circle cx="14.4" cy="4.4" r="2.2" fill="currentColor"/>
+  <circle cx="14.4" cy="10" r="2.2" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M4 2.5v13.1h7.8M4 4.4h7.8M4 10h7.8M16.6 4.4a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0zM16.6 10a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0zM16.6 15.6a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

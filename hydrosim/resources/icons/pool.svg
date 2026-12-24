@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Two flows into an open basin -->
+  <path d="M2.8 11.6h14.4v2.5a2.6 2.6 0 0 1-2.6 2.6H5.4a2.6 2.6 0 0 1-2.6-2.6z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.8 7.5v6.6a2.6 2.6 0 0 0 2.6 2.6h9.2a2.6 2.6 0 0 0 2.6-2.6V7.5M7 2.8v5.6M5.2 6.6L7 8.4l1.8-1.8M13 2.8v5.6M11.2 6.6L13 8.4l1.8-1.8"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

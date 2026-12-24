@@ -10,7 +10,8 @@ import pytest
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Reservoir, Splitter, Sum, TimeHistoryResult, TimeSeries,
+    ELEMENT_TYPES, Allocator, Constant, Expression, Pool, Reservoir, Splitter, Sum, TimeHistoryResult,
+    TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -22,8 +23,9 @@ from tests.test_model.test_examples import EXAMPLES
 # New names: ordinary ones, other spellings of them, and ones that are refused
 NAMES = ["A", "a", "B", "Rain", "S", "Lake", "value", "overflow", "max", "t", "if", "2x", ""]
 PORTS = ["value", "storage", "volume", "overflow", "deficit", "level", "area", "total", "Overflow", "nothing",
-         "Town", "town", "Farm", "real", "remainder"]
-OUTLETS = ["Town", "town", "Farm", "Mill", "real", "remainder", "inflow", "Town_demand", "max", "2x", ""]
+         "Town", "town", "Farm", "real", "remainder", "unused", "unmet"]
+OUTLETS = ["Town", "town", "Farm", "Mill", "real", "remainder", "inflow", "Town_demand", "max", "2x", "",
+           "storage", "supply", "unmet", "inflow_2"]
 CURVE = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0], [2.0, 30.0, 9.0]]
 TYPES = [*ELEMENT_TYPES.values(), Dam]
 
@@ -34,17 +36,26 @@ def model_with_outlets():
     rain, chart, total = Constant("Rain", 1.0), TimeHistoryResult("Chart"), Sum("Total")
     dam = Dam("Dam", users=[["Town", 0.1], ["Farm", 0.2]])
     weir = Splitter("Weir", outlets=[["Town", 0.1], ["Mill", 0.1]])
+    pool = Pool("Lake", outlets=[["Town", 1, 0.1], ["Farm", 2, 0.2]])
+    share = Allocator("Share", demands=[["Town", 1, 0.1], ["Mill", 1, 0.1]])
     x = Expression("X", "Dam.Town + Dam . farm - Weir.Town")
     y = Expression("Y", "max(Weir, Weir.mill) + Dam.Farm")
     z = Expression("Z", "Weir.Town + weir - Dam + Dam.Town")
-    for element in (rain, chart, total, dam, weir, x, y, z):
+    v = Expression("V", "Lake.Town + Lake - Share.Mill")
+    w = Expression("W", "max(Share, Share.town) + Lake.Farm + Lake.unmet")
+    for element in (rain, chart, total, dam, weir, pool, share, x, y, z, v, w):
         editing.add(graph, element)
-    for port in ("inflow_1", "Town_demand", "Farm_demand", "inflow_2"):
-        editing.link(graph, rain.id, "value", dam.id, port)
+    for element in (dam, pool):
+        for port in ("inflow_1", "Town_demand", "Farm_demand", "inflow_2"):
+            editing.link(graph, rain.id, "value", element.id, port)
     editing.link(graph, rain.id, "value", weir.id, "inflow")
-    for source, target, prefix in ((dam, chart, "series_"), (weir, total, "in_")):
-        for n, port in enumerate(source.output_ports, 1):
-            editing.link(graph, source.id, port, target.id, f"{prefix}{n}")
+    for port in ("supply", "Town_demand", "Mill_demand"):
+        editing.link(graph, rain.id, "value", share.id, port)
+    editing.link(graph, weir.id, "Town", pool.id, "inflow_3")
+    for sources, target in (((dam, pool), chart), ((weir, share), total)):
+        ports = [(source.id, port) for source in sources for port in source.output_ports]
+        for source_id, port in ports:
+            editing.link(graph, source_id, port, target.id, target.growing_inputs()[-1])
     return graph
 
 
@@ -108,17 +119,21 @@ def pick_element(rng, graph, kind=object):
     return rng.choice(elements) if elements else None
 
 
-def change_outlets(rng, table):
+def change_outlets(rng, table, columns):
     """
-    A table of outlets after one or two changes, each a name and a number. And for every
-    row the number of the row that it was, or None for one that was added.
+    A table of outlets after one or two changes. Each row is a name and a number, or with
+    three columns a name, a priority and a number. And for every row the number of the
+    row that it was, or None for one that was added.
     """
+    def numbers(choices):
+        return [rng.choice([1, 1, 2]), rng.choice(choices)][3 - columns:]
+
     rows = [(n, list(row)) for n, row in enumerate(table)]
     for _ in range(rng.choice([1, 1, 2])):
         change = rng.choice(["add", "add", "remove", "rename", "rename", "number", "swap", "shuffle",
                              "pass on", "replace"])
         if change == "add" or not rows:
-            new = [rng.choice(OUTLETS[:5]), rng.choice([0.1, 0.2])]
+            new = [rng.choice(OUTLETS[:5]), *numbers([0.1, 0.2])]
             rows.insert(rng.randint(0, len(rows)), (None, new))
             continue
         (_, one), (_, other) = rng.choice(rows), rng.choice(rows)
@@ -127,15 +142,16 @@ def change_outlets(rng, table):
         elif change == "rename":
             one[0] = rng.choice(OUTLETS)
         elif change == "number":
-            one[1] = rng.choice([0, 0.3, 0.9])
+            one[1:] = numbers([0, 0.3, 0.9])
         elif change == "swap":
             one[0], other[0] = other[0], one[0]
         elif change == "pass on":           # one outlet gets another name, and another one its name
             other[0] = one[0]
-            one[:] = [rng.choice(OUTLETS[:5]), 0.05]
+            one[:] = [rng.choice(OUTLETS[:5]), *numbers([0.05])]
         elif change == "replace":           # one is removed, and one like it is added
             n = rng.randrange(len(rows))
-            rows[n] = None, [rng.choice([rows[n][1][0], *OUTLETS[:5]]), rows[n][1][1]]
+            name, *same = rows[n][1]
+            rows[n] = None, [rng.choice([name, *OUTLETS[:5]]), *same]
         else:
             rng.shuffle(rows)
     return [row for _, row in rows], [n for n, _ in rows]
@@ -174,11 +190,11 @@ def what_formulas_read(graph):
 
 def told_by_names(old_table, new_table):
     """The row that each outlet was, as change_outlets() gives it, if nobody says so."""
-    old_names = [name.lower() for name, _ in old_table]
-    new_names = [name.lower() for name, _ in new_table]
+    old_names = [name.lower() for name, *_ in old_table]
+    new_names = [name.lower() for name, *_ in new_table]
     rows = []
-    for n, (name, (_, number)) in enumerate(zip(new_names, new_table)):
-        is_renamed = (len(old_table) == len(new_table) and old_table[n][1] == number
+    for n, (name, (_, *numbers)) in enumerate(zip(new_names, new_table)):
+        is_renamed = (len(old_table) == len(new_table) and old_table[n][1:] == numbers
                       and old_names[n] not in new_names)
         rows.append(old_names.index(name) if name in old_names else n if is_renamed else None)
     return rows
@@ -196,10 +212,10 @@ def check_outlets(graph, element, old_table, new_table, rows, links, formulas, r
     of the formula where it is, or it was open and names an outlet that this edit added.
     """
     names = {name: new_table[rows.index(n)][0] if n in rows else None
-             for n, (name, _) in enumerate(old_table)}
+             for n, (name, *_) in enumerate(old_table)}
     names |= {f"{old}_demand": new and f"{new}_demand" for old, new in names.items()}
-    old_names = [name.lower() for name, _ in old_table]
-    added = [(element.id, name) for (name, _), n in zip(new_table, rows)
+    old_names = [name.lower() for name, *_ in old_table]
+    added = [(element.id, name) for (name, *_), n in zip(new_table, rows)
              if n is None and name.lower() not in old_names]
     lost = set()        # (element id, output, element id)
 
@@ -213,9 +229,10 @@ def check_outlets(graph, element, old_table, new_table, rows, links, formulas, r
             assert link not in after
             lost.add((source, output, target))
         else:
-            # The inputs of a chart or a Sum move up if one of them loses its link
-            port_now = after[link][3] if graph.get_element(target).GROWING_INPUT and (
-                port_now == port) else port_now
+            # The inputs of a chart, a Sum or a Pool move up if one of them loses its link
+            growing = graph.get_element(target).growing_inputs()
+            if port.rpartition("_")[2].isdigit() and after[link][3] in growing:
+                port_now = after[link][3]
             assert after[link] == (source, output_now, target, port_now)
 
     reads_now = what_formulas_read(graph)
@@ -254,7 +271,8 @@ def random_outlets(rng, graph, element):
     """Half of the time it is said which row was which, as a form does. Else the names tell."""
     old_table, links, formulas = (
         element.parameters()[element.OUTLETS], all_links(graph), what_formulas_read(graph))
-    new_table, rows = change_outlets(rng, old_table)
+    columns = next(field.columns for field in element.FIELDS if field.key == element.OUTLETS)
+    new_table, rows = change_outlets(rng, old_table, len(columns))
     given = rows if rng.random() < 0.5 else None
     removed = editing.set_parameters(graph, element.id, {element.OUTLETS: new_table}, given)
     check_outlets(graph, element, old_table, new_table, given or told_by_names(old_table, new_table),
@@ -305,7 +323,7 @@ def random_edit(rng, graph):
             random_outlets(rng, graph, rng.choice(elements))
     elif action == "units":
         element = pick_element(rng, graph, FieldElement)
-        if element is not None:     # refused for a Splitter without outlets
+        if element is not None:     # refused for a Splitter or an Allocator without outlets
             formulas = what_formulas_read(graph)
             editing.set_parameters(graph, element.id, {"units": rng.choice(["-", "ML", "mm"])})
             assert what_formulas_read(graph) == formulas
@@ -370,7 +388,7 @@ def test_random_changes_of_outlets(seed):
     graph = model_with_outlets()
     formulas = [el for el in graph.elements.values() if isinstance(el, Expression)]
     for _ in range(25):
-        element = graph.get_element_by_name(rng.choice(["Dam", "Weir"]))
+        element = graph.get_element_by_name(rng.choice(["Dam", "Weir", "Lake", "Share"]))
         x, outputs = rng.choice(formulas), list(element.output_ports)
         terms = [f"{element.name}.{name}" for name in (*outputs, rng.choice(OUTLETS[:4]))]
         terms += [element.name, terms[0].lower()]

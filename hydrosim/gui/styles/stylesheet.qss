@@ -652,6 +652,11 @@ QHeaderView::section {
     font-weight: 600;
     color: #6B7280;
 }
+QTableCornerButton::section {           /* the cell above the headings of rows */
+    background: #F5F6FA;
+    border: none;
+    border-bottom: 1px solid #E5E7EB;
+}
 
 /* ── Dock widgets ────────────────────────────────────────────────────────── */
 QDockWidget {

@@ -7,7 +7,8 @@ from datetime import date
 import pytest
 from PyQt6.QtCore import QRect
 from PyQt6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QPushButton, QWidget,
+    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QPushButton,
+    QTableWidget, QWidget,
 )
 
 from hydrosim.gui import catalogue
@@ -104,6 +105,20 @@ def test_boxes_show_what_they_are(look, qtbot, tmp_path, monkeypatch, name):
         graph.add_element(of)
         dialog = catalogue.entry(name).dialog(of, graph)
     assert not without_a_sign(shown(qtbot, dialog))
+
+
+def test_the_corner_of_a_table_looks_like_its_headings(look, qtbot):
+    """A table with row headings, such as the months, has a cell above them."""
+    table = QTableWidget(2, 2)
+    table.setHorizontalHeaderLabels(["Value", "Other"])
+    table.setVerticalHeaderLabels(["January", "February"])
+    qtbot.addWidget(table)
+    table.show()
+    image  = table.grab().toImage()
+    corner = table.findChild(QAbstractButton).geometry()
+    for y in (corner.center().y(), corner.bottom()):    # what is behind the text, and the line below
+        colours = {image.pixelColor(x, y).name() for x in range(corner.left(), corner.right())}
+        assert colours == {image.pixelColor(corner.right() + 4, y).name()}
 
 
 def test_an_empty_check_box_has_no_tick(look, qtbot):

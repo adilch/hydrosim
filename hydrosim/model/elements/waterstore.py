@@ -141,6 +141,10 @@ class WaterStore(ElementBase):
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)
 
+    def balance_ports(self) -> tuple[str, dict[str, int]]:
+        # The outflow is what was asked for, so the deficit makes up for a part of it
+        return "storage", {"inflow": 1, "outflow": -1, "overflow": -1, "deficit": 1}
+
     def get_water_balance_error(
         self,
         s_prev:          float,

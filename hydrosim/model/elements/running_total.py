@@ -21,9 +21,6 @@ class RunningTotal(FieldElement):
         Field("units", "Units", "text", "m3", help="Units of the total. The rate is per day."),
     )
 
-    def is_stock(self) -> bool:
-        return True
-
     def _define_ports(self) -> None:
         self._add_input_port("rate", f"{self.units}/day", "Rate to add up", required=True)
         self._add_input_port("reset", "-", "Above 0: start again from the starting value")

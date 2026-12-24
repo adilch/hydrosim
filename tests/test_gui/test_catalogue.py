@@ -27,7 +27,7 @@ from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Lag, Reservoir, RunningTotal, Splitter, Sum,
+    ELEMENT_TYPES, Constant, Expression, Lag, Pool, Reservoir, RunningTotal, Splitter, Sum,
     TimeHistoryResult,
 )
 from hydrosim.model.fields import Field
@@ -52,7 +52,10 @@ def test_catalogue_is_complete():
     for e in catalogue.ENTRIES:
         assert (ICONS / f"{e.icon}.svg").exists() and e.group in catalogue.GROUPS
         assert catalogue.entry(e.type_name) is e
-    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FLOWS] == ["Lag", "Sum", "Splitter"]
+    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FLOWS] == [
+        "Lag", "Sum", "Splitter", "Allocator"]
+    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.STORES] == [
+        "Water Store", "Reservoir", "Running Total", "Pool"]
 
 
 def add_from_the_list(window, qtbot, entry):
@@ -1321,6 +1324,18 @@ def test_dialog_is_as_high_as_its_fields(real_font, dialog_of, name):
     scroll, body = dialog.findChild(QScrollArea), dialog._body_widget
     assert scroll.verticalScrollBar().maximum() == 0
     assert body.height() == body.heightForWidth(body.width())
+
+
+def test_a_dialog_takes_the_room_that_the_screen_has(real_font, dialog_of):
+    """Qt gives a new window at most two thirds of it. Fields that do not fit scroll."""
+    def of(users):
+        return dialog_of(Pool("Dam", outlets=[[f"User_{n}", 1, 5] for n in range(users)]))
+
+    dialog, room = of(3), QApplication.primaryScreen().availableGeometry().height()
+    assert dialog.height() == dialog.sizeHint().height() > room * 2 / 3
+    assert dialog.findChild(QScrollArea).verticalScrollBar().maximum() == 0
+    dialog = of(12)
+    assert room * 0.9 < dialog.height() < room < dialog.sizeHint().height()
 
 
 def test_dialog_has_room_for_long_headings(real_font, dialog_of):

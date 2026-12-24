@@ -91,6 +91,7 @@ class SimulationRunner:
         for element in execution_order:
             element.initialise(state)
         results = self._build_results_store(execution_order)
+        results.balances = self._open_balances(execution_order, state)
 
         self._timestep_loop(
             execution_order, state, results,
@@ -164,6 +165,17 @@ class SimulationRunner:
             },
         )
 
+    def _open_balances(self, execution_order: list, state: SimState) -> dict[str, "WaterBalance"]:  # type: ignore
+        """A water balance for each element that stores water, by element id."""
+        from hydrosim.engine.results import WaterBalance
+        balances = {}
+        for element in execution_order:
+            ports = element.balance_ports()
+            if ports:
+                stored, flows = ports
+                balances[element.id] = WaterBalance(stored, flows, state.get(element.id, stored))
+        return balances
+
     # ── Step 7: Timestep loop ─────────────────────────────────────────────────
 
     def _timestep_loop(
@@ -196,6 +208,9 @@ class SimulationRunner:
             for element in execution_order:
                 connections_in = solver.resolve_inputs(element, state)
                 element.compute(state, connections_in)
+                if element.id in results.balances:
+                    results.balances[element.id].add_step(
+                        {**connections_in, **state.values[element.id]}, state.dt)
 
             results.record(i, state)
 
@@ -214,22 +229,7 @@ class SimulationRunner:
             results.run_duration_s,
         )
 
-        # Water balance check on all stock elements
-        from hydrosim.model.elements.waterstore import WaterStore
-        from hydrosim.model.base import WARN_WATER_BALANCE_ERROR
-        for el in self.graph.elements.values():
-            if not isinstance(el, WaterStore):
-                continue
-            try:
-                storage_series = results.get_series(el.id, "storage")
-                inflow_series  = results.get_series(el.id, "overflow")  # proxy check
-            except KeyError:
-                continue  # not tracked — skip balance check
-
-            # Quick check: final storage should be within bounds
-            final = storage_series[results.completed_steps - 1]
-            if el.upper_bound is not None and final > el.upper_bound + 1e-6:
-                log.warning(
-                    "%s: final storage %.4f exceeds upper_bound %.4f",
-                    el.name, final, el.upper_bound,
-                )
+        for element_id, balance in results.balances.items():
+            if not balance.closes:
+                log.warning("The water balance of '%s' does not close: error %g",
+                            self.graph.get_element(element_id).name, balance.error)

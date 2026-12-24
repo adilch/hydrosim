@@ -5,6 +5,8 @@ Supports an optional debug mode that logs detailed per-step data.
 """
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from hydrosim.model.base import SimulationSettings, SimulationAborted
@@ -128,33 +130,23 @@ class SimulationThread(QThread):
         self._dbg("────────────────────────────────────────────────")
 
     def _log_water_balance(self, results) -> None:
-        """Log water balance summary for every WaterStore."""
-        from hydrosim.model.elements.waterstore import WaterStore
-        for el in self._graph.elements.values():
-            if not isinstance(el, WaterStore):
+        """Log the water balance of every store: the volumes that came in and went out."""
+        for element_id, balance in results.balances.items():
+            element = self._graph.get_element(element_id)
+            stored, _ = element.balance_ports()
+            units = element.output_ports[stored].units
+            if not math.isfinite(balance.error):
+                self._dbg(f"Water balance of '{element.name}': unknown, since a flow was not a number")
                 continue
-            try:
-                storage  = results.get_series(el.id, "storage")
-                overflow = results.get_series(el.id, "overflow")
-                deficit  = results.get_series(el.id, "deficit")
-                delta_s  = storage[-1] - el.initial_storage
-                n        = results.completed_steps
-                self._dbg(
-                    f"WaterStore '{el.name}': "
-                    f"ΔS={delta_s:+.3f}  "
-                    f"overflow_total={overflow[:n].sum():.3f}  "
-                    f"deficit_total={deficit[:n].sum():.3f}  "
-                    f"final={storage[-1]:.3f} mm"
-                )
-                # Overflow-day count
-                over_days = (overflow[:n] > 0).sum()
-                if over_days:
-                    self._dbg(
-                        f"  → Overflow occurred on {over_days}/{n} days "
-                        f"({100*over_days/n:.1f}%)"
-                    )
-            except KeyError:
-                pass   # not tracked
+            volumes = "".join(f"{volume:+.3f} {port}, " for port, volume in balance.volumes.items())
+            self._dbg(f"Water balance of '{element.name}' in {units}: {balance.start:.3f} at the start, "
+                      f"{volumes}{balance.end:.3f} at the end")
+            if not balance.closes:
+                what = "are missing" if balance.error < 0 else "came from nowhere"
+                self._dbg(f"  This does not add up: {abs(balance.error):.3g} {units} {what}")
+            overflow, n = balance.steps.get("overflow", 0), results.completed_steps
+            if overflow:
+                self._dbg(f"  Overflow in {overflow} of {n} steps ({100 * overflow / n:.1f}%)")
 
     # ── Main run ──────────────────────────────────────────────────────────────
 
