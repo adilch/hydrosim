@@ -6,10 +6,12 @@ Zero PyQt6 dependencies.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import uuid
 from datetime import datetime, date, timezone
+from numbers import Real
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -55,7 +57,6 @@ class SimSettingsSchema(BaseModel):
     def end_must_be_after_start(cls, v: float) -> float:
         # Can't cross-validate with start_time in a field_validator in Pydantic v2
         # — just ensure it's finite
-        import math
         if not math.isfinite(v):
             raise ValueError("end_time must be finite")
         return v
@@ -94,6 +95,49 @@ def _build_registry() -> dict:
         "Expression":        Expression,
         "TimeHistoryResult": TimeHistoryResult,
     }
+
+
+# The attributes of the elements that hold a number
+_NUMBERS = {
+    "Constant":          ("value",),
+    "WaterStore":        ("initial_storage", "lower_bound", "upper_bound"),
+    "Reservoir":         ("initial_volume", "min_volume", "max_volume"),
+    "TimeHistoryResult": ("y_min", "y_max"),
+}
+_NONE_ALLOWED = {"upper_bound", "max_volume", "y_min", "y_max"}   # no limit
+
+
+def _check_values(element) -> None:
+    """
+    Raise ValueError if an element from a file holds something of the wrong kind.
+    The elements themselves take any value, and would fail only when they are drawn
+    or run. A value of the right kind that cannot be run, such as a NaN, is left to
+    the model check.
+    """
+    def must_be(what: str, value, kind: str) -> ValueError:
+        return ValueError(f"{what} must be {kind}, not {json.dumps(value, default=str)}")
+
+    for attribute in ("name", "id"):
+        value = getattr(element, attribute)
+        if not isinstance(value, str):
+            raise must_be(f"its {attribute}", value, "text")
+
+    # More than two have always been accepted, though only two are used
+    x_y = element.position[:2]
+    if len(x_y) < 2 or not all(isinstance(v, Real) and math.isfinite(v) for v in x_y):
+        raise must_be("its position", element.position, "two numbers")
+    element.position = x_y
+
+    type_name = type(element).__name__
+    for attribute in _NUMBERS.get(type_name, ()):
+        value = getattr(element, attribute)
+        if not isinstance(value, Real) and not (value is None and attribute in _NONE_ALLOWED):
+            raise must_be(f"its {attribute.replace('_', ' ')}", value, "a number")
+
+    if type_name == "TimeSeries":
+        for n, row in enumerate(element.data, 1):
+            if len(row) < 2 or not all(isinstance(v, Real) for v in row[:2]):
+                raise must_be(f"row {n} of its data", row, "a time and a value")
 
 
 def _describe_if_dangling(graph, conn: Connection) -> str:
@@ -271,6 +315,12 @@ class ModelSerialiser:
             time_mode=ss.time_mode,
             start_date=start_date,
         )
+        try:
+            settings.n_steps
+        except (ValueError, OverflowError) as exc:
+            raise ModelFileError(
+                "Invalid model file: its run settings give no number of timesteps"
+            ) from exc
 
         # Rebuild ModelGraph
         from hydrosim.model.graph import ModelGraph
@@ -287,6 +337,7 @@ class ModelSerialiser:
                 )
             try:
                 element = klass.from_dict(elem_data)
+                _check_values(element)
             except Exception as exc:
                 raise ModelFileError(
                     f"Could not load element '{elem_data.get('name', '?')}': {exc}"

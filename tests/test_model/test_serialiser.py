@@ -16,6 +16,7 @@ from hydrosim.model.base import (
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.timeseries  import TimeSeries, TimeSeriesType, InterpolationType
 from hydrosim.model.elements.waterstore  import WaterStore
+from hydrosim.model.elements.reservoir   import Reservoir
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 
@@ -329,6 +330,95 @@ def test_load_missing_required_field(tmp_path):
         json.dump(d, f)
     with pytest.raises(ModelFileError):
         ModelSerialiser.load(path)
+
+
+def _with(name, change):
+    """The full model as a file has it, after change(the element with this name)."""
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    r = Reservoir(name="Lake", initial_volume=5, max_volume=9, bathymetry=[[0, 0], [1, 9]])
+    data["elements"].append(r.to_dict())
+    change(next(e for e in data["elements"] if e["name"] == name))
+    return json.loads(json.dumps(data))
+
+
+def _put(element, field, value):
+    (element if field in element else element["parameters"])[field] = value
+
+
+@pytest.mark.parametrize("name, field, value, reason", [
+    ("RunoffCoeff", "value", "abc", 'its value must be a number, not "abc"'),
+    ("RunoffCoeff", "value", None, "its value must be a number, not null"),
+    ("RunoffCoeff", "name", 5, "its name must be text, not 5"),
+    ("RunoffCoeff", "name", None, "its name must be text, not null"),
+    ("RunoffCoeff", "id", 5, "its id must be text, not 5"),
+    ("RunoffCoeff", "position", [], "its position must be two numbers, not []"),
+    ("RunoffCoeff", "position", [1], "its position must be two numbers, not [1]"),
+    ("RunoffCoeff", "position", [1, "2"], 'its position must be two numbers, not [1, "2"]'),
+    ("RunoffCoeff", "position", [float("nan"), 0],
+     "its position must be two numbers, not [NaN, 0]"),
+    ("SoilMoisture", "initial_storage", None, "its initial storage must be a number, not null"),
+    ("SoilMoisture", "lower_bound", "0", 'its lower bound must be a number, not "0"'),
+    ("SoilMoisture", "upper_bound", "150", 'its upper bound must be a number, not "150"'),
+    ("Lake", "initial_volume", None, "its initial volume must be a number, not null"),
+    ("Lake", "min_volume", None, "its min volume must be a number, not null"),
+    ("Lake", "max_volume", "9", 'its max volume must be a number, not "9"'),
+    ("Storage_Plot", "y_min", "0", 'its y min must be a number, not "0"'),
+    ("Storage_Plot", "y_max", "9", 'its y max must be a number, not "9"'),
+    ("Daily_Rainfall", "data", [[0, 1], [1, None]],
+     "row 2 of its data must be a time and a value, not [1, null]"),
+    ("Daily_Rainfall", "data", [["0", 1]],
+     'row 1 of its data must be a time and a value, not ["0", 1]'),
+    ("Daily_Rainfall", "data", [[0, 1], [1]],
+     "row 2 of its data must be a time and a value, not [1]"),
+])
+def test_load_wrong_value(name, field, value, reason):
+    """The elements take any value, and would fail only when they are drawn or run."""
+    data = _with(name, lambda element: _put(element, field, value))
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.from_dict(data)
+    shown = value if field == "name" else name
+    assert str(error.value) == f"Could not load element '{shown}': {reason}"
+
+
+@pytest.mark.parametrize("start, dt", [
+    (float("nan"), 1.0), (float("inf"), 1.0), (0.0, float("nan")), (0.0, 1e-320),
+])
+def test_load_settings_without_a_number_of_steps(start, dt):
+    data = ModelSerialiser.to_dict(ModelGraph(), _default_settings())
+    data["simulation_settings"].update(start_time=start, dt=dt)
+    with pytest.raises(ModelFileError, match="number of timesteps"):
+        ModelSerialiser.from_dict(data)
+
+
+@pytest.mark.parametrize("name, field, value", [
+    ("RunoffCoeff", "value", float("nan")),   # the model check reports it
+    ("RunoffCoeff", "value", float("inf")),
+    ("RunoffCoeff", "value", True),
+    ("RunoffCoeff", "name", "a b"),
+    ("RunoffCoeff", "name", "__a"),
+    ("SoilMoisture", "upper_bound", None),
+    ("SoilMoisture", "initial_storage", 999),
+    ("Lake", "max_volume", None),
+    ("Lake", "bathymetry", [[0, 0, None], [None, 3], ["1", "5"], [2, 9], []]),
+    ("Storage_Plot", "y_min", None),
+    ("Storage_Plot", "y_max", None),
+    ("Daily_Rainfall", "data", [[0, 1, "dry"], [1, 2, "wet"]]),
+    ("Daily_Rainfall", "data", []),
+])
+def test_load_keeps_what_was_always_accepted(name, field, value):
+    data = _with(name, lambda element: _put(element, field, value))
+    graph, _, _ = ModelSerialiser.from_dict(data)
+    index = [e["id"] for e in data["elements"]].index(
+        next(e["id"] for e in data["elements"] if field == "name" or e["name"] == name))
+    again = ModelSerialiser.to_dict(graph, _default_settings())["elements"][index]
+    assert json.dumps(again) == json.dumps(data["elements"][index])
+
+
+def test_load_position_with_a_third_number():
+    """It opened, but the first undo or edit after it failed."""
+    data = _with("RunoffCoeff", lambda element: _put(element, "position", [10, 20, 30]))
+    graph, _, _ = ModelSerialiser.from_dict(data)
+    assert graph.get_element_by_name("RunoffCoeff").position == (10, 20)
 
 
 # ── Chart inputs and damaged files ────────────────────────────────────────────
