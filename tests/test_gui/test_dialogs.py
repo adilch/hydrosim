@@ -1,5 +1,6 @@
 """The property dialogs on their own: what OK takes over, and what it refuses."""
 import copy
+from datetime import date
 
 import pytest
 from PyQt6.QtCore import Qt
@@ -216,6 +217,26 @@ def test_settings_without_a_step_are_refused(settings_dialog, qtbot):
         assert dialog._ok_btn.isEnabled() == (count != "0")
         assert dialog._warn_lbl.isVisible() == (count == "0")
     assert dialog.get_settings().n_steps == 4
+
+
+@pytest.mark.parametrize("start, end, dt, text", [
+    (0.0, 365.0, 7.0, "52 timesteps, up to day 364"), (0.0, 11.0, 4.0, "3 timesteps, up to day 12"),
+    (100.0, 465.0, 30.0, "12 timesteps, up to day 460"), (0.0, 10.0, 0.3, "33 timesteps, up to day 9.9"),
+    (0.0, 0.35, 0.1, "3 timesteps, up to day 0.3"),     # and not 0.30000000000000004
+    (0.0, 36.5, 0.1, "365 timesteps"), (0.0, 365.0, 1 / 24, "8,760 timesteps"),
+    (0.0, 5.0, 30.0, "0 timesteps"),
+])
+def test_settings_say_up_to_when_the_run_goes(settings_dialog, start, end, dt, text):
+    """If that is not the end time."""
+    assert settings_dialog(start, end, dt, "elapsed", None)._computed_lbl.text() == f"Computed: {text}"
+
+
+def test_settings_say_up_to_when_a_run_with_dates_goes(settings_dialog, qtbot):
+    """In days, like the end time."""
+    dialog = settings_dialog(0.0, 365.0, 1.0, "calendar", date(2023, 1, 1))
+    assert dialog._computed_lbl.text() == "Computed: 365 timesteps"
+    type_into(qtbot, dialog._dt_spin, "7")
+    assert dialog._computed_lbl.text() == "Computed: 52 timesteps, up to day 364"
 
 
 def test_settings_count_follows_the_time_mode(settings_dialog):

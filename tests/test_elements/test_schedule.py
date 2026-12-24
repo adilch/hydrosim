@@ -38,13 +38,17 @@ def test_several_times_in_one_step():
 @pytest.mark.parametrize("repeats", [False, True])
 @pytest.mark.parametrize("lasts", [1, 2.5])
 def test_volume_does_not_depend_on_the_step(repeats, lasts):
-    """Also if it begins or ends within a step."""
+    """Also if it begins or ends within a step, or if 60 days are no whole number of steps."""
     schedule = Schedule("Release", amount=8, first_day=3.3, lasts=lasts, repeats=repeats, every=7)
-    for dt in (0.25, 0.5, 1, 2, 3):
-        value = run_element(schedule, {}, dt, steps=round(60 / dt))["value"]
-        # On days 3.3, 10.3 … 59.3, and the last time ends after the run
-        times = 8 * lasts + 0.7 if repeats else lasts
-        assert sum(value) * dt == pytest.approx(8 * times, rel=1e-9)
+    begins   = [3.3 + 7 * n for n in range(9 if repeats else 1)]    # up to day 59.3
+    for dt, days in ((0.25, 60), (0.5, 60), (1, 60), (2, 60), (3, 60),
+                     (7, 63), (8, 64), (11, 55), (0.7, 60.2), (45, 45)):
+        graph = ModelGraph()
+        graph.add_element(schedule)
+        (value,) = run_graph(graph, SimulationSettings(0.0, 60.0, dt, "elapsed", None), [(schedule, "value")])
+        assert len(value) * dt == pytest.approx(days)
+        covered = sum(max(0, min(days, begin + lasts) - begin) for begin in begins)
+        assert sum(value) * dt == pytest.approx(8 * covered, rel=1e-9)
 
 
 def test_it_can_be_on_all_the_time():

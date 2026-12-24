@@ -148,6 +148,20 @@ def test_a_run_beyond_the_last_year_is_refused(read_with):
         assert error.suggestion == "Use an earlier start date or end time"
 
 
+@pytest.mark.parametrize("end, dt, start, is_refused", [
+    (11, 4, date(9999, 12, 23), False), (11, 4, date(9999, 12, 24), True),      # begins on day 0, 4 and 8
+    (365, 30, date(9999, 2, 4), False), (365, 30, date(9999, 2, 5), True),      # the last one on day 330
+])
+def test_the_last_step_of_a_run_that_is_no_whole_number_of_steps(end, dt, start, is_refused):
+    table = LookupTable("Pattern", read_with="month", points=[[1, 1]])
+    graph = ModelGraph()
+    graph.add_element(table)
+    settings = SimulationSettings(0.0, end, dt, "calendar", start)
+    assert bool(table.check_run(settings)) == is_refused
+    if not is_refused:
+        run_graph(graph, settings, [(table, "value")])
+
+
 def test_a_run_without_steps_is_no_error():
     table = LookupTable("Pattern", points=T, read_with="month")
     assert table.check_run(run_settings(0, 1, date(2020, 1, 1))) == []

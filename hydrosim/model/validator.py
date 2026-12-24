@@ -18,6 +18,7 @@ from hydrosim.model.base import (
     ValidationError,
     ValidationWarning,
 )
+from hydrosim.model.fields import number_text
 
 WARN_ISOLATED_ELEMENT = "ISOLATED_ELEMENT"
 
@@ -281,13 +282,14 @@ class ModelValidator:
             if not isinstance(el, TimeSeries) or not el.data:
                 continue
             data_end = el.data[-1][0]
-            if data_end < settings.end_time:
+            # No step begins after the end time, also if the last one ends after it
+            if data_end < min(settings.end_time, settings.runs_to):
                 warnings.append(ValidationWarning(
                     code=WARN_TIMESERIES_SHORT,
                     element_id=el.id,
                     message=(
-                        f"'{el.name}': data ends at t={data_end} but simulation "
-                        f"runs to t={settings.end_time}. "
+                        f"'{el.name}': data ends at t={number_text(data_end)} but simulation "
+                        f"runs to t={number_text(settings.runs_to)}. "
                         f"Flat extrapolation will be used."
                     ),
                 ))

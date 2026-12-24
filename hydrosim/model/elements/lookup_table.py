@@ -82,9 +82,9 @@ class LookupTable(FieldElement):
         """A run must not need a date that the calendar does not have."""
         if self.read_with not in _LAST:
             return []
-        length = settings.end_time - settings.start_time
-        try:    # at the start of the last step
-            RunInfo(settings, {}).date_at(settings.end_time - length / max(1, settings.n_steps))
+        last_step = max(settings.start_time, settings.runs_to - settings.dt)
+        try:
+            RunInfo(settings, {}).date_at(last_step)
         except OverflowError:
             return [ValidationError(
                 code=ERR_INVALID_PARAMETER,

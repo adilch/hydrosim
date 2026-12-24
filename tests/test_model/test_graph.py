@@ -1,4 +1,5 @@
 """Tests for ModelGraph (Phase 3) — includes Phase 1 data-structure tests."""
+import numpy as np
 import pytest
 
 from hydrosim.model.base import (
@@ -45,6 +46,31 @@ def test_simulation_settings_n_steps():
     s = SimulationSettings(0, 365, 1.0, "elapsed", None)
     assert s.n_steps == 365
     assert len(s.timesteps) == 365
+
+
+@pytest.mark.parametrize("start, end, dt", [
+    (0, 365, 1), (0, 36.5, 0.1), (0, 3650, 0.1), (0, 60, 0.25), (0, 1, 1 / 24), (0, 365, 1 / 24),
+    (100, 465, 1), (10, 46.5, 0.1), (7.3, 372.3, 1 / 24), (1e6 - 36.5, 1e6, 0.1),
+    (0, 0.3, 0.1), (0, 9.2, 0.01), (5.5, 30, 0.7),      # start + i * dt has other last digits
+])
+def test_the_times_of_a_whole_number_of_steps(start, end, dt):
+    """To the last bit as they always were: a hair can be the difference between two points of data."""
+    settings = SimulationSettings(start, end, dt, "elapsed", None)
+    before   = np.linspace(start, end, round((end - start) / dt), endpoint=False)
+    assert settings.timesteps.dtype == float and settings.timesteps.tobytes() == before.tobytes()
+    assert settings.timesteps == pytest.approx([start + i * dt for i in range(len(before))], rel=0, abs=1e-9)
+    assert settings.runs_to == end
+
+
+@pytest.mark.parametrize("start, end, dt, count, runs_to", [
+    (0, 365, 7, 52, 364), (0, 365, 30, 12, 360), (0, 11, 4, 3, 12), (100, 465, 30, 12, 460),
+    (0, 10, 0.3, 33, 9.9), (0, 365, 0.041667, 8760, 365.00292),
+])
+def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
+    """Also if the end time is no whole number of steps away. The run then ends before or after it."""
+    settings = SimulationSettings(start, end, dt, "elapsed", None)
+    assert settings.timesteps == pytest.approx([start + i * dt for i in range(count)], rel=0, abs=1e-9)
+    assert settings.n_steps == count and settings.runs_to == pytest.approx(runs_to, rel=0, abs=1e-9)
 
 
 def test_connection_auto_id():

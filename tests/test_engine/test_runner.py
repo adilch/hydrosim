@@ -1,12 +1,15 @@
 """Tests for SimulationRunner — includes the critical integration tests."""
 import threading
+from datetime import date
+
 import pytest
 import numpy as np
 
 from hydrosim.model.graph    import ModelGraph
 from hydrosim.model.base     import Connection, SimulationSettings, SimulationError, SimulationAborted
 from hydrosim.engine.runner  import SimulationRunner
-from hydrosim.model.elements import Constant, TimeSeries, WaterStore, Expression, TimeHistoryResult
+from hydrosim.model.elements import (
+    Constant, TimeSeries, WaterStore, Expression, LookupTable, RunningTotal, TimeHistoryResult)
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 
 
@@ -298,3 +301,24 @@ def test_hourly_timestep():
     assert len(series) == 24
     # 24 steps × 24 mm/day × (1/24) day/step = 24 mm total
     assert series[-1] == pytest.approx(24.0, abs=1e-6)
+
+
+# ── A run that is no whole number of steps ────────────────────────────────────
+
+def test_data_is_read_at_the_start_of_each_step():
+    """A year in steps of 30 days: the 12th begins on day 330, and what is exported says so."""
+    g = ModelGraph()
+    day   = TimeSeries(name="Day", data=[[0, 0], [365, 365]], interpolation=InterpolationType.LINEAR)
+    month = LookupTable("Month", read_with="month", points=[[m, m] for m in range(1, 13)])
+    total = RunningTotal("Total")
+    chart = TimeHistoryResult(name="Plot")
+    for element in (day, month, total, chart): g.add_element(element)
+    g.add_connection(_conn(month, "value", total, "rate"))
+    for n, element in enumerate((day, month, total), 1):
+        g.add_connection(_conn(element, list(element.output_ports)[0], chart, f"series_{n}"))
+    settings = SimulationSettings(0.0, 365.0, 30.0, "calendar", date(2023, 1, 1))
+    shown = SimulationRunner(g, settings).run().export_dataframe()
+    days  = [30 * step for step in range(12)]
+    assert list(shown["time_days"]) == days and list(shown["Day.value"]) == pytest.approx(days)
+    # 1 and 31 January, 2 March, 1 April, 1 and 31 May, 30 June, 30 July, 29 August ...
+    assert list(shown["Month.value"]) == [1, 1, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11]

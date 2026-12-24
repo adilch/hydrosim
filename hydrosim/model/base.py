@@ -84,9 +84,22 @@ class SimulationSettings:
         return int(round((self.end_time - self.start_time) / self.dt))
 
     @property
+    def runs_to(self) -> float:
+        """
+        The end of the last step. It is the end time, unless that is no whole number of
+        steps away: a run to day 365 in steps of 7 days ends on day 364.
+        """
+        end = self.start_time + self.n_steps * self.dt
+        is_whole = math.isclose(end, self.end_time, rel_tol=1e-15, abs_tol=1e-9)
+        return self.end_time if is_whole else end
+
+    @property
     def timesteps(self) -> np.ndarray:
-        """Array of time values at the start of each step."""
-        return np.linspace(self.start_time, self.end_time, self.n_steps, endpoint=False)
+        """
+        Array of time values at the start of each step. They are dt apart. (start + i * dt
+        has other last digits, with which a step can miss the point of data that it is on.)
+        """
+        return np.linspace(self.start_time, self.runs_to, self.n_steps, endpoint=False)
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
 from hydrosim.model.base import SimulationSettings
+from hydrosim.model.fields import number_text
 
 
 class SimulationSettingsDialog(QDialog):
@@ -130,8 +131,12 @@ class SimulationSettingsDialog(QDialog):
         self._update_computed()   # a calendar run starts at 0
 
     def _update_computed(self) -> None:
-        n = max(0, self.get_settings().n_steps)
-        self._computed_lbl.setText(f"Computed: {n:,} timesteps")
+        settings = self.get_settings()
+        n = max(0, settings.n_steps)
+        text = f"Computed: {n:,} timesteps"
+        if n and settings.runs_to != settings.end_time:
+            text += f", up to day {number_text(settings.runs_to)}"
+        self._computed_lbl.setText(text)
         self._ok_btn.setEnabled(n > 0)
         warning = ""
         if n == 0:

@@ -266,6 +266,21 @@ def test_warn_timeseries_too_short():
     assert any(w.code == WARN_TIMESERIES_SHORT for w in warnings)
 
 
+@pytest.mark.parametrize("data_end, end, dt, runs_to", [
+    (364, 365, 1, "365"), (363, 365, 7, "364"), (364, 365, 7, None),
+    (10, 11, 4, "12"), (11, 11, 4, None),       # the last step begins at 8
+])
+def test_a_time_series_must_last_as_long_as_the_run(data_end, end, dt, runs_to):
+    """Which is not the end time if that is no whole number of steps away."""
+    g = ModelGraph()
+    rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
+    g.add_element(rain); g.add_element(chart)
+    g.add_connection(_conn(rain, "value", chart, "series_1"))
+    warnings = ModelValidator(g).get_warnings(SimulationSettings(0.0, end, dt, "elapsed", None))
+    assert [w.message for w in warnings if w.code == "TIMESERIES_SHORT"] == ([] if runs_to is None else [
+        f"'R': data ends at t={data_end} but simulation runs to t={runs_to}. Flat extrapolation will be used."])
+
+
 def test_no_timeseries_warning_when_covers_period():
     g  = ModelGraph()
     ts = TimeSeries(name="R", data=[[0, 0], [365, 5]])
