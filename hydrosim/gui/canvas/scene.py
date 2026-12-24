@@ -8,11 +8,13 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsScene
 
+from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.styles.theme import (
     APP_BG, GRID_DOT, GRID_DOT_SIZE, GRID_SPACING,
 )
-from hydrosim.model.base import ElementBase, PortType
+from hydrosim.model.base import Connection, ElementBase, PortType
+from hydrosim.model.graph import ModelGraph
 
 
 class HydroScene(QGraphicsScene):
@@ -74,6 +76,53 @@ class HydroScene(QGraphicsScene):
                 y += spacing
             x += spacing
 
+    # ── Drawing the model ─────────────────────────────────────────────────────
+
+    def sync(self, graph: ModelGraph) -> None:
+        """
+        Bring the canvas in line with the model: afterwards it shows exactly the
+        elements, dots and links of `graph`, each element at its stored position.
+        The model itself is not changed.
+
+        An element whose id is still there keeps its ElementItem, and so stays
+        selected, also when graph and elements are new objects, as after an undo.
+        All links are redrawn. A link drag in progress is cancelled.
+        """
+        self._cancel_drag()
+        self._drag_from_port = None   # its dot may be about to go
+
+        for link_item in self.connection_items.values():
+            self.removeItem(link_item)
+        self.connection_items.clear()
+
+        elements = graph.elements
+        for element_id in self.element_items.keys() - elements.keys():
+            self.remove_element(element_id)
+        for element_id, element in elements.items():
+            if element_id in self.element_items:
+                self.element_items[element_id].set_element(element)
+            else:
+                self.add_element(element)
+
+        for element_item in self.element_items.values():
+            for port_item in element_item._port_items.values():
+                port_item.set_connected(False)
+        for connection in graph.connections.values():
+            self._draw_link(connection)
+
+    def _draw_link(self, connection: Connection) -> None:
+        """Draw one link; not possible while an end has lost its port."""
+        from_item = self.element_items[connection.from_element_id]
+        to_item   = self.element_items[connection.to_element_id]
+        from_port = from_item.get_port_item(connection.from_port_name, PortType.OUTPUT)
+        to_port   = to_item.get_port_item(connection.to_port_name, PortType.INPUT)
+        if from_port is None or to_port is None:
+            return
+        category = from_item.element.category.value
+        self.add_connection_item(
+            connection, ConnectionItem(connection, from_port, to_port, category)
+        )
+
     # ── Element management ────────────────────────────────────────────────────
 
     def add_element(
@@ -129,11 +178,11 @@ class HydroScene(QGraphicsScene):
         from_item = self.element_items.get(connection.from_element_id)
         to_item   = self.element_items.get(connection.to_element_id)
         if from_item:
-            pi = from_item.get_port_item(connection.from_port_name)
+            pi = from_item.get_port_item(connection.from_port_name, PortType.OUTPUT)
             if pi:
                 pi.set_connected(True)
         if to_item:
-            pi = to_item.get_port_item(connection.to_port_name)
+            pi = to_item.get_port_item(connection.to_port_name, PortType.INPUT)
             if pi:
                 pi.set_connected(True)
 
@@ -146,11 +195,11 @@ class HydroScene(QGraphicsScene):
         from_item = self.element_items.get(conn.from_element_id)
         to_item   = self.element_items.get(conn.to_element_id)
         if from_item:
-            pi = from_item.get_port_item(conn.from_port_name)
+            pi = from_item.get_port_item(conn.from_port_name, PortType.OUTPUT)
             if pi:
                 pi.set_connected(False)
         if to_item:
-            pi = to_item.get_port_item(conn.to_port_name)
+            pi = to_item.get_port_item(conn.to_port_name, PortType.INPUT)
             if pi:
                 pi.set_connected(False)
         self.removeItem(ci)

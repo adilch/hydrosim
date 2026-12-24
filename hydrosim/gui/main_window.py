@@ -727,9 +727,9 @@ class MainWindow(QMainWindow):
     def _on_new(self) -> None:
         if not self._confirm_discard_changes():
             return
-        self._clear_canvas()
         self._toolbar.set_results_available(False)
         self._graph        = ModelGraph()
+        self._scene.sync(self._graph)
         self._model_path   = None
         self._results_store = None
         self._result_mgr.close_all()
@@ -801,14 +801,16 @@ class MainWindow(QMainWindow):
             self._error("Could Not Open", str(exc))
             return
 
-        self._clear_canvas()
+        # Empty first: this file can have the ids of the model that was open, and
+        # its cards would keep their selection and result marks
+        self._scene.sync(ModelGraph())
         self._graph         = graph
         self._sim_settings  = settings
         self._model_path    = path
         self._results_store = None
         self._result_mgr.close_all()
         self._toolbar.set_results_available(False)
-        self._rebuild_canvas_from_graph()
+        self._scene.sync(graph)
         self._add_recent_file(path)
         self.set_model_name(path.stem, modified=False)
         self.set_element_count(graph.element_count)
@@ -816,45 +818,6 @@ class MainWindow(QMainWindow):
             self._toolbar.update_meta(self._sim_settings.dt, self._sim_settings.n_steps)
         self._statusbar.set_sim_state("idle", "Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
-
-    # ── Canvas rebuild from loaded graph ─────────────────────────────────────
-
-    def _clear_canvas(self) -> None:
-        """Remove all items from the scene without touching the graph."""
-        for eid in list(self._scene.element_items.keys()):
-            item = self._scene.element_items.pop(eid)
-            self._scene.removeItem(item)
-        for cid in list(self._scene.connection_items.keys()):
-            ci = self._scene.connection_items.pop(cid)
-            self._scene.removeItem(ci)
-
-    def _rebuild_canvas_from_graph(self) -> None:
-        """After loading a model, recreate all ElementItems and ConnectionItems."""
-        from PyQt6.QtCore import QPointF
-        from hydrosim.gui.canvas.connection_item import ConnectionItem
-
-        # Rebuild the scene's reference (new graph was loaded)
-        self._scene.element_items    = {}
-        self._scene.connection_items = {}
-
-        # Add elements
-        for element in self._graph.elements.values():
-            pos = QPointF(element.position[0], element.position[1])
-            self._scene.add_element(element, pos)
-
-        # Add connections (bypass graph modification — graph already has them)
-        for conn in self._graph.connections.values():
-            from_elem_item = self._scene.element_items.get(conn.from_element_id)
-            to_elem_item   = self._scene.element_items.get(conn.to_element_id)
-            if not from_elem_item or not to_elem_item:
-                continue
-            from_port_item = from_elem_item.get_port_item(conn.from_port_name)
-            to_port_item   = to_elem_item.get_port_item(conn.to_port_name)
-            if not from_port_item or not to_port_item:
-                continue
-            category = from_elem_item.element.category.value
-            ci = ConnectionItem(conn, from_port_item, to_port_item, category)
-            self._scene.add_connection_item(conn, ci)
 
     # ── Simulation ────────────────────────────────────────────────────────────
 
@@ -1149,7 +1112,7 @@ class MainWindow(QMainWindow):
         self, from_id: str, from_port: str, to_id: str, to_port: str
     ) -> None:
         """User completed a drag-connect. Create connection in graph + scene."""
-        from hydrosim.model.base import Connection
+        from hydrosim.model.base import Connection, PortType
         from hydrosim.gui.canvas.connection_item import ConnectionItem
 
         conn = Connection("", from_id, from_port, to_id, to_port)
@@ -1165,8 +1128,8 @@ class MainWindow(QMainWindow):
         if not from_elem_item or not to_elem_item:
             return
 
-        from_port_item = from_elem_item.get_port_item(from_port)
-        to_port_item   = to_elem_item.get_port_item(to_port)
+        from_port_item = from_elem_item.get_port_item(from_port, PortType.OUTPUT)
+        to_port_item   = to_elem_item.get_port_item(to_port, PortType.INPUT)
         if not from_port_item or not to_port_item:
             return
 
@@ -1180,7 +1143,7 @@ class MainWindow(QMainWindow):
         if isinstance(self._graph.get_element(to_id), _THR):
             self._scene.update_element_card(to_id)
             # Re-apply connected state to the new port items
-            to_port_item_new = to_elem_item.get_port_item(conn.to_port_name)
+            to_port_item_new = to_elem_item.get_port_item(conn.to_port_name, PortType.INPUT)
             if to_port_item_new:
                 to_port_item_new.set_connected(True)
 

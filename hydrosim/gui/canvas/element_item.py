@@ -26,7 +26,7 @@ from hydrosim.gui.styles.theme import (
     PORT_DIAMETER, PORT_ROW_HEIGHT, PORT_OFFSET_X,
     SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
-from hydrosim.model.base import ElementBase, ElementCategory, PortType
+from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
 
 if TYPE_CHECKING:
     pass
@@ -119,7 +119,9 @@ class ElementItem(QGraphicsItem):
         self.element    = element
         self._cat_str   = _CAT_STR.get(element.category, "#888888")
         self._cat_col   = QColor(self._cat_str)
-        self._port_items: dict[str, PortItem] = {}
+        self._port_items: dict[tuple[PortType, str], PortItem] = {}
+        self._drawn_ports: list[tuple] = []
+        self._height      = self._card_height()
         self._has_results = False
         self._has_error   = False
         self._error_msg   = ""
@@ -148,11 +150,11 @@ class ElementItem(QGraphicsItem):
     def boundingRect(self) -> QRectF:
         # Extra space on sides for port dots that extend outside the card
         margin = PORT_DIAMETER
-        h = self._card_height()
+        h = self._height
         return QRectF(-margin, -margin, CARD_WIDTH + margin * 2, h + margin * 2)
 
     def _card_rect(self) -> QRectF:
-        return QRectF(0, 0, CARD_WIDTH, self._card_height())
+        return QRectF(0, 0, CARD_WIDTH, self._height)
 
     # ── Shadow ────────────────────────────────────────────────────────────────
 
@@ -177,7 +179,7 @@ class ElementItem(QGraphicsItem):
             item = PortItem(port, category, parent=self)
             y    = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2
             item.setPos(0, y)
-            self._port_items[port.name] = item
+            self._port_items[port.port_type, port.name] = item
 
         # Output ports — right edge
         out_ports = list(self.element.output_ports.values())
@@ -186,18 +188,34 @@ class ElementItem(QGraphicsItem):
             item = PortItem(port, category, parent=self)
             y    = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2
             item.setPos(CARD_WIDTH, y)
-            self._port_items[port.name] = item
+            self._port_items[port.port_type, port.name] = item
 
-    def get_port_item(self, port_name: str) -> PortItem | None:
-        return self._port_items.get(port_name)
+        self._drawn_ports = self._ports_to_draw()
+
+    def _ports_to_draw(self) -> list[tuple]:
+        """
+        What the dots depend on. Kept as values, because a port can be changed
+        in place.
+        """
+        return [(port.port_type, port.name, port.units) for port in self._ports()]
+
+    def _ports(self) -> list[Port]:
+        return [*self.element.input_ports.values(), *self.element.output_ports.values()]
+
+    def get_port_item(self, port_name: str, port_type: PortType) -> PortItem | None:
+        """An input and an output can have the same name, so the kind is needed."""
+        return self._port_items.get((port_type, port_name))
 
     def refresh_ports(self) -> None:
         """Rebuild port items after element ports change (e.g. Expression formula edit)."""
+        scene = self.scene()
         for item in self._port_items.values():
-            item.setParentItem(None)
+            item.setParentItem(None)   # this alone leaves it on the scene
+            if scene is not None:
+                scene.removeItem(item)
         self._port_items.clear()
         self._create_port_items()
-        self.prepareGeometryChange()
+        self.refresh()
 
     # ── Paint ─────────────────────────────────────────────────────────────────
 
@@ -208,7 +226,7 @@ class ElementItem(QGraphicsItem):
         widget=None,
     ) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(0, 0, CARD_WIDTH, self._card_height())
+        r = self._card_rect()
 
         self._paint_background(painter, r)
         self._paint_category_bar(painter)
@@ -426,6 +444,26 @@ class ElementItem(QGraphicsItem):
 
     # ── State setters ─────────────────────────────────────────────────────────
 
+    def set_element(self, element: ElementBase) -> None:
+        """
+        Show this element, at its stored position. It can be the same one after a
+        change, or a new object with the same id after an undo. Dots are rebuilt
+        only if the names, kinds or units of the ports changed. Links are left to
+        HydroScene.sync, which redraws them all.
+        """
+        self.element = element
+        if self._ports_to_draw() != self._drawn_ports:
+            self.refresh_ports()
+        else:
+            for item, port in zip(self._port_items.values(), self._ports(), strict=True):
+                item.port = port
+
+        # Without this flag the move is not reported, or it would be stored as an edit
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, False)
+        self.setPos(*element.position)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        self.refresh()
+
     def set_has_results(self, v: bool) -> None:
         self._has_results = v
         self.update()
@@ -436,8 +474,12 @@ class ElementItem(QGraphicsItem):
         self.update()
 
     def refresh(self) -> None:
-        """Redraw after element data changes."""
+        """
+        Redraw after element data changes. The height is kept between calls: Qt must
+        be told before it changes, or a deleted card can crash the app.
+        """
         self.prepareGeometryChange()
+        self._height = self._card_height()
         self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────

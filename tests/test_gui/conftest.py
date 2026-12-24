@@ -1,0 +1,159 @@
+"""Fixtures and helpers for the tests of the window."""
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# matplotlib keeps its settings and font list in the home folder too, and looks
+# up the place only once, on import. A fixed place saves listing the fonts again
+# in every run.
+os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-matplotlib"))
+
+import pytest
+from PyQt6.QtCore import QEvent, QTimer
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+
+from hydrosim.gui.canvas.element_item import ElementItem
+from hydrosim.gui.main_window import MainWindow
+from tests.test_model.test_examples import EXAMPLES
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch) -> Path:
+    """
+    A temporary home folder, empty as on the first start. All that HydroSim keeps
+    is below ~/.hydrosim: preferences.json, with the recent files, and autosave/.
+    Every test in this folder gets it, asked for or not.
+    """
+    folder = tmp_path / "home"
+    folder.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(folder))   # Windows
+    monkeypatch.setenv("HOME", str(folder))          # elsewhere
+    return folder
+
+
+class Boxes:
+    """
+    Stands in for the message boxes and file dialogs, see the fixture `boxes`.
+
+    replies: what the next boxes answer, in order. For a message box the button;
+             for a file dialog the path, "" for Cancel.
+    shown:   the boxes so far as (title, text). The text of a file dialog is the
+             folder or file that it suggests.
+    """
+
+    def __init__(self):
+        self.replies: list = []
+        self.shown:   list[tuple[str, str]] = []
+
+    def message(self, parent, title, text, *_args, **_kwargs):
+        return self._reply(title, text)
+
+    def file(self, parent=None, title="", suggestion="", *_args, **_kwargs):
+        return str(self._reply(title, suggestion)), ""
+
+    def _reply(self, title: str, text: str):
+        self.shown.append((title, text))
+        if not self.replies:
+            pytest.fail(f"No reply left for the box '{title}': {text}")
+        return self.replies.pop(0)
+
+
+@pytest.fixture
+def boxes(monkeypatch) -> Boxes:
+    """
+    Message boxes and file dialogs answer from boxes.replies instead of waiting
+    for a user. Warnings and other boxes with only an OK button take a reply too.
+    A box with no reply left fails the test.
+    """
+    stand_in = Boxes()
+    for name in ("question", "warning", "critical", "information"):
+        monkeypatch.setattr(QMessageBox, name, stand_in.message)
+    for name in ("getSaveFileName", "getOpenFileName"):
+        monkeypatch.setattr(QFileDialog, name, stand_in.file)
+    return stand_in
+
+
+@pytest.fixture
+def window(qtbot, home, boxes) -> MainWindow:
+    """
+    The main window, shown, with an empty model.
+
+    The welcome question of the first start does not come up, though the home
+    folder is new: hydrosim.__main__.main() asks it, and the offer to restore an
+    autosave, before it shows the window. The fixture makes the window itself. A
+    test that calls main() must put the answer in boxes.replies.
+    """
+    main_window = MainWindow()
+    main_window.show()
+    qtbot.waitExposed(main_window)
+    yield main_window
+    _close_without_question(main_window)
+
+
+def _close_without_question(window: MainWindow) -> None:
+    """
+    Drop unsaved work and close. The window is also deleted, because its autosave
+    timer would otherwise go on after the test, with the real home folder back.
+    """
+    window._modified = False
+    window.close()
+    window.deleteLater()
+    QApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def open_example(window: MainWindow, name: str) -> Path:
+    """Open a copy of an example model, given its file name without the ending."""
+    example = next(path for path in EXAMPLES if path.stem == name)
+    copy = Path(shutil.copy(example, Path.home()))   # the folder made by `home`
+    window._load_file(copy)
+    return copy
+
+
+def item(window: MainWindow, name: str) -> ElementItem:
+    """The card on the canvas of the element with this name."""
+    return window._scene.element_items[window._graph.get_element_by_name(name).id]
+
+
+def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> None:
+    """
+    Call open_it, and run act on the dialog that it opens. A dialog that act
+    leaves open is cancelled. Fails if no dialog opens. An error in act reaches
+    the test.
+    """
+    errors: list[BaseException] = []
+    dialogs: list[QDialog] = []
+
+    def look_for_dialog() -> None:
+        dialog = QApplication.activeModalWidget()
+        if not isinstance(dialog, QDialog):
+            return
+        timer.stop()
+        dialogs.append(dialog)
+        try:
+            act(dialog)
+        except BaseException as error:   # pytest's own failures are no Exception
+            errors.append(error)
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    timer = QTimer()
+    timer.timeout.connect(look_for_dialog)
+    timer.start(0)
+    try:
+        open_it()
+    finally:
+        timer.stop()
+    if errors:
+        raise errors[0]
+    if not dialogs:
+        pytest.fail("No dialog was opened")

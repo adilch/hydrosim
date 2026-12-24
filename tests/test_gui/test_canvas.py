@@ -1,0 +1,313 @@
+"""The canvas shows the model, and the fixtures that all window tests rely on."""
+from pathlib import Path
+
+import pytest
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtWidgets import QMessageBox
+
+from hydrosim.gui.canvas.connection_item import TempConnectionItem
+from hydrosim.gui.canvas.port_item import PortItem
+from hydrosim.model import editing, snapshot
+from hydrosim.model.base import PortType
+from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
+from tests.test_gui.conftest import in_dialog, item, open_example
+
+HAWKESBURY = "Hawkesbury_Water_Balance_2020"
+
+
+def dots(window):
+    return sum(isinstance(i, PortItem) for i in window._scene.items())
+
+
+def dot(window, name, port_name, kind=PortType.INPUT):
+    return item(window, name).get_port_item(port_name, kind)
+
+
+def positions(graph):
+    return {element.name: element.position for element in graph.elements.values()}
+
+
+def show_chart(window, n_links):
+    """Rain and Chart on the canvas, with this many links from one to the other."""
+    graph = window._graph
+    rain, chart = Constant("Rain", 2.0), TimeHistoryResult("Chart", position=(400.0, 0.0))
+    editing.add(graph, rain)
+    editing.add(graph, chart)
+    links = [editing.link(graph, rain.id, "value", chart.id, f"series_{n}")
+             for n in range(1, n_links + 1)]
+    window._scene.sync(graph)
+    return links
+
+
+# ── Drawing the model ─────────────────────────────────────────────────────────
+
+def test_redrawing_leaves_no_stray_dots(window):
+    open_example(window, HAWKESBURY)
+    ports = sum(len(e.all_ports) for e in window._graph.elements.values())
+    for eid in window._graph.elements:
+        window._scene.update_element_card(eid)
+    assert dots(window) == ports == 30
+
+
+def test_sync_shows_exactly_the_model(window):
+    open_example(window, HAWKESBURY)
+    keep = item(window, "SoilMoisture")
+    keep.setSelected(True)
+    editing.delete(window._graph, [item(window, "RunoffRate").element.id])
+    window._scene.sync(window._graph)
+    assert set(window._scene.element_items) == set(window._graph.elements)
+    assert set(window._scene.connection_items) == set(window._graph.connections)
+    assert item(window, "SoilMoisture") is keep and keep.isSelected()
+    for link in window._scene.connection_items.values():
+        assert link.from_port_item.scene() and link.to_port_item.scene()
+
+
+def test_sync_adds_what_is_new(window):
+    show_chart(window, n_links=1)
+    editing.add(window._graph, Expression("Runoff", "Rain * 2", position=(200.0, 50.0)))
+    window._scene.sync(window._graph)
+    assert item(window, "Runoff").pos() == QPointF(200.0, 50.0)
+    assert set(window._scene.connection_items) == set(window._graph.connections)
+    assert len(window._scene.connection_items) == 2
+
+
+def test_links_follow_after_ports_change(window):
+    open_example(window, HAWKESBURY)
+    runoff = item(window, "RunoffRate")
+    editing.set_formula(window._graph, runoff.element.id, "RunoffCoeff * PET")
+    window._scene.sync(window._graph)
+
+    links = window._scene.connection_items.values()
+    into   = [link for link in links if link.to_port_item.parentItem() is runoff]
+    out_of = [link for link in links if link.from_port_item.parentItem() is runoff]
+    assert into and out_of
+    before = [link._end for link in into] + [link._start for link in out_of]
+    runoff.moveBy(0, 300)
+    after = [link._end for link in into] + [link._start for link in out_of]
+    assert after == [point + QPointF(0, 300) for point in before]
+
+
+def test_sync_shows_the_elements_of_a_restored_model(window):
+    """An undo replaces the whole model by new objects with the same ids."""
+    open_example(window, HAWKESBURY)
+    before = snapshot.take(window._graph, window._sim_settings)
+    old_places = positions(window._graph)
+    card = item(window, "SoilMoisture")
+    card.moveBy(70, 300)
+    editing.delete(window._graph, [item(window, "RunoffRate").element.id])
+    window._scene.sync(window._graph)
+
+    window._graph, _ = snapshot.restore(before)
+    window._set_modified(False)
+    window._scene.sync(window._graph)
+
+    assert item(window, "SoilMoisture") is card
+    for element_id, element in window._graph.elements.items():
+        shown = window._scene.element_items[element_id]
+        assert shown.element is element
+        assert (shown.x(), shown.y()) == old_places[element.name]
+        for port in element.all_ports.values():
+            assert shown.get_port_item(port.name, port.port_type).port is port
+    for link_id, link in window._graph.connections.items():
+        assert window._scene.connection_items[link_id].connection is link
+    assert dots(window) == 30
+
+
+def test_sync_writes_nothing_into_the_model(window):
+    open_example(window, HAWKESBURY)
+    soil = window._graph.get_element_by_name("SoilMoisture")
+    editing.move(window._graph, {soil.id: (11, 22)})
+    before = positions(window._graph)
+    reported = []
+    window._scene.element_moved.connect(lambda *args: reported.append(args))
+    window._scene.sync(window._graph)
+    assert item(window, "SoilMoisture").pos() == QPointF(11, 22)
+    assert positions(window._graph) == before
+    assert not reported and not window._modified
+
+    item(window, "SoilMoisture").moveBy(5, 0)   # moves are still reported afterwards
+    assert soil.position == (16.0, 22.0)
+
+
+# ── Dots ──────────────────────────────────────────────────────────────────────
+
+def test_dots_are_kept_unless_ports_change(window):
+    show_chart(window, n_links=1)
+    rain = window._graph.get_element_by_name("Rain")
+    old = dot(window, "Rain", "value", PortType.OUTPUT)
+    rain.value = 3.0
+    window._scene.sync(window._graph)
+    assert dot(window, "Rain", "value", PortType.OUTPUT) is old
+
+    rain.output_ports["value"].units = "mm"   # what the Constant dialog does
+    window._scene.sync(window._graph)
+    new = dot(window, "Rain", "value", PortType.OUTPUT)
+    assert new is not old and "(mm)" in new.toolTip()
+    assert dots(window) == 3
+
+
+def test_links_follow_a_renumbered_chart(window):
+    """Deleting the first of three links makes series_2 and series_3 one less."""
+    first, *others = show_chart(window, n_links=3)
+    editing.delete(window._graph, [], [first.id])
+    window._scene.sync(window._graph)
+
+    assert set(window._scene.connection_items) == {link.id for link in others}
+    for link, port_name in zip(others, ("series_1", "series_2"), strict=True):
+        shown = window._scene.connection_items[link.id]
+        assert shown.to_port_item is dot(window, "Chart", port_name)
+        assert shown._end == shown.to_port_item.scene_connection_point()
+    connected = [dot(window, "Chart", f"series_{n}")._connected for n in (1, 2, 3)]
+    assert connected == [True, True, False]
+    assert dot(window, "Chart", "series_4") is None
+
+
+def test_a_dot_is_connected_only_with_a_link(window):
+    links = show_chart(window, n_links=2)
+    rain = dot(window, "Rain", "value", PortType.OUTPUT)
+    editing.delete(window._graph, [], [links[0].id])
+    window._scene.sync(window._graph)
+    assert rain._connected
+    editing.delete(window._graph, [], [links[1].id])
+    window._scene.sync(window._graph)
+    assert not rain._connected
+    assert not dot(window, "Chart", "series_1")._connected
+
+
+def test_an_input_and_an_output_of_the_same_name(window):
+    """An element named "value" gives a formula an input with its output's name."""
+    editing.add(window._graph, Constant("value", 2.0))
+    editing.add(window._graph, Expression("Double", "value * 2", position=(300.0, 0.0)))
+    window._scene.sync(window._graph)
+    link, = window._scene.connection_items.values()
+    assert link.to_port_item is dot(window, "Double", "value", PortType.INPUT)
+    assert link.to_port_item._connected
+    assert not dot(window, "Double", "value", PortType.OUTPUT)._connected
+
+    double = window._graph.get_element_by_name("Double")
+    editing.set_formula(window._graph, double.id, "2")
+    window._scene.sync(window._graph)
+    assert dots(window) == 2
+
+
+def test_a_card_changes_size_only_when_told(window):
+    """
+    Qt files the card under its outline. If that changed with the model, a card
+    that lost inputs and was then deleted would crash the app on a later click.
+    """
+    links = show_chart(window, n_links=7)
+    chart = item(window, "Chart")
+    tall = chart.boundingRect()
+    editing.delete(window._graph, [], [link.id for link in links])
+    assert chart.boundingRect() == tall
+    window._scene.sync(window._graph)
+    assert chart.boundingRect().height() < tall.height()
+
+
+def test_a_link_without_its_port_is_left_out(window):
+    """What a formula edit in the dialog leaves behind at present."""
+    show_chart(window, n_links=1)
+    runoff = Expression("Runoff", "Rain * 2")
+    editing.add(window._graph, runoff)
+    runoff.set_formula("2")
+    window._scene.sync(window._graph)
+    assert len(window._graph.connections) == 2
+    assert len(window._scene.connection_items) == 1
+
+
+# ── Drawing a link ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("source_is_deleted", [False, True])
+def test_sync_cancels_a_link_drag(window, qtbot, source_is_deleted):
+    show_chart(window, n_links=1)
+    window._canvas.zoom_to_fit()
+    viewport = window._canvas.viewport()
+
+    def place(port_item):
+        return window._canvas.mapFromScene(port_item.scene_centre())
+
+    start = place(dot(window, "Rain", "value", PortType.OUTPUT))
+    end   = place(dot(window, "Chart", "series_2"))
+    qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(viewport, end)
+    assert any(isinstance(i, TempConnectionItem) for i in window._scene.items())
+
+    if source_is_deleted:
+        editing.delete(window._graph, [item(window, "Rain").element.id])
+    window._scene.sync(window._graph)
+    assert not any(isinstance(i, TempConnectionItem) for i in window._scene.items())
+    free = dot(window, "Chart", "series_1" if source_is_deleted else "series_2")
+    assert free.pen().color().name() == free._cat_colour.name()   # no green ring
+
+    links = window._graph.connections
+    qtbot.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    assert window._graph.connections == links
+
+
+# ── New and Open ──────────────────────────────────────────────────────────────
+
+def test_new_empties_the_canvas(window):
+    open_example(window, HAWKESBURY)
+    window._on_new()
+    assert window._scene.items() == []
+    assert not window._scene.element_items and not window._scene.connection_items
+
+
+def test_opening_the_same_file_again_starts_fresh(window):
+    """The ids are the same, but the cards keep nothing of their old state."""
+    path = open_example(window, HAWKESBURY)
+    chart = item(window, "SoilMoisture_Plot")
+    chart.setSelected(True)
+    window._scene.mark_results_available([chart.element.id])
+    window._load_file(path)
+    assert not window._scene.selectedItems()
+    assert not any(i._has_results for i in window._scene.element_items.values())
+
+
+# ── The fixtures ──────────────────────────────────────────────────────────────
+
+def test_the_window_keeps_its_files_in_the_temporary_home(window, home):
+    path = open_example(window, HAWKESBURY)
+    window._set_modified(True)
+    window._autosave()
+    assert Path.home() == home and path.parent == home
+    kept = {p.name for p in (home / ".hydrosim").rglob("*") if p.is_file()}
+    assert kept == {"preferences.json", f"{HAWKESBURY}_autosave.hydrosim"}
+
+
+def test_boxes_answer_from_the_replies(window, boxes):
+    window._graph.add_element(Constant("Rain"))
+    window._set_modified(True)
+    boxes.replies = [QMessageBox.StandardButton.Save, ""]
+    window._on_new()
+    assert boxes.shown == [
+        ("Unsaved Changes", "You have unsaved changes.\nDo you want to save before continuing?"),
+        ("Save Model As", "Untitled.hydrosim"),
+    ]
+
+
+def test_a_box_without_a_reply_fails_the_test(window, boxes):
+    with pytest.raises(pytest.fail.Exception, match="Cannot Run"):
+        window._on_run()
+    assert boxes.shown == [("Cannot Run", "Add elements to the model first.")]
+
+
+def test_in_dialog_works_on_the_dialog_that_opens(window):
+    show_chart(window, n_links=0)
+    rain = window._graph.get_element_by_name("Rain")
+
+    def change_value(dialog):
+        dialog._value_spin.setValue(7.0)
+        dialog._ok_btn.click()
+
+    in_dialog(lambda: window._open_property_dialog(rain), change_value)
+    assert rain.value == 7.0
+
+
+def test_in_dialog_passes_errors_on(window):
+    show_chart(window, n_links=0)
+    rain = window._graph.get_element_by_name("Rain")
+    with pytest.raises(ZeroDivisionError):
+        in_dialog(lambda: window._open_property_dialog(rain), lambda dialog: 1 / 0)
+    with pytest.raises(pytest.fail.Exception, match="No dialog was opened"):
+        in_dialog(lambda: None, lambda dialog: None)
