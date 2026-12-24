@@ -4,9 +4,9 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPen
-from PyQt6.QtWidgets import QGraphicsScene
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen
+from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import ElementItem
@@ -90,10 +90,9 @@ class HydroScene(QGraphicsScene):
 
         An element whose id is still there keeps its ElementItem, and so stays
         selected, also when graph and elements are new objects, as after an undo.
-        All links are redrawn. A link drag in progress is cancelled.
+        All links are redrawn. A drag in progress is ended, see end_drag().
         """
-        self._cancel_drag()
-        self._drag_from_port = None   # its dot may be about to go
+        self.end_drag()
 
         for link_item in self.connection_items.values():
             self.removeItem(link_item)
@@ -193,6 +192,29 @@ class HydroScene(QGraphicsScene):
             ):
                 if hasattr(ci, "update_path"):
                     ci.update_path()
+
+    # ── Ending a drag ─────────────────────────────────────────────────────────
+
+    def end_drag(self) -> None:
+        """
+        End any drag of cards or of a link, without a result: the cards go back to
+        their stored positions. No item holds the mouse afterwards, and if the
+        button is released later, that changes nothing.
+        """
+        self._cancel_drag()
+        self._drag_from_port = None   # its dot may be about to go
+        if self.mouseGrabberItem() is None:
+            return
+        for item in self.element_items.values():
+            item.setPos(*item.element.position)
+        # ungrabMouse() is not enough. Qt keeps the places where the cards were taken
+        # until a release, and would use them again in the next drag, of any card.
+        release = QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(-1, -1), QPointF(-1, -1),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier)
+        for view in self.views():
+            QGraphicsView.mouseReleaseEvent(view, release)
 
     # ── Connection drag ───────────────────────────────────────────────────────
 

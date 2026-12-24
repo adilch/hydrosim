@@ -172,6 +172,46 @@ def test_undo_during_a_drag_of_a_card(window, qtbot):
     assert_in_step(window)
 
 
+def test_undo_during_a_drag_of_a_card_that_stays(window, qtbot):
+    """The undo ends the drag, and what the mouse does until the next press is no step."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    before, old_place = state(window), item(window, "PET").pos()
+    drag(window, qtbot, item(window, "PET"), 30)
+    after = state(window)
+    viewport, start = window._canvas.viewport(), place(window, item(window, "PET"))
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    qtbot.mouseMove(viewport, start + QPoint(20, 20))
+    undo(window, qtbot)
+    assert window._scene.mouseGrabberItem() is None
+    assert item(window, "PET").pos() == old_place
+
+    qtbot.mouseMove(viewport, start + QPoint(40, 40))
+    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(40, 40))
+    assert item(window, "PET").pos() == old_place and state(window) == before
+    assert not window._act_undo.isEnabled() and window._act_redo.isEnabled()
+    assert_in_step(window)
+    redo(window, qtbot)
+    assert state(window) == after
+
+    old_place, zoom = item(window, "RunoffRate").pos(), window._canvas.transform().m11()
+    drag(window, qtbot, item(window, "RunoffRate"), 30)
+    assert item(window, "RunoffRate").x() == pytest.approx(old_place.x() + 30 / zoom, abs=2)
+    assert_in_step(window)
+
+
+def test_a_card_lets_go_when_its_results_open(window, qtbot):
+    """That window is no dialog, but it can get the release of the double-click too."""
+    open_example(window, HAWKESBURY)
+    run(window, qtbot)
+    window._canvas.zoom_to_fit()
+    chart, before = item(window, "SoilMoisture_Plot"), state(window)
+    qtbot.mouseDClick(window._canvas.viewport(), LEFT, pos=place(window, chart))
+    assert window._result_mgr._dashboard.isVisible()
+    assert window._scene.mouseGrabberItem() is None
+    assert state(window) == before
+
+
 def test_every_kind_of_edit_can_be_undone(window, qtbot):
     open_example(window, HAWKESBURY)
     window._canvas.zoom_to_fit()

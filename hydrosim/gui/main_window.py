@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QAction, QColor, QFont, QIcon, QPainter, QPainterPath,
     QKeySequence, QPixmap,
@@ -1162,6 +1162,7 @@ class MainWindow(QMainWindow):
         if element is None:
             return
         if self._result_mgr.has(element_id):
+            self._scene.end_drag()   # its window may get the release of the button
             self._result_mgr.show_result(
                 element, self._results_store, self._graph, parent=self
             )
@@ -1313,7 +1314,14 @@ class MainWindow(QMainWindow):
             return True
         return False  # Cancel
 
-    # ── Close event ────────────────────────────────────────────────────────────
+    # ── Window events ──────────────────────────────────────────────────────────
+
+    def event(self, event) -> bool:
+        # Any dialog, also one opened with a key while a card is dragged: the canvas
+        # does not hear of the mouse until it is closed
+        if event.type() == QEvent.Type.WindowBlocked:
+            self._scene.end_drag()
+        return super().event(event)
 
     def closeEvent(self, event) -> None:
         if self._modified:

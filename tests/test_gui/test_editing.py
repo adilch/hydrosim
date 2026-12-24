@@ -254,6 +254,66 @@ def test_delete_during_a_drag(window, qtbot, moves):
     assert_in_step(window)
 
 
+def assert_only_this_one_moves(window, qtbot, moves, name):
+    """The next drag moves the card that it takes, as far as the mouse, and no other."""
+    before = {shown.name: shown.position for shown in window._graph.elements.values()}
+    card, zoom = item(window, name), window._canvas.transform().m11()
+    moves.clear()
+    drag(window, qtbot, card, 10, 30)
+    assert moves == [{card.element.id: card.element.position}]
+    x, y = before.pop(name)
+    assert card.element.position == pytest.approx((x + 30 / zoom, y + 30 / zoom), abs=2)
+    assert all(element(window, other).position == place for other, place in before.items())
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("button", ["OK", "Cancel"])
+def test_a_card_lets_go_when_its_dialog_opens(window, qtbot, moves, button):
+    """The dialog gets the release of the double-click, the canvas never does."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+
+    def act(dialog):
+        assert window._scene.mouseGrabberItem() is None
+        (dialog._ok_btn.click if button == "OK" else dialog.reject)()
+
+    in_dialog(
+        lambda: qtbot.mouseDClick(
+            window._canvas.viewport(), LEFT, pos=place(window, item(window, "PET"))),
+        act)
+    assert window._scene.mouseGrabberItem() is None
+    assert item(window, "PET").isSelected() and not window._modified
+    assert_only_this_one_moves(window, qtbot, moves, "RunoffRate")
+
+
+@pytest.mark.parametrize("dragged", ["PET", "a link"])
+def test_a_dialog_ends_any_drag(window, qtbot, moves, dragged):
+    """It can be opened with a key while the button is down."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    before, viewport = state(window), window._canvas.viewport()
+    item(window, "PET").setSelected(True)
+    item(window, "SoilMoisture").setSelected(True)
+    if dragged == "PET":
+        start = place(window, item(window, "PET"))
+    else:
+        start = place(window, next(iter(item(window, "PET")._port_items.values())), 0, 0)
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    qtbot.mouseMove(viewport, start + QPoint(20, 20))
+
+    def act(dialog):
+        assert window._scene.mouseGrabberItem() is None
+        assert_in_step(window)   # the cards and their links are back in place
+        dialog.reject()
+
+    in_dialog(window._act_sim_settings.trigger, act)
+    qtbot.mouseMove(viewport, start + QPoint(40, 40))
+    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(40, 40))
+    assert state(window) == before and not moves and not window._act_undo.isEnabled()
+    window._scene.clearSelection()
+    assert_only_this_one_moves(window, qtbot, moves, "RunoffRate")
+
+
 # ── Adding ────────────────────────────────────────────────────────────────────
 
 def test_new_elements_get_free_names(window, qtbot):
