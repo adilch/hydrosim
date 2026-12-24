@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
@@ -119,7 +119,8 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
     outputs then. An outlet with a new name keeps its links, and formulas follow.
     A formula goes on reading the same output, or none: if the name of the element alone
     now stands for another output, the one that it stood for is written into the formula,
-    and an input that loses its link stays open.
+    and an input that loses its link stays open. An open input is linked only if it names
+    an output that is new, or it could read an outlet that has the name of an earlier one.
     Returns the links that were removed, worded as in refresh_links().
     Raises EditError, and changes nothing, if the element could not be used with them.
     """
@@ -160,9 +161,11 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
              if (conn.to_element_id, new_name(conn.to_port_name)) in left_open]
     removed = [_remove_link(graph, conn) for conn in links]
 
+    known = {output.lower() for output in element.output_ports}
     element.set_parameters(values)
     graph.rename_ports(element_id, renamed)
-    _link_formulas(graph, element, left_open)
+    new_outputs = [output for output in element.output_ports if output.lower() not in known]
+    _link_formulas(graph, element, new_outputs, left_open)
     return removed
 
 
@@ -272,7 +275,7 @@ def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
             left_open.add((target.id, conn.to_port_name))
             removed.append(_remove_link(graph, conn))
 
-    _link_formulas(graph, element, left_open)
+    _link_formulas(graph, element, element.output_ports, left_open)
     return removed
 
 
@@ -328,34 +331,36 @@ def _links_to_keep(
 
 
 def _link_formulas(
-    graph: ModelGraph, element: ElementBase, left_open: set[tuple[str, str]]
+    graph:     ModelGraph,
+    element:   ElementBase,
+    outputs:   Collection[str],
+    left_open: set[tuple[str, str]],
 ) -> None:
     """
-    Link the formulas with an unlinked input that names this element, but not the inputs
-    in left_open, as (element id, input).
+    Link the unlinked inputs of all formulas that name one of these outputs of an element,
+    but not the inputs in left_open, as (element id, input).
     """
     for expression in _expressions(graph):
-        _link_by_name(graph, expression, element, left_open)
+        for name in expression.input_ports:
+            source, output = named_output(graph, name)
+            if (source is element and output in outputs
+                    and (expression.id, name) not in left_open):
+                _link_input(graph, expression, name)
 
 
-def _link_by_name(
-    graph:      ModelGraph,
-    expression: Expression,
-    only:       ElementBase | None = None,
-    left_open:  Iterable[tuple[str, str]] = (),
-) -> None:
+def _link_by_name(graph: ModelGraph, expression: Expression) -> None:
+    """Link each unlinked input of a formula to the output it names."""
+    for name in expression.input_ports:
+        _link_input(graph, expression, name)
+
+
+def _link_input(graph: ModelGraph, expression: Expression, name: str) -> None:
     """
-    Link each unlinked input of a formula to the output it names, except where
-    that would make a loop. With `only`, just the inputs that name that element.
+    Link an input of a formula to the output it names, if there is one, unless it is
+    linked already or that would make a loop.
     """
-    linked = {c.to_port_name for c in graph.get_connections_to(expression.id)}
-    for reference in expression.input_ports:
-        source, output = named_output(graph, reference)
-        if reference in linked or output is None or (expression.id, reference) in left_open:
-            continue
-        if only is not None and source is not only:
-            continue
-        if not graph.would_loop(source.id, expression.id):
-            graph.add_connection(
-                Connection("", source.id, output, expression.id, reference)
-            )
+    source, output = named_output(graph, name)
+    if output is None or graph.get_connections_to_port(expression.id, name):
+        return
+    if not graph.would_loop(source.id, expression.id):
+        graph.add_connection(Connection("", source.id, output, expression.id, name))

@@ -144,8 +144,13 @@ def output_after(output, old_rows, new_rows):
 
 
 def check_formulas(graph, element, old_rows, new_rows, before, removed):
-    """Every input that is still linked reads the same outlet, and says so."""
+    """
+    Every input that is still linked reads the same outlet, and says so. One that was
+    open is linked only to an outlet with a new name.
+    """
     after = what_formulas_read(graph)
+    old_names = {name.lower() for name, _ in old_rows}
+    new_outlets = {(element.id, name) for name, _ in new_rows if name.lower() not in old_names}
     for x_id, old in before.items():
         new = after[x_id]
         assert len(new) == len(old)
@@ -153,6 +158,9 @@ def check_formulas(graph, element, old_rows, new_rows, before, removed):
             if was is not None and was[0] == element.id:
                 was = was[0], output_after(was[1], old_rows, new_rows)
             assert was is None or now is None or now == was
+            # "Weir + Weir.Town" can become one input, and one of them was linked
+            linked = {now for (was, _), (now, _) in zip(old, new) if was is not None}
+            assert was is not None or now is None or now in new_outlets | linked
         # Links by hand can go to something else than the name says
         if all(link in (None, meaning) for link, meaning in old):
             assert all(link in (None, meaning) for link, meaning in new)
@@ -209,7 +217,9 @@ def random_edit(rng, graph):
     elif action == "units":
         element = pick_element(rng, graph, FieldElement)
         if element is not None:     # refused for a Splitter without outlets
+            formulas = what_formulas_read(graph)
             editing.set_parameters(graph, element.id, {"units": rng.choice(["-", "ML", "mm"])})
+            assert what_formulas_read(graph) == formulas
     elif action == "move":
         editing.move(graph, {element.id: (rng.uniform(0, 500), rng.uniform(0, 500))})
     else:   # clear a reservoir's curve, or give it one
