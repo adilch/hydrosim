@@ -19,6 +19,7 @@ from hydrosim.model.base import (
     ElementCategory,
     ERR_BOUNDS_VIOLATION,
     ERR_INVALID_PARAMETER,
+    RunInfo,
     SimState,
     ValidationError,
 )
@@ -148,7 +149,7 @@ class Reservoir(ElementBase):
     def prepare(self) -> None:
         """
         Build scipy interpolators from bathymetry data.
-        Called by SimulationRunner._prepare_elements() before the timestep loop.
+        Called through prepare_run() before the timestep loop.
         """
         from scipy.interpolate import interp1d
 
@@ -179,6 +180,9 @@ class Reservoir(ElementBase):
             )
 
         self._prepared = True
+
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare()
 
     def get_level_at(self, volume: float) -> float:
         """

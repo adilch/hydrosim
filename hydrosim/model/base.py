@@ -4,10 +4,12 @@ Zero PyQt6 dependencies — pure Python throughout.
 """
 from __future__ import annotations
 
+import math
 import uuid
+import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -87,6 +89,41 @@ class SimulationSettings:
         return np.linspace(self.start_time, self.end_time, self.n_steps, endpoint=False)
 
 
+@dataclass(frozen=True)
+class RunInfo:
+    """What the elements are told about a run."""
+    settings:   SimulationSettings
+    name_to_id: dict[str, str]    # {lowercase_element_name: element_id}
+    seed:       int = 1
+    run:        int = 0           # which of several runs with the same settings
+
+    @property
+    def dt(self) -> float:
+        return self.settings.dt
+
+    @property
+    def n_steps(self) -> int:
+        return self.settings.n_steps
+
+    def date_at(self, t: float) -> date:
+        """
+        The date at t days. Day 0 is the start date; without a calendar it is
+        1 January of a year with 365 days, which is repeated.
+        """
+        # Steps that add up to a whole day can end a hair below it
+        days = math.floor(t + 1e-9)
+        if self.settings.time_mode == "calendar" and self.settings.start_date is not None:
+            return self.settings.start_date + timedelta(days=days)
+        return date(2001, 1, 1) + timedelta(days=days % 365)
+
+    def random(self, element_id: str) -> np.random.Generator:
+        """
+        The random numbers of one element in this run: always the same ones, and
+        not affected by what other elements there are.
+        """
+        return np.random.default_rng([self.seed, self.run, zlib.crc32(element_id.encode())])
+
+
 @dataclass
 class SimState:
     t:       float
@@ -94,14 +131,18 @@ class SimState:
     step:    int
     values:  dict[str, dict[str, float]]  # values[element_id][port_name]
     storage: dict[str, float]             # storage[element_id] for stock elements
-    # Stock outputs as they stood when the current step began (see begin_step)
+    # All outputs as they stood when the current step began (see begin_step)
     step_start: dict[str, dict[str, float]] = field(default_factory=dict)
+    run:     RunInfo | None = None
+    # memory[element_id]: whatever an element has to remember during a run
+    memory:  dict[str, object] = field(default_factory=dict)
 
     def begin_step(self) -> None:
-        """Remember every stock's outputs before any element computes this step."""
-        self.step_start = {
-            eid: dict(self.values.get(eid, {})) for eid in self.storage
-        }
+        """
+        Remember the outputs before any element computes this step. Those of all
+        elements, because a level can be kept in storage or in memory.
+        """
+        self.step_start = {eid: dict(ports) for eid, ports in self.values.items()}
 
     def get_step_start(self, element_id: str, port_name: str) -> float:
         """Value at the start of this step; the current value if none was remembered."""
@@ -152,6 +193,9 @@ WARN_TIMESERIES_SHORT    = "TIMESERIES_SHORT"
 WARN_MISSING_DESCRIPTION = "MISSING_DESCRIPTION"
 WARN_WATER_BALANCE_ERROR = "WATER_BALANCE_ERROR"
 WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
+
+# The end of every message about a loop
+BREAK_A_LOOP = "Put a Lag between them to break the loop."
 
 
 # ── Exception hierarchy ────────────────────────────────────────────────────────
@@ -213,6 +257,10 @@ class ElementBase(ABC):
     # these at their start-of-step value, so they never affect execution order.
     LEVEL_PORTS: frozenset[str] = frozenset()
 
+    # True if start_step() sets the outputs, before any element computes. Links from
+    # such an element never make a loop.
+    READY_AT_START: bool = False
+
     def __init__(
         self,
         name:        str,
@@ -237,7 +285,7 @@ class ElementBase(ABC):
     def _define_ports(self) -> None:
         """
         Populate ports by calling _add_input_port() / _add_output_port().
-        Called exactly once during __init__.
+        Called during __init__, and again by elements whose ports can change.
         """
 
     def _add_input_port(
@@ -291,7 +339,8 @@ class ElementBase(ABC):
                              state.storage; write outputs via state.set().
             connections_in:  {port_name: value} resolved by the solver.
 
-        Must call state.set(self.id, port_name, value) for every output port.
+        Must call state.set(self.id, port_name, value) for every output port,
+        unless start_step() did.
         """
 
     @abstractmethod
@@ -306,6 +355,31 @@ class ElementBase(ABC):
     @abstractmethod
     def from_dict(cls, data: dict) -> "ElementBase":
         """Deserialise from a dict produced by to_dict()."""
+
+    # ── The run ───────────────────────────────────────────────────────────────
+    #
+    # Called for the elements that take part in a run, which are those with a link.
+    # What an element must remember during a run belongs in state.memory, never on
+    # the element, so that runs cannot disturb each other.
+
+    def check_run(self, settings: SimulationSettings) -> list[ValidationError]:
+        """
+        Why a run with these settings cannot work. Called before a run, and only
+        when validate() found nothing.
+        """
+        return []
+
+    def prepare_run(self, run: RunInfo) -> None:
+        """Called once before the first run, for what is the same in every run."""
+
+    def initialise(self, state: SimState) -> None:
+        """
+        Called at the start of each run, to set the outputs that are known then and
+        to fill state.memory. state.run tells which run it is.
+        """
+
+    def start_step(self, state: SimState) -> None:
+        """Set the outputs for this step. Called only if READY_AT_START is true."""
 
     # ── Concrete helpers ──────────────────────────────────────────────────────
 

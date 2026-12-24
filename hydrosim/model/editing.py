@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable, Mapping
 
 from hydrosim.engine.parser import _RESERVED, ExpressionParser
-from hydrosim.model.base import Connection, ElementBase
+from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.graph import _NAME_IN_FORMULA, ModelGraph
 
@@ -163,7 +163,7 @@ def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
             continue
         if graph.would_loop(source.id, element_id):
             return (f"'{name}' cannot use '{source.name}', because "
-                    f"'{source.name}' is itself calculated from '{name}'")
+                    f"'{source.name}' is itself calculated from '{name}'. {BREAK_A_LOOP}")
     return ""
 
 

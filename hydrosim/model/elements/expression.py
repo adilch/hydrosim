@@ -5,6 +5,7 @@ from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
     ERR_INVALID_FORMULA,
+    RunInfo,
     SimState,
     ValidationError,
 )
@@ -100,6 +101,9 @@ class Expression(ElementBase):
         from hydrosim.engine.parser import ExpressionParser
         self._parser   = ExpressionParser(self.formula, name_to_id)
         self._prepared = True
+
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare(run.name_to_id)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:

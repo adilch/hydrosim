@@ -12,6 +12,7 @@ import re
 import networkx as nx
 
 from hydrosim.model.base import (
+    BREAK_A_LOOP,
     CircularDependencyError,
     Connection,
     ElementBase,
@@ -33,8 +34,9 @@ class ModelGraph:
         self._connections: dict[str, Connection]  = {}
         # NetworkX graph for dependency analysis.
         # Edges represent "must be computed after" relationships between elements,
-        # leaving out everything that comes from a stock. This graph must stay
-        # acyclic; _same_step_graph() adds the stock flows on top of it.
+        # leaving out everything that comes from a stock, or from an element that is
+        # ready at the start of the step. This graph must stay acyclic;
+        # _same_step_graph() adds the stock flows on top of it.
         self._nx_graph: nx.DiGraph = nx.DiGraph()
 
     # ── Element management ────────────────────────────────────────────────────
@@ -167,11 +169,11 @@ class ModelGraph:
                 f"is already connected"
             )
 
-        # Cycle check — only applies to non-stock sources
+        # Cycle check — see would_loop() for the sources it applies to
         if self.would_loop(from_elem.id, to_elem.id):
             raise ValueError(
                 f"Connection from '{from_elem.name}' to '{to_elem.name}' "
-                f"would create a circular dependency"
+                f"would create a circular dependency. {BREAK_A_LOOP}"
             )
         if self._should_add_nx_edge(from_elem):
             self._nx_graph.add_edge(
@@ -292,7 +294,8 @@ class ModelGraph:
     def would_loop(self, from_id: str, to_id: str) -> bool:
         """
         True if a link between these elements would create a circular dependency.
-        Never for a link from a stock, whose outputs may feed back into it.
+        Never for a link from a stock, whose outputs may feed back into it, or from
+        an element that is ready at the start of the step, such as a Lag.
         """
         return (self._should_add_nx_edge(self._elements[from_id])
                 and nx.has_path(self._nx_graph, to_id, from_id))
@@ -375,19 +378,24 @@ class ModelGraph:
 
     def _should_add_nx_edge(self, from_element: ElementBase) -> bool:
         """
-        Stock outputs may legitimately feed back into the stock itself, so they
-        are kept out of the graph that is checked for circular dependencies.
+        Stock outputs may legitimately feed back into the stock itself, and what is
+        ready at the start of the step waits for nothing, so both are kept out of
+        the graph that is checked for circular dependencies.
         All other elements (Input, Expression, Result) DO create dependency edges.
         """
-        return not from_element.is_stock()
+        return not (from_element.is_stock() or from_element.READY_AT_START)
 
     def _stock_flow_connections(self) -> list[Connection]:
-        """Connections carrying a flow (not a stored level) out of a stock."""
-        return [
-            c for c in self._connections.values()
-            if self._elements[c.from_element_id].is_stock()
-            and c.from_port_name not in self._elements[c.from_element_id].LEVEL_PORTS
-        ]
+        """
+        Connections carrying a flow (not a stored level) out of a stock, except from
+        one that is ready at the start of the step.
+        """
+        def carries_a_flow(c: Connection) -> bool:
+            source = self._elements[c.from_element_id]
+            return (source.is_stock() and not source.READY_AT_START
+                    and c.from_port_name not in source.LEVEL_PORTS)
+
+        return [c for c in self._connections.values() if carries_a_flow(c)]
 
     def _same_step_graph(self) -> nx.DiGraph:
         """

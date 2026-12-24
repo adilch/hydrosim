@@ -12,6 +12,7 @@ from typing import Callable
 import numpy as np
 
 from hydrosim.model.base import (
+    RunInfo,
     SimState,
     SimulationAborted,
     SimulationError,
@@ -56,9 +57,9 @@ class SimulationRunner:
         Steps:
           1. validate()
           2. build_execution_order()
-          3. initialise_state()
-          4. prepare_elements()
-          5. initialise_stocks()
+          3. prepare the elements
+          4. initialise_state()
+          5. initialise the elements
           6. build_results_store()
           7. timestep_loop()
           8. return ResultsStore
@@ -83,9 +84,12 @@ class SimulationRunner:
             [el.name for el in execution_order],
         )
 
-        state   = self._initialise_state()
-        self._prepare_elements(state)
-        self._initialise_stocks(state)
+        run = RunInfo(self.settings, self.graph.build_name_to_id_map())
+        for element in execution_order:
+            element.prepare_run(run)
+        state = self._initialise_state(run)
+        for element in execution_order:
+            element.initialise(state)
         results = self._build_results_store(execution_order)
 
         self._timestep_loop(
@@ -109,7 +113,7 @@ class SimulationRunner:
     def _validate(self) -> None:
         from hydrosim.model.validator import ModelValidator
         validator = ModelValidator(self.graph)
-        errors    = validator.validate_all()
+        errors    = validator.validate_all(self.settings)
         if errors:
             raise SimulationError(errors)
 
@@ -122,47 +126,17 @@ class SimulationRunner:
         return [el for el in self.graph.get_execution_order()
                 if el.id not in isolated]
 
-    # ── Step 3: State initialisation ─────────────────────────────────────────
+    # ── Step 4: State initialisation ─────────────────────────────────────────
 
-    def _initialise_state(self) -> SimState:
+    def _initialise_state(self, run: RunInfo) -> SimState:
         return SimState(
             t=self.settings.start_time,
             dt=self.settings.dt,
             step=0,
             values={},
             storage={},
+            run=run,
         )
-
-    # ── Step 4: Element preparation ──────────────────────────────────────────
-
-    def _prepare_elements(self, state: SimState) -> None:
-        """Call prepare() on TimeSeries and Expression elements, skipping isolated ones."""
-        from hydrosim.model.elements.timeseries import TimeSeries
-        from hydrosim.model.elements.expression  import Expression
-        from hydrosim.model.validator import ModelValidator
-
-        isolated   = ModelValidator(self.graph).get_isolated_element_ids()
-        name_to_id = self.graph.build_name_to_id_map()
-
-        from hydrosim.model.elements.reservoir import Reservoir
-
-        for el in self.graph.elements.values():
-            if el.id in isolated:
-                continue
-            if isinstance(el, TimeSeries):
-                el.prepare()
-            elif isinstance(el, Expression):
-                el.prepare(name_to_id)
-            elif isinstance(el, Reservoir):
-                el.prepare()
-
-    # ── Step 5: Stock initialisation ─────────────────────────────────────────
-
-    def _initialise_stocks(self, state: SimState) -> None:
-        """Call initialise() on every stock element to set initial storage."""
-        for el in self.graph.elements.values():
-            if el.is_stock():
-                el.initialise(state)
 
     # ── Step 6: Results store ─────────────────────────────────────────────────
 
@@ -203,6 +177,7 @@ class SimulationRunner:
     ) -> None:
         from hydrosim.engine.solver import TimeStepSolver
         solver    = TimeStepSolver(self.graph)
+        ready     = [el for el in execution_order if el.READY_AT_START]
         n         = self.settings.n_steps
         dbg_every = max(1, n // debug_interval) if debug_interval > 0 else n + 1
 
@@ -214,6 +189,9 @@ class SimulationRunner:
             state.t    = t
             state.step = i
             state.begin_step()
+
+            for element in ready:
+                element.start_step(state)
 
             for element in execution_order:
                 connections_in = solver.resolve_inputs(element, state)

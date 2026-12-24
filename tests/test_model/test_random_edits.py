@@ -8,9 +8,7 @@ import pytest
 
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import (
-    Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
-)
+from hydrosim.model.elements import ELEMENT_TYPES, Expression, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.serialiser import ModelSerialiser
@@ -18,9 +16,9 @@ from tests.test_model.test_examples import EXAMPLES
 
 # New names: ordinary ones, other spellings of them, and ones that are refused
 NAMES = ["A", "a", "B", "Rain", "S", "Lake", "value", "overflow", "max", "t", "if", "2x", ""]
-PORTS = ["value", "storage", "volume", "overflow", "deficit", "level", "area", "Overflow", "nothing"]
+PORTS = ["value", "storage", "volume", "overflow", "deficit", "level", "area", "total", "Overflow", "nothing"]
 CURVE = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0], [2.0, 30.0, 9.0]]
-TYPES = [Constant, TimeSeries, WaterStore, Reservoir, Expression, TimeHistoryResult]
+TYPES = list(ELEMENT_TYPES.values())
 
 
 def start_model(rng):

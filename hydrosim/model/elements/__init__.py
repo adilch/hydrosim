@@ -1,9 +1,19 @@
-from hydrosim.model.elements.constant    import Constant
-from hydrosim.model.elements.timeseries  import TimeSeries
-from hydrosim.model.elements.waterstore  import WaterStore
-from hydrosim.model.elements.reservoir   import Reservoir
-from hydrosim.model.elements.expression  import Expression
-from hydrosim.model.elements.timehistory import TimeHistoryResult
+from hydrosim.model.base import ElementBase
+from hydrosim.model.elements.constant      import Constant
+from hydrosim.model.elements.timeseries    import TimeSeries
+from hydrosim.model.elements.waterstore    import WaterStore
+from hydrosim.model.elements.reservoir     import Reservoir
+from hydrosim.model.elements.expression    import Expression
+from hydrosim.model.elements.timehistory   import TimeHistoryResult
+from hydrosim.model.elements.lag           import Lag
+from hydrosim.model.elements.running_total import RunningTotal
+
+# Every element there is, by the name of its type in a file
+ELEMENT_TYPES: dict[str, type[ElementBase]] = {
+    cls.__name__: cls
+    for cls in (Constant, TimeSeries, WaterStore, Reservoir, Expression,
+                TimeHistoryResult, Lag, RunningTotal)
+}
 
 __all__ = ["Constant", "TimeSeries", "WaterStore", "Reservoir",
-           "Expression", "TimeHistoryResult"]
+           "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "ELEMENT_TYPES"]

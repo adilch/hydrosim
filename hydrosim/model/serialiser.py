@@ -23,6 +23,8 @@ from hydrosim.model.base import (
     SimulationSettings,
     VersionMismatchError,
 )
+from hydrosim.model.elements import ELEMENT_TYPES, TimeHistoryResult
+from hydrosim.model.elements.field_element import FieldElement
 
 CURRENT_FORMAT_VERSION = "1"
 HYDROSIM_VERSION       = "1.0"
@@ -78,26 +80,9 @@ class HydroSimFileSchema(BaseModel):
     canvas_state:        CanvasStateSchema | None = None
 
 
-# ── Element type registry ─────────────────────────────────────────────────────
+# ── Checks of the elements in a file ──────────────────────────────────────────
 
-def _build_registry() -> dict:
-    from hydrosim.model.elements.constant    import Constant
-    from hydrosim.model.elements.timeseries  import TimeSeries
-    from hydrosim.model.elements.waterstore  import WaterStore
-    from hydrosim.model.elements.reservoir   import Reservoir
-    from hydrosim.model.elements.expression  import Expression
-    from hydrosim.model.elements.timehistory import TimeHistoryResult
-    return {
-        "Constant":          Constant,
-        "TimeSeries":        TimeSeries,
-        "WaterStore":        WaterStore,
-        "Reservoir":         Reservoir,
-        "Expression":        Expression,
-        "TimeHistoryResult": TimeHistoryResult,
-    }
-
-
-# The attributes of the elements that hold a number
+# The attributes that hold a number, of the elements that are not a FieldElement
 _NUMBERS = {
     "Constant":          ("value",),
     "WaterStore":        ("initial_storage", "lower_bound", "upper_bound"),
@@ -138,6 +123,14 @@ def _check_values(element) -> None:
         for n, row in enumerate(element.data, 1):
             if len(row) < 2 or not all(isinstance(v, Real) for v in row[:2]):
                 raise must_be(f"row {n} of its data", row, "a time and a value")
+
+    if isinstance(element, FieldElement):
+        if not isinstance(element.description, str):
+            raise must_be("its description", element.description, "text")
+        for field in element.FIELDS:
+            problem = field.wrong_kind(getattr(element, field.key))
+            if problem:
+                raise ValueError(problem)
 
 
 def _describe_if_dangling(graph, conn: Connection) -> str:
@@ -324,16 +317,15 @@ class ModelSerialiser:
 
         # Rebuild ModelGraph
         from hydrosim.model.graph import ModelGraph
-        graph   = ModelGraph()
-        registry = _build_registry()
+        graph = ModelGraph()
 
         for elem_data in schema.elements:
             elem_type = elem_data.get("type")
-            klass = registry.get(elem_type)
+            klass = ELEMENT_TYPES.get(elem_type)
             if klass is None:
                 raise ModelFileError(
                     f"Unknown element type '{elem_type}'. "
-                    f"Known types: {list(registry)}"
+                    f"Known types: {list(ELEMENT_TYPES)}"
                 )
             try:
                 element = klass.from_dict(elem_data)
@@ -347,7 +339,7 @@ class ModelSerialiser:
         # A chart has only series_1 until links are added, and the file may list
         # its links in any order or with gaps, so make room for all of them first.
         charts = [el for el in graph.elements.values()
-                  if isinstance(el, registry["TimeHistoryResult"])]
+                  if isinstance(el, TimeHistoryResult)]
         for chart in charts:
             used = {c.to_port_name for c in schema.connections
                     if c.to_element_id == chart.id}

@@ -5,6 +5,7 @@ All checks are read-only. Zero PyQt6 dependencies.
 from __future__ import annotations
 
 from hydrosim.model.base import (
+    BREAK_A_LOOP,
     ERR_CIRCULAR_DEPENDENCY,
     ERR_MISSING_REQUIRED_INPUT,
     ERR_NO_ELEMENTS,
@@ -13,6 +14,7 @@ from hydrosim.model.base import (
     WARN_MISSING_DESCRIPTION,
     WARN_UNITS_MISMATCH,
     WARN_TIMESERIES_SHORT,
+    SimulationSettings,
     ValidationError,
     ValidationWarning,
 )
@@ -32,14 +34,17 @@ class ModelValidator:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def validate_all(self) -> list[ValidationError]:
+    def validate_all(
+        self, settings: SimulationSettings | None = None
+    ) -> list[ValidationError]:
         """
         Run all checks. Returns combined list of errors.
         Simulation must not proceed if this list is non-empty.
+        With settings, the elements also check whether a run with them can work.
         """
         errors: list[ValidationError] = []
         errors.extend(self._check_model_not_empty())
-        errors.extend(self._check_element_parameters())
+        errors.extend(self._check_element_parameters(settings))
         errors.extend(self._check_required_ports_connected())
         errors.extend(self._check_no_circular_dependencies())
         errors.extend(self._check_expression_references())
@@ -85,11 +90,20 @@ class ModelValidator:
             )]
         return []
 
-    def _check_element_parameters(self) -> list[ValidationError]:
-        """Call el.validate() on every element and collect all errors."""
+    def _check_element_parameters(
+        self, settings: SimulationSettings | None
+    ) -> list[ValidationError]:
+        """
+        Call validate() on every element, and check_run() on those that passed and
+        take part in the run.
+        """
+        isolated = self.get_isolated_element_ids()
         errors: list[ValidationError] = []
         for el in self.graph.elements.values():
-            errors.extend(el.validate())
+            found = el.validate()
+            if not found and settings is not None and el.id not in isolated:
+                found = el.check_run(settings)
+            errors.extend(found)
         return errors
 
     def _check_required_ports_connected(self) -> list[ValidationError]:
@@ -141,7 +155,8 @@ class ModelValidator:
             element_id=None,
             message=(
                 f"Circular dependency detected: "
-                f"{'; '.join(cycle_strs) if cycle_strs else 'unknown cycle'}"
+                f"{'; '.join(cycle_strs) if cycle_strs else 'unknown cycle'}. "
+                f"{BREAK_A_LOOP}"
             ),
         )]
 

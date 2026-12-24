@@ -10,6 +10,7 @@ from hydrosim.model.base import (
     ERR_EMPTY_TIMESERIES,
     ERR_INVALID_PARAMETER,
     InterpolationType,
+    RunInfo,
     SimState,
     TimeSeriesType,
     ValidationError,
@@ -115,6 +116,9 @@ class TimeSeries(ElementBase):
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
         self._prepared = True
+
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare()
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:

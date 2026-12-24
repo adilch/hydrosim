@@ -1,0 +1,144 @@
+"""
+Descriptions of the values that an element is set up with. The newer elements list
+theirs once; checking, saving and the dialog all work from that list.
+Zero PyQt6 dependencies.
+"""
+from __future__ import annotations
+
+import copy
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from hydrosim.engine.parser import ExpressionParser
+
+_KINDS = {   # kind: what a value of it is called in a message
+    "number":  "a number",
+    "integer": "a whole number",
+    "text":    "text",
+    "choice":  "one of",
+    "yes_no":  "yes or no",
+    "formula": "a formula",
+    "table":   "a table",
+}
+
+
+@dataclass(frozen=True)
+class Field:
+    """One value of an element, or one column of a table."""
+    key: str
+    label: str
+    kind: str                       # "number" | "integer" | "text" | "choice" | "yes_no" | "formula" | "table"
+    default: object = None
+    low: float | None = None        # allowed range, limits included
+    high: float | None = None
+    optional: bool = False          # None is allowed
+    options: tuple[tuple[str, str], ...] = ()      # choice: (stored value, label)
+    columns: tuple["Field", ...] = ()              # table: rows are lists in this order
+    row_labels: tuple[str, ...] = ()               # table with fixed rows, such as the months
+    when: tuple[str, tuple] | None = None          # applies only when that field has one of these values
+    help: str = ""
+
+    def stored(self, value: object) -> object:
+        """
+        The value as an element keeps it: a copy, with whole numbers as such, because
+        an undo state holds every number as a decimal. A bad value stays as it is.
+        """
+        if self.kind == "integer" and isinstance(value, float) and value.is_integer():
+            return int(value)
+        if self.kind == "table" and isinstance(value, (list, tuple)):
+            return [self._stored_row(row) for row in value]
+        return copy.deepcopy(value)
+
+    def wrong_kind(self, value: object) -> str:
+        """
+        "Delay (days) must be a number" if the value is of another kind, else "".
+        A value of the right kind that cannot be used, such as 2.5 where a whole
+        number is needed, is left to problem().
+        """
+        if self.kind == "table":
+            return self._table_problem(value, Field.wrong_kind)
+        if value is None and self.optional:
+            return ""
+        if self.kind in ("number", "integer"):
+            right = isinstance(value, (int, float)) and not isinstance(value, bool)
+        elif self.kind == "yes_no":
+            right = isinstance(value, bool)
+        else:
+            right = isinstance(value, str)
+        return "" if right else self._must_be()
+
+    def problem(self, value: object) -> str:
+        """Why the value cannot be used, in words that begin with the label, or "" if it can."""
+        if self.kind == "table":
+            return self._table_problem(value, Field.problem)
+        wrong_kind = self.wrong_kind(value)
+        if wrong_kind or value is None:
+            return wrong_kind
+        if self.kind in ("number", "integer"):
+            if not _is_finite(value) or (self.kind == "integer" and value != int(value)):
+                return self._must_be()
+            return self._range_problem(value)
+        if self.kind == "choice" and value not in (stored for stored, _ in self.options):
+            return self._must_be()
+        if self.kind == "formula":
+            problems = ExpressionParser.validate_syntax(value)
+            return f"{self.label}: {problems[0]}" if problems else ""
+        return ""
+
+    # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _must_be(self) -> str:
+        text = f"{self.label} must be {_KINDS[self.kind]}"
+        if self.kind == "choice":
+            text += ": " + ", ".join(label for _, label in self.options)
+        return text
+
+    def _range_problem(self, value: float) -> str:
+        too_low  = self.low is not None and value < self.low
+        too_high = self.high is not None and value > self.high
+        if not (too_low or too_high):
+            return ""
+        if self.high is None:
+            allowed = f"{number_text(self.low)} or more"
+        elif self.low is None:
+            allowed = f"{number_text(self.high)} or less"
+        else:
+            allowed = f"from {number_text(self.low)} to {number_text(self.high)}"
+        return f"{self.label} must be {allowed}"
+
+    def _stored_row(self, row: object) -> object:
+        if not isinstance(row, (list, tuple)) or len(row) != len(self.columns):
+            return copy.deepcopy(row)
+        return [column.stored(cell) for column, cell in zip(self.columns, row)]
+
+    def _table_problem(self, table: object, check: Callable[["Field", object], str]) -> str:
+        """The first thing wrong with the shape of a table, or that check() finds in a cell."""
+        if not isinstance(table, (list, tuple)):
+            return self._must_be()
+        if self.row_labels and len(table) != len(self.row_labels):
+            return f"{self.label} must have {len(self.row_labels)} rows"
+        for n, row in enumerate(table):
+            place = f"{self.label}, {self.row_labels[n] if self.row_labels else f'row {n + 1}'}"
+            if not isinstance(row, (list, tuple)) or len(row) != len(self.columns):
+                count = len(self.columns)
+                return f"{place} must have {count} value{'' if count == 1 else 's'}"
+            for column, cell in zip(self.columns, row):
+                problem = check(column, cell)
+                if problem:
+                    return f"{place}: {problem}"
+        return ""
+
+
+def number_text(value: object) -> str:
+    """A number for people to read, 2.0 as "2". "?" for anything that is not one."""
+    if not isinstance(value, (int, float)) or not _is_finite(value):
+        return "?"
+    return f"{value:.10g}"
+
+
+def _is_finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:   # a whole number with hundreds of digits
+        return False
