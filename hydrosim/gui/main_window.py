@@ -27,9 +27,10 @@ from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import step_text
+from hydrosim.model.fields import runs_text, step_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
+from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles.theme import (
     APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CAT_EXPR, CAT_RESULT,
@@ -228,6 +229,7 @@ class _Toolbar(QWidget):
             self._btn_run.setEnabled(False)
             self._btn_run.setText("Running…")
             self._btn_stop.setEnabled(True)
+            self.set_progress(0.0)      # it is still where the run before ended
             self._progress_bar.show()
         else:
             self._btn_run.setEnabled(True)
@@ -240,8 +242,9 @@ class _Toolbar(QWidget):
         w = int(self.width() * self._progress_pct)
         self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
 
-    def update_meta(self, dt: float, n_steps: int) -> None:
-        self._meta_label.setText(f"Δt = {step_text(dt)} · {n_steps} steps")
+    def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
+        amount = f"{n_steps} steps" if runs == 1 else f"{n_steps:,} steps · {runs:,} runs"
+        self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -478,10 +481,10 @@ class MainWindow(QMainWindow):
         _sb_lbl.setStyleSheet("color: #795500; background: transparent;")
         sb_lay.addWidget(_sb_lbl)
         sb_lay.addStretch()
-        _run_now = QPushButton("Run Now")
-        _run_now.setProperty("compact", True)
-        _run_now.clicked.connect(self._on_run)
-        sb_lay.addWidget(_run_now)
+        self._run_now_btn = QPushButton("Run Now")
+        self._run_now_btn.setProperty("compact", True)
+        self._run_now_btn.clicked.connect(self._on_run)
+        sb_lay.addWidget(self._run_now_btn)
         self._stale_banner.setVisible(False)
         root.addWidget(self._stale_banner)
 
@@ -840,7 +843,9 @@ class MainWindow(QMainWindow):
         self._statusbar.set_element_count(self._graph.element_count)
         self._act_undo.setEnabled(self._history.can_undo)
         self._act_redo.setEnabled(self._history.can_redo)
-        self._toolbar.update_meta(self._sim_settings.dt, self._sim_settings.n_steps)
+        settings = self._sim_settings
+        self._toolbar.update_meta(
+            settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings))
 
         has_results = self._results_store is not None
         current = (has_results
@@ -998,7 +1003,6 @@ class MainWindow(QMainWindow):
         numbers = snapshot.numbers(self._history.current)
 
         # Validate before threading
-        from hydrosim.model.validator import ModelValidator
         validator = ModelValidator(graph)
         errors    = validator.validate_all(settings)
         if errors:
@@ -1017,9 +1021,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, f"Model has {len(errors)} error(s)", msgs)
             return
 
-        # Clear old results
-        self._on_clear_results()
-
+        # The results of the run before stay until there are new ones
         self.set_simulation_running(True)
         if self._debug_mode:
             self.log(
@@ -1027,7 +1029,9 @@ class MainWindow(QMainWindow):
                 f"(snapshots every {self._debug_interval}%,  "
                 f"{max(1, settings.n_steps // self._debug_interval)} step interval)"
             )
-        self.log(f"Run: {settings.n_steps} steps, Δt = {step_text(settings.dt)}")
+        runs   = validator.number_of_runs(settings)
+        amount = f"{settings.n_steps} steps" if runs == 1 else runs_text(runs, settings.n_steps)
+        self.log(f"Run: {amount}, Δt = {step_text(settings.dt)}")
 
         self._run_count += 1
         self._sim_thread = SimulationThread(
@@ -1077,10 +1081,10 @@ class MainWindow(QMainWindow):
         """graph is the model that ran, and numbers its snapshot.numbers."""
         self._end_run()
         self.set_simulation_running(False)
-        self.set_simulation_complete(results.completed_steps, results.run_duration_s, results)
+        self.set_simulation_complete(results)
         self._run_numbers = numbers
-        # Populate result tabs in the background (don't auto-open the window)
-        self._populate_result_tabs(results, graph)
+        # The new results take the place of the old ones, without opening the window
+        self._result_mgr.replace_all(results, graph, parent=self)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
         if self._debug_mode:
@@ -1088,13 +1092,6 @@ class MainWindow(QMainWindow):
                 "[DEBUG] Run complete. Check log above for element snapshots "
                 "and water balance."
             )
-
-    def _populate_result_tabs(self, results_store, graph: ModelGraph) -> None:
-        """Populate ResultsDashboard tabs without showing the window."""
-        from hydrosim.model.elements.timehistory import TimeHistoryResult
-        for el in graph.elements.values():
-            if isinstance(el, TimeHistoryResult):
-                self._result_mgr.add_result(el, results_store, graph, parent=self)
 
     def _on_show_results(self) -> None:
         """Results toolbar button clicked — show the dashboard."""
@@ -1321,23 +1318,23 @@ class MainWindow(QMainWindow):
         self._act_run.setEnabled(not running)
         self._act_stop.setEnabled(running)
         self._act_clear.setEnabled(not running)
+        self._run_now_btn.setEnabled(not running)
         self._statusbar.set_sim_state(state)
 
-    def set_simulation_complete(
-        self,
-        steps:         int,
-        elapsed_s:     float,
-        results_store: "ResultsStore | None" = None,  # type: ignore
-    ) -> None:
+    def set_simulation_complete(self, results_store: "ResultsStore") -> None:  # type: ignore
         self._toolbar.set_simulation_state("complete")
         self._act_run.setEnabled(True)
         self._act_stop.setEnabled(False)
-        elapsed_str = f"{elapsed_s*1000:.0f}ms" if elapsed_s < 1 else f"{elapsed_s:.2f}s"
-        self._run_summary = f"Complete — {steps} steps in {elapsed_str}"
+        runs, steps, elapsed_s = (
+            results_store.runs, results_store.completed_steps, results_store.run_duration_s)
+        if runs == 1:
+            elapsed_str = f"{elapsed_s*1000:.0f}ms" if elapsed_s < 1 else f"{elapsed_s:.2f}s"
+            self._run_summary = f"Complete — {steps} steps in {elapsed_str}"
+        else:
+            elapsed_str = f"{elapsed_s*1000:.0f} ms" if elapsed_s < 1 else f"{elapsed_s:.1f} s"
+            self._run_summary = f"Complete — {runs_text(runs, steps)} in {elapsed_str}"
         self._statusbar.set_sim_state("complete", self._run_summary)
-        if results_store is not None:
-            self._results_store = results_store
-            self._result_mgr.refresh_all(results_store)
+        self._results_store = results_store
 
     def log(self, message: str) -> None:
         self._log_dock.append(message)

@@ -22,12 +22,16 @@ def value_or_zero(
 ) -> float:
     """
     The result of a formula in this step. If it fails, that is 0, and the log says so with
-    the place of the formula, such as "Expression 'Loss'".
+    the place of the formula, such as "Expression 'Loss'". Of several runs, it does so at the
+    end: see SimState.failures.
     """
     try:
         return parser.evaluate(inputs, state.t, state.dt)
     except Exception as exc:
-        logging.warning("%s at t=%.3f: %s — using 0.0", place, state.t, exc)
+        if state.failures is None:
+            logging.warning("%s at t=%.3f: %s — using 0.0", place, state.t, exc)
+        else:
+            state.failures.setdefault(place, str(exc))
         return 0.0
 
 

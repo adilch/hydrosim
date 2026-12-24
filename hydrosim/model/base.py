@@ -101,6 +101,10 @@ def exact_time(days: float) -> float:
     return days
 
 
+MOST_RUNS    = 1000
+HIGHEST_SEED = 999_999_999
+
+
 @dataclass
 class SimulationSettings:
     start_time: float        # as typed. A run begins at exact_start
@@ -108,6 +112,9 @@ class SimulationSettings:
     dt:         float        # see exact_time
     time_mode:  str          # "elapsed" | "calendar"
     start_date: date | None  # only used when time_mode == "calendar"
+    # Only used if something random takes part, see ModelValidator.number_of_runs()
+    runs:       int = 1      # up to MOST_RUNS, each with random numbers of its own
+    seed:       int = 1      # up to HIGHEST_SEED. The same one gives the same random numbers
 
     def __post_init__(self) -> None:
         self.dt = exact_time(self.dt)
@@ -212,6 +219,9 @@ class SimState:
     run:     RunInfo | None = None
     # memory[element_id]: whatever an element has to remember during a run
     memory:  dict[str, object] = field(default_factory=dict)
+    # In one of several runs: the formulas that failed, by their place, and why each did the
+    # first time. The log tells it once for all runs. None in a single run, which logs each step
+    failures: dict[str, str] | None = None
 
     def begin_step(self) -> None:
         """
@@ -262,6 +272,7 @@ ERR_UNKNOWN_REFERENCE      = "UNKNOWN_REFERENCE"
 ERR_INVALID_PARAMETER      = "INVALID_PARAMETER"
 ERR_EMPTY_TIMESERIES       = "EMPTY_TIMESERIES"
 ERR_BOUNDS_VIOLATION       = "BOUNDS_VIOLATION"
+ERR_TOO_MANY_VALUES        = "TOO_MANY_VALUES"
 
 # Warning code constants
 WARN_UNITS_MISMATCH      = "UNITS_MISMATCH"
@@ -289,9 +300,10 @@ class SimulationError(HydroSimError):
 
 class SimulationAborted(HydroSimError):
     """Raised when stop() is called during a run."""
-    def __init__(self, step: int, t: float):
+    def __init__(self, step: int, t: float, run: int = 0):
         self.step = step
         self.t    = t
+        self.run  = run     # which of several runs, from 0 on
         super().__init__(f"Simulation aborted at step {step} (t={t:.2f})")
 
 

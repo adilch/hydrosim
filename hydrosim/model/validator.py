@@ -4,12 +4,18 @@ All checks are read-only. Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
+from numbers import Integral
+
 from hydrosim.model.base import (
     BREAK_A_LOOP,
     ERR_CIRCULAR_DEPENDENCY,
+    ERR_INVALID_PARAMETER,
     ERR_MISSING_REQUIRED_INPUT,
     ERR_NO_ELEMENTS,
+    ERR_TOO_MANY_VALUES,
     ERR_UNKNOWN_REFERENCE,
+    HIGHEST_SEED,
+    MOST_RUNS,
     WARN_FEEDBACK_DELAY,
     WARN_MISSING_DESCRIPTION,
     WARN_UNITS_MISMATCH,
@@ -19,9 +25,12 @@ from hydrosim.model.base import (
     ValidationWarning,
     exact_time,
 )
-from hydrosim.model.fields import number_text
+from hydrosim.model.fields import number_text, runs_text
 
 WARN_ISOLATED_ELEMENT = "ISOLATED_ELEMENT"
+
+# What several runs can keep: 400 MB
+MOST_VALUES = 50_000_000
 
 
 class ModelValidator:
@@ -50,6 +59,8 @@ class ModelValidator:
         errors.extend(self._check_required_ports_connected())
         errors.extend(self._check_no_circular_dependencies())
         errors.extend(self._check_formula_references())
+        if settings is not None:
+            errors.extend(self._check_runs(settings))
         return errors
 
     def validate_element(self, element_id: str) -> list[ValidationError]:
@@ -69,6 +80,17 @@ class ModelValidator:
         warnings.extend(self._warn_timeseries_too_short(settings))
         warnings.extend(self._warn_missing_descriptions())
         return warnings
+
+    def number_of_runs(self, settings: SimulationSettings) -> int:
+        """
+        How many runs are made: as many as the settings ask for, if a random element takes
+        part. Without one all of them would be the same, and one is enough.
+        """
+        if settings.runs == 1:
+            return 1
+        isolated = self.get_isolated_element_ids()
+        is_random = any(el.USES_RANDOM and el.id not in isolated for el in self.graph.elements.values())
+        return settings.runs if is_random else 1
 
     def get_isolated_element_ids(self) -> set[str]:
         """
@@ -107,6 +129,32 @@ class ModelValidator:
                 found = el.check_run(settings)
             errors.extend(found)
         return errors
+
+    def _check_runs(self, settings: SimulationSettings) -> list[ValidationError]:
+        """The number of runs and the seed must be allowed, and the results of several runs not too large."""
+        errors = [
+            ValidationError(ERR_INVALID_PARAMETER, None, f"{what} must be a whole number from {low} to {high:,}")
+            for what, value, low, high in (
+                ("The number of runs", settings.runs, 1, MOST_RUNS),
+                ("The random seed", settings.seed, 0, HIGHEST_SEED))
+            if not (isinstance(value, Integral) and low <= value <= high)]
+        if errors:
+            return errors
+
+        runs, steps = self.number_of_runs(settings), settings.n_steps
+        series = len(self.graph.get_charted_outputs())
+        if runs == 1 or runs * steps * series <= MOST_VALUES:
+            return []
+        fitting = MOST_VALUES // (steps * series)
+        fewer   = f"Make at most {fitting:,} runs" if fitting > 1 else "Make a single run"
+        return [ValidationError(
+            code=ERR_TOO_MANY_VALUES,
+            element_id=None,
+            message=(
+                f"{runs_text(runs, steps)} with {series:,} charted output{'' if series == 1 else 's'} "
+                f"give {runs * steps * series:,} values, and at most {MOST_VALUES:,} can be kept"),
+            suggestion=f"{fewer}, or use a longer timestep or fewer outputs in charts",
+        )]
 
     def _check_required_ports_connected(self) -> list[ValidationError]:
         """

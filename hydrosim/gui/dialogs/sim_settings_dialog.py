@@ -13,13 +13,13 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
-from hydrosim.model.base import SimulationSettings
+from hydrosim.model.base import HIGHEST_SEED, MOST_RUNS, SimulationSettings
 from hydrosim.model.fields import number_text
 
 
 class SimulationSettingsDialog(QDialog):
     """
-    Dialog for start time, end time, timestep, and time mode.
+    Dialog for start time, end time, timestep, time mode, number of runs, and random seed.
     Computes n_steps live; warns if > 100 000 steps, and refuses a run without any.
     """
 
@@ -105,6 +105,23 @@ class SimulationSettingsDialog(QDialog):
         self._warn_lbl.setVisible(False)
         root.addWidget(self._warn_lbl)
 
+        # Several runs
+        several_row = QHBoxLayout(); several_row.setSpacing(14)
+        self._runs_box = self._make_spin(self._settings.runs, 1, MOST_RUNS, decimals=0)
+        self._seed_box = self._make_spin(self._settings.seed, 0, HIGHEST_SEED, decimals=0)
+        for title, box, help_text in (
+            ("Number of runs", self._runs_box, "More runs give a smoother range, but take longer."),
+            ("Random seed", self._seed_box, "The same seed gives the same numbers, another one gives others."),
+        ):
+            column = QVBoxLayout()
+            column.addWidget(self._label(title))
+            column.addWidget(box)
+            column.addWidget(self._help(help_text))
+            column.addStretch()
+            several_row.addLayout(column, 1)
+        root.addLayout(several_row)
+        root.addWidget(self._help("Only used when the model has a Random Value or Rain Generator."))
+
         # Buttons
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel |
@@ -156,6 +173,14 @@ class SimulationSettingsDialog(QDialog):
         return lbl
 
     @staticmethod
+    def _help(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setFont(QFont(FONT_UI, 11))
+        lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        lbl.setWordWrap(True)
+        return lbl
+
+    @staticmethod
     def _make_spin(value: float, lo: float, hi: float, decimals: int = 4) -> NumberBox:
         s = NumberBox(value, decimals, lo, hi)
         s.setFont(QFont(FONT_MONO, 12))
@@ -180,4 +205,6 @@ class SimulationSettingsDialog(QDialog):
             dt=self._dt_spin.number(),
             time_mode=time_mode,
             start_date=start_date,
+            runs=int(self._runs_box.number()),
+            seed=int(self._seed_box.number()),
         )

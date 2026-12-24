@@ -5,6 +5,7 @@ and hold only links to ports that exist, and every edit must be undoable.
 import ast
 import random
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -564,6 +565,7 @@ def check(graph, settings):
     state = snapshot.take(graph, settings)
     restored = snapshot.restore(state)
     assert snapshot.take(*restored) == state
+    assert restored[1] == settings and type(restored[1].runs) is type(restored[1].seed) is int
     for c in graph.connections.values():
         assert c.from_port_name in graph.get_element(c.from_element_id).output_ports
         assert c.to_port_name in graph.get_element(c.to_element_id).input_ports
@@ -586,7 +588,7 @@ def with_the_test_element(monkeypatch):
 
 @pytest.mark.parametrize("seed", range(300))
 def test_random_edits(seed):
-    rng = random.Random(seed)
+    rng, rng_of_runs = random.Random(seed), random.Random(-seed - 1)
     graph, settings = start_model(rng)
     history = History(check(graph, settings))
     first, steps = history.current, 0
@@ -595,6 +597,9 @@ def test_random_edits(seed):
             random_edit(rng, graph)
         except editing.EditError:
             assert snapshot.take(graph, settings) == history.current
+        if rng_of_runs.random() < 0.1:
+            settings = replace(settings, runs=rng_of_runs.choice([1, 2, 1000]),
+                               seed=rng_of_runs.choice([0, 1, 999_999_999]))
         steps += history.record(check(graph, settings))
         if rng.random() < 0.2 and history.can_undo:
             graph, settings = snapshot.restore(history.undo())

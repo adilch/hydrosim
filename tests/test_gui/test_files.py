@@ -284,12 +284,12 @@ def test_a_file_of_a_newer_version(window, home, boxes, debug_mode):
     window._act_debug.setChecked(debug_mode)
     data = json.loads(path.read_text(encoding="utf-8"))
     newer = home / "newer.hydrosim"
-    newer.write_text(json.dumps({**data, "file_format_version": "2"}), encoding="utf-8")
+    newer.write_text(json.dumps({**data, "file_format_version": "3"}), encoding="utf-8")
     boxes.replies = [newer, OK]
     window._act_open.trigger()
     assert boxes.shown[1:] == [("Could Not Open", (
         "The file was saved by a newer version of HydroSim. "
-        "It has file format 2, and this version can open formats up to 1."))]
+        "It has file format 3, and this version can open formats up to 2."))]
     assert window._graph is graph and window._model_path == path
 
 

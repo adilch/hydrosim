@@ -1,7 +1,6 @@
 """Undo and redo, the unsaved mark, and whether the results belong to the model."""
 import json
 import random
-import threading
 
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt
@@ -69,20 +68,6 @@ def change_settings(window, end_time, accept=True):
         (dialog.accept if accept else dialog.reject)()
 
     in_dialog(window._act_sim_settings.trigger, act)
-
-
-@pytest.fixture
-def held_run(window, monkeypatch):
-    """Runs do not begin before held_run.set()."""
-    go, original = threading.Event(), SimulationThread.run
-
-    def wait_and_run(thread):
-        go.wait(20)
-        original(thread)
-
-    monkeypatch.setattr(SimulationThread, "run", wait_and_run)
-    yield go
-    go.set()
 
 
 # ── Undo and redo ─────────────────────────────────────────────────────────────
@@ -836,7 +821,7 @@ def test_a_run_that_fails(window, qtbot, boxes, monkeypatch):
 
 
 def test_stop_before_the_run_has_begun(window, qtbot):
-    """The runner forgets a stop that it gets before its first step."""
+    """It is not forgotten, though there is no runner yet that could be told."""
     open_example(window, HAWKESBURY)
     thread = SimulationThread(window._graph, window._sim_settings)
     thread.request_stop()

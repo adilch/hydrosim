@@ -1,5 +1,6 @@
 """Tests for ModelSerialiser — save/load round-trips."""
 import json
+import math
 import os
 import pytest
 from pathlib import Path
@@ -19,6 +20,9 @@ from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.elements.reservoir   import Reservoir
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.timehistory import TimeHistoryResult
+from hydrosim.model import snapshot
+from hydrosim.model.elements import ELEMENT_TYPES, Sum
+from tests.test_model.test_examples import EXAMPLES
 
 
 def _conn(a, ap, b, bp):
@@ -313,6 +317,86 @@ def test_load_future_version_raises(tmp_path):
         json.dump(d, f)
     with pytest.raises(VersionMismatchError):
         ModelSerialiser.load(path)
+
+
+# ── File version, number of runs and seed ─────────────────────────────────────
+
+SETTINGS_AS_ALWAYS = ["start_time", "end_time", "dt", "time_mode", "start_date"]
+
+
+def _several(runs=1, seed=1):
+    return SimulationSettings(0.0, 365.0, 1.0, "elapsed", None, runs=runs, seed=seed)
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+def test_file_version_of_the_examples(path):
+    """Without anything new, the file is the one that an earlier version of HydroSim can open."""
+    graph, settings, metadata = ModelSerialiser.load(path)
+    assert (settings.runs, settings.seed) == (1, 1)
+    before = json.loads(path.read_text(encoding="utf-8"))
+    data = ModelSerialiser.to_dict(graph, settings, metadata, before.get("canvas_state"))
+    assert data["file_format_version"] == "1"
+    assert list(data) == list(before)
+    assert list(data["simulation_settings"]) == list(before["simulation_settings"]) == SETTINGS_AS_ALWAYS
+
+    settings.runs = 2
+    assert ModelSerialiser.to_dict(graph, settings)["file_format_version"] == "2"
+    settings.runs = 1
+    graph.add_element(Sum("Total_of_all"))
+    assert ModelSerialiser.to_dict(graph, settings)["file_format_version"] == "2"
+
+
+@pytest.mark.parametrize("type_name", ELEMENT_TYPES)
+def test_file_version_of_a_model_with_one_element(type_name):
+    """The first version of HydroSim knows six of them."""
+    graph = ModelGraph()
+    graph.add_element(ELEMENT_TYPES[type_name](name="X"))
+    old = {"Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression", "TimeHistoryResult"}
+    version = ModelSerialiser.to_dict(graph, _default_settings())["file_format_version"]
+    assert version == ("1" if type_name in old else "2")
+
+
+@pytest.mark.parametrize("runs, seed, written", [
+    (1, 1, {}), (2, 1, {"runs": 2}), (1, 0, {"seed": 0}), (1000, 999_999_999, {"runs": 1000, "seed": 999_999_999})])
+def test_runs_and_seed_in_the_file(tmp_path, runs, seed, written):
+    """Only when they are not 1."""
+    path = tmp_path / "many.hydrosim"
+    ModelSerialiser.save(_full_graph()[0], _several(runs, seed), path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    settings = data["simulation_settings"]
+    assert {key: settings[key] for key in list(settings)[5:]} == written
+    assert data["file_format_version"] == ("2" if written else "1")
+    _, opened, _ = ModelSerialiser.load(path)
+    assert opened == _several(runs, seed)
+    assert type(opened.runs) is type(opened.seed) is int
+
+
+def test_runs_and_seed_stay_whole_after_an_undo():
+    _, settings = snapshot.restore(snapshot.take(_full_graph()[0], _several(50, 7)))
+    assert (repr(settings.runs), repr(settings.seed)) == ("50", "7")
+
+
+@pytest.mark.parametrize("numbers", [
+    {"runs": 0}, {"runs": 1001}, {"runs": 2.5}, {"runs": -1}, {"runs": None}, {"runs": "many"},
+    {"seed": -1}, {"seed": 1_000_000_000}, {"seed": 0.5}, {"seed": math.nan}, {"seed": math.inf}])
+def test_runs_and_seed_that_are_wrong(numbers):
+    """Like every other setting of a run that cannot be used."""
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    data["simulation_settings"].update(numbers)
+    with pytest.raises(ModelFileError, match="Invalid model file"):
+        ModelSerialiser.from_dict(data)
+
+
+@pytest.mark.parametrize("version, opens", [("1", True), ("2", True), ("3", False)])
+def test_which_versions_open(version, opens):
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    data["file_format_version"] = version
+    if opens:
+        assert ModelSerialiser.from_dict(data)[1] == _several()
+        return
+    with pytest.raises(VersionMismatchError) as caught:
+        ModelSerialiser.from_dict(data)
+    assert (caught.value.file_version, caught.value.current_version) == ("3", "2")
 
 
 def test_load_missing_required_field(tmp_path):

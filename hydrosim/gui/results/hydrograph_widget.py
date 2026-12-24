@@ -37,11 +37,11 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI,
     PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
-from hydrosim.model.fields import step_text
+from hydrosim.model.elements.timehistory import TimeHistoryResult
+from hydrosim.model.fields import runs_text, step_text
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
-    from hydrosim.model.elements.timehistory import TimeHistoryResult
     from hydrosim.model.graph import ModelGraph
 
 # ── Matplotlib global style (MATLAB-like) ─────────────────────────────────────
@@ -964,6 +964,10 @@ class ResultTab(QWidget):
     def title(self) -> str:
         return self._result_element.title or self._result_element.name
 
+    @property
+    def shows_table(self) -> bool:
+        return self._stack.currentIndex() == 1
+
     def _look(self) -> tuple:
         """What the drawing takes from the chart's settings."""
         chart = self._result_element
@@ -991,6 +995,11 @@ class ResultTab(QWidget):
             self._x_hi.setRange(self._t0 - 1, self._t1 + 1)
         self._draw()
 
+    def close_for_good(self) -> None:
+        """Results of many runs can take 400 MB, so they are let go of at once."""
+        self._results_store = None
+        self.deleteLater()
+
     def export_csv(self, filepath: str) -> None:
         try:
             df = self._results_store.export_dataframe()
@@ -1004,7 +1013,7 @@ class ResultTab(QWidget):
 class ResultsDashboard(QMainWindow):
     """
     Single persistent window — one tab per TimeHistoryResult.
-    Stays open across multiple simulation runs; tabs refresh in-place.
+    Stays open when new results arrive, and shows them instead.
     """
 
     def __init__(self, parent=None):
@@ -1089,10 +1098,30 @@ class ResultsDashboard(QMainWindow):
         self.setWindowTitle(f"Results{suffix}")
         self._update_status(results_store)
 
-    def refresh_all(self, results_store: "ResultsStore") -> None:
-        for tab in self._tabs.values():
-            tab.refresh(results_store)
-        self._update_status(results_store)
+    def replace_all(
+        self,
+        charts:        list[TimeHistoryResult],
+        results_store: "ResultsStore",
+        graph:         "ModelGraph",
+    ) -> None:
+        """
+        Show new results of these charts in place of all that is shown. A chart that was
+        shown before is still in front, and still as a table if it was.
+        """
+        in_front  = next((eid for eid, tab in self._tabs.items() if tab is self._current_tab()), None)
+        as_tables = [eid for eid, tab in self._tabs.items() if tab.shows_table]
+        self.setUpdatesEnabled(False)
+        try:
+            self.close_all_tabs()
+            for chart in charts:
+                self.show_result(chart, results_store, graph)
+            for element_id in as_tables:
+                if element_id in self._tabs:
+                    self._tabs[element_id]._switch_view(1)
+            self._select_tab(in_front)
+            self._update_status(results_store)
+        finally:
+            self.setUpdatesEnabled(True)
 
     def rebind(self, graph: "ModelGraph") -> None:
         self._graph = graph
@@ -1104,7 +1133,9 @@ class ResultsDashboard(QMainWindow):
                     self._tab_widget.indexOf(tab), self._tab_text(tab))
 
     def close_all_tabs(self) -> None:
-        self._tab_widget.clear()
+        self._tab_widget.clear()    # which leaves the tabs themselves to this window
+        for tab in self._tabs.values():
+            tab.close_for_good()
         self._tabs.clear()
 
     # ── Internal helpers ───────────────────────────────────────────────────────
@@ -1127,9 +1158,11 @@ class ResultsDashboard(QMainWindow):
                   if len(results_store.timesteps) > 1 else 1.0
             ms  = results_store.run_duration_s * 1000
             tab_n = self._tab_widget.count()
+            amount = (f"{n:,} steps" if results_store.runs == 1
+                      else f"{runs_text(results_store.runs, n)}, of which the median is shown")
             self._status.showMessage(
                 f"  Tab {self._tab_widget.currentIndex()+1} of {tab_n}  "
-                f"•  {n:,} steps  "
+                f"•  {amount}  "
                 f"•  Δt = {step_text(dt)}  "
                 f"•  {ms:.0f} ms"
             )
@@ -1171,23 +1204,29 @@ class ResultsDashboard(QMainWindow):
 class ResultWindowManager:
     """
     Thin wrapper used by MainWindow.
-    Maintains a single ResultsDashboard and routes show/refresh calls to it.
+    Maintains a single ResultsDashboard and routes all calls to it.
     """
 
     def __init__(self):
         self._dashboard: ResultsDashboard | None = None
 
-    def add_result(
+    def replace_all(
         self,
-        result_element: "TimeHistoryResult",
-        results_store:  "ResultsStore",
-        graph:          "ModelGraph",
+        results_store: "ResultsStore",
+        graph:         "ModelGraph",
         parent=None,
     ) -> None:
-        """Fill the tab of a chart, and leave the window hidden if it is."""
+        """
+        Show the results of a new run of this model instead of those there are. The window
+        stays open or hidden, and closes only if the model has no charts any more.
+        """
+        charts = [el for el in graph.elements.values() if isinstance(el, TimeHistoryResult)]
+        if not charts:
+            self.close_all()
+            return
         if self._dashboard is None:
             self._dashboard = ResultsDashboard(parent)
-        self._dashboard.show_result(result_element, results_store, graph)
+        self._dashboard.replace_all(charts, results_store, graph)
 
     def show_result(
         self,
@@ -1196,15 +1235,13 @@ class ResultWindowManager:
         graph:          "ModelGraph",
         parent=None,
     ) -> ResultsDashboard:
-        self.add_result(result_element, results_store, graph, parent)
+        if self._dashboard is None:
+            self._dashboard = ResultsDashboard(parent)
+        self._dashboard.show_result(result_element, results_store, graph)
         self._dashboard.show()
         self._dashboard.raise_()
         self._dashboard.activateWindow()
         return self._dashboard
-
-    def refresh_all(self, results_store: "ResultsStore") -> None:
-        if self._dashboard and self._dashboard.isVisible():
-            self._dashboard.refresh_all(results_store)
 
     def has(self, element_id: str) -> bool:
         """Whether there is a tab for this chart: it was part of the model that ran."""

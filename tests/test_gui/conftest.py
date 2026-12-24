@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.main_window import MainWindow
+from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import ElementBase, PortType
 from hydrosim.model.elements import Constant
@@ -108,6 +110,20 @@ def window(qtbot, home, boxes) -> MainWindow:
     qtbot.waitExposed(main_window)
     yield main_window
     _close_without_question(main_window)
+
+
+@pytest.fixture
+def held_run(window, monkeypatch):
+    """Runs do not begin before held_run.set()."""
+    go, original = threading.Event(), SimulationThread.run
+
+    def wait_and_run(thread):
+        go.wait(20)
+        original(thread)
+
+    monkeypatch.setattr(SimulationThread, "run", wait_and_run)
+    yield go
+    go.set()
 
 
 @pytest.fixture

@@ -412,6 +412,14 @@ class ModelGraph:
         }
         return levels | {c.id for c in self.get_feedback_connections()}
 
+    def get_charted_outputs(self) -> list[tuple[str, str]]:
+        """The outputs that are linked to a chart, each once, as (element_id, port_name). A run keeps only these."""
+        from hydrosim.model.elements.timehistory import TimeHistoryResult
+        charts = [el for el in self._elements.values() if isinstance(el, TimeHistoryResult)]
+        return list(dict.fromkeys(
+            (conn.from_element_id, conn.from_port_name)
+            for chart in charts for conn in self.get_connections_to(chart.id)))
+
     def build_name_to_id_map(self) -> dict[str, str]:
         """
         Return {lowercase_element_name: element_id} for all elements.

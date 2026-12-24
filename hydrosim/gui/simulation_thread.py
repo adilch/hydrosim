@@ -6,11 +6,17 @@ Supports an optional debug mode that logs detailed per-step data.
 from __future__ import annotations
 
 import math
+import sys
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from hydrosim.model.base import SimulationSettings, SimulationAborted
-from hydrosim.model.fields import step_text
+from hydrosim.model.fields import runs_text, step_text
+
+
+# For how long at most the window waits for its turn while a run calculates, in seconds. Python's
+# 5 ms are too long: to draw the window takes hundreds of turns
+_TURN = 0.0005
 
 
 class SimulationThread(QThread):
@@ -18,7 +24,7 @@ class SimulationThread(QThread):
     Wraps SimulationRunner so the GUI stays responsive during simulation.
 
     Signals:
-        progress(float)   — 0.0 → 1.0 as steps complete
+        progress(float)   — 0.0 → 1.0 as the steps of all runs complete
         log_msg(str)      — lines for the simulation log panel
         finished(object)  — ResultsStore on success
         stopped(object)   — None on user stop
@@ -43,6 +49,7 @@ class SimulationThread(QThread):
         self._settings       = settings
         self._debug_mode     = debug_mode
         self._debug_interval = debug_interval
+        self._runs           = 1         # how many are made, known when the thread begins
         self._runner         = None
         self._stop_requested = False
 
@@ -51,6 +58,11 @@ class SimulationThread(QThread):
     def _dbg(self, msg: str) -> None:
         """Emit a log line prefixed with [DEBUG]."""
         self.log_msg.emit(f"[DEBUG] {msg}")
+
+    def _amount(self) -> str:
+        """How much is calculated: "365 steps", or "100 runs of 365 steps"."""
+        steps = self._settings.n_steps
+        return f"{steps} steps" if self._runs == 1 else runs_text(self._runs, steps)
 
     def _emit_step_snapshot(self, state, execution_order, step_idx: int) -> None:
         """Emit a formatted snapshot of all element outputs at this timestep."""
@@ -128,7 +140,7 @@ class SimulationThread(QThread):
                 )
         self._dbg(
             f"Settings: t={self._settings.start_time}..{self._settings.end_time}"
-            f"  Δt = {step_text(self._settings.dt)}  ({self._settings.n_steps} steps)"
+            f"  Δt = {step_text(self._settings.dt)}  ({self._amount()})"
         )
         self._dbg("────────────────────────────────────────────────")
 
@@ -157,17 +169,25 @@ class SimulationThread(QThread):
     # ── Main run ──────────────────────────────────────────────────────────────
 
     def run(self) -> None:
-        from hydrosim.engine.runner import SimulationRunner
-        from hydrosim.model.base    import SimulationError
+        from hydrosim.engine.runner import RUN_ONCE, SimulationRunner
+        from hydrosim.model.validator import ModelValidator
 
+        usual_turn = sys.getswitchinterval()
+        sys.setswitchinterval(_TURN)
         try:
             self._runner = SimulationRunner(self._graph, self._settings)
+            if self._stop_requested:    # before there was a runner to tell
+                self._runner.stop()
+            self._runs = ModelValidator(self._graph).number_of_runs(self._settings)
 
             # ── Header ────────────────────────────────────────────────────────
+            seed = f", random seed {self._settings.seed}" if self._runs > 1 else ""
             self.log_msg.emit(
                 f"Starting simulation: {self._graph.element_count} elements, "
-                f"{self._settings.n_steps} steps  (Δt = {step_text(self._settings.dt)})"
+                f"{self._amount()}  (Δt = {step_text(self._settings.dt)}{seed})"
             )
+            if self._runs < self._settings.runs:
+                self.log_msg.emit(RUN_ONCE.format(self._settings.runs))
 
             order = self._graph.get_execution_order()
             self.log_msg.emit(
@@ -186,16 +206,20 @@ class SimulationThread(QThread):
             if self._debug_mode:
                 def debug_cb(state, exec_order, step_idx):
                     self._emit_step_snapshot(state, exec_order, step_idx)
+                if self._runs > 1:
+                    self._dbg(f"The steps that follow are those of the first of the {self._runs:,} runs")
 
             results = self._runner.run(
-                progress_callback=self._on_progress,
+                progress_callback=self.progress.emit,
                 debug_callback=debug_cb,
                 debug_interval=self._debug_interval,
             )
 
             # ── Completion summary ─────────────────────────────────────────
+            for line in results.warnings:
+                self.log_msg.emit(f"  ⚠  {line}")
             self.log_msg.emit(
-                f"Simulation complete: {results.completed_steps} steps "
+                f"Simulation complete: {self._amount()} "
                 f"in {results.run_duration_s*1000:.0f} ms"
             )
 
@@ -209,8 +233,9 @@ class SimulationThread(QThread):
             self.finished.emit(results)
 
         except SimulationAborted as exc:
+            place = f"in run {exc.run + 1:,} of {self._runs:,} " if self._runs > 1 else ""
             self.log_msg.emit(
-                f"Simulation stopped by user at step {exc.step}  (t={exc.t:.2f})"
+                f"Simulation stopped by user {place}at step {exc.step}  (t={exc.t:.2f})"
             )
             self.stopped.emit(None)
 
@@ -221,11 +246,8 @@ class SimulationThread(QThread):
                 self.log_msg.emit(traceback.format_exc())
             self.error.emit(str(exc))
 
-    def _on_progress(self, fraction: float) -> None:
-        # The runner forgets a stop that it gets before its first step
-        if self._stop_requested:
-            self._runner.stop()
-        self.progress.emit(fraction)
+        finally:
+            sys.setswitchinterval(usual_turn)
 
     def request_stop(self) -> None:
         """Thread-safe — can be called from the GUI thread, also before the run begins."""

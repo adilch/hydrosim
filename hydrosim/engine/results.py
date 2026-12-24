@@ -5,7 +5,7 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import numpy as np
 
@@ -46,10 +46,18 @@ class WaterBalance:
         return abs(self.error) <= 1e-9 * moved
 
 
+# The median and the range of several runs are worked out for a part of the steps at a time, with
+# so many values in it. That needs little memory besides the results, and a stop can come between
+_AT_ONCE = 1_000_000
+
+
 class ResultsStore:
     """
-    Stores simulation output as pre-allocated NumPy arrays.
+    Stores simulation output as pre-allocated NumPy arrays, with a row for each run.
     Only ports that feed into a TimeHistoryResult are tracked (memory efficiency).
+
+    What is shown of several runs is the median of each step, and the range between its 5th
+    and 95th percentile, in which 9 of 10 runs are.
     """
 
     def __init__(
@@ -57,40 +65,78 @@ class ResultsStore:
         timesteps:     np.ndarray,
         tracked:       list[tuple[str, str]],   # [(element_id, port_name), ...]
         element_names: dict[str, str],           # {element_id: element_name}
+        runs:          int = 1,
     ):
         self.timesteps     = timesteps
         self.element_names = element_names
+        self.runs          = runs
         self._n            = len(timesteps)
 
-        # Pre-allocate one float64 array per tracked (element_id, port_name) pair
+        # Pre-allocate one float64 array of (runs, steps) per tracked (element_id, port_name) pair
         self._arrays: dict[tuple[str, str], np.ndarray] = {
-            key: np.zeros(self._n, dtype=np.float64)
+            key: np.zeros((runs, self._n), dtype=np.float64)
             for key in tracked
         }
+        # The 5th percentile, the median and the 95th of each step, once they were worked out
+        self._ranges: dict[tuple[str, str], np.ndarray] = {}
 
-        # The water balance of each store that took part in the run, by element id
+        # The water balance of each store that took part, by element id. Only of a single run
         self.balances: dict[str, WaterBalance] = {}
+        # What went wrong in some of several runs, in plain sentences
+        self.warnings: list[str] = []
 
         # Runtime metadata
-        self.completed_steps: int   = 0
+        self.completed_steps: int   = 0         # of the present run, or of each when all are done
         self.was_stopped:     bool  = False
-        self.run_duration_s:  float = 0.0
+        self.run_duration_s:  float = 0.0       # of all runs
+
+        self.begin_run(0)
 
     # ── Write ─────────────────────────────────────────────────────────────────
+
+    def begin_run(self, index: int) -> None:
+        """From now on, record() is about this run. The first one is number 0."""
+        self._run  = index
+        self._rows = {key: array[index] for key, array in self._arrays.items()}
+        self.completed_steps = 0
 
     def record(self, step: int, state: SimState) -> None:
         """
         Record all tracked port values from state at the given step index.
         Called once per timestep by the runner.
         """
-        for (element_id, port_name), array in self._arrays.items():
-            array[step] = state.get(element_id, port_name)
+        for (element_id, port_name), row in self._rows.items():
+            row[step] = state.get(element_id, port_name)
         self.completed_steps = step + 1
+
+    def work_out_ranges(self, before_each_part: Callable[[], None] = lambda: None) -> None:
+        """
+        The median and the range of every series, to call once after the last run. It can take
+        seconds: before_each_part is called again and again, and can raise to end it.
+        """
+        if self.runs > 1:
+            for key in self._arrays:
+                self._ranges[key] = self._range(key, before_each_part)
 
     # ── Read ──────────────────────────────────────────────────────────────────
 
     def get_series(self, element_id: str, port_name: str) -> np.ndarray:
-        """Return the recorded array for a specific port. Raises KeyError if not tracked."""
+        """
+        What is shown for a specific port: the recorded values of a single run, or the median
+        of each step of several. Raises KeyError if not tracked.
+        """
+        runs = self.get_runs(element_id, port_name)
+        return runs[0] if self.runs == 1 else self._range_of(element_id, port_name)[1]
+
+    def get_band(self, element_id: str, port_name: str) -> tuple[np.ndarray, np.ndarray] | None:
+        """The 5th and the 95th percentile of each step, or None for a single run."""
+        if self.runs == 1:
+            return None
+        low, _, high = self._range_of(element_id, port_name)
+        return low, high
+
+    def get_runs(self, element_id: str, port_name: str) -> np.ndarray:
+        """The recorded values of a specific port, with a row for each run. Raises KeyError if not tracked."""
         key = (element_id, port_name)
         if key not in self._arrays:
             raise KeyError(
@@ -115,9 +161,9 @@ class ResultsStore:
         {element_name: {port_name: np.ndarray}}
         """
         result: dict[str, dict[str, np.ndarray]] = {}
-        for (element_id, port_name), array in self._arrays.items():
+        for element_id, port_name in self._arrays:
             name = self.element_names.get(element_id, element_id)
-            result.setdefault(name, {})[port_name] = array
+            result.setdefault(name, {})[port_name] = self.get_series(element_id, port_name)
         return result
 
     def get_completed_timesteps(self) -> np.ndarray:
@@ -125,22 +171,57 @@ class ResultsStore:
         return self.timesteps[: self.completed_steps]
 
     def export_dataframe(self) -> "pd.DataFrame":  # type: ignore[name-defined]
-        """Export all tracked series as a Pandas DataFrame."""
+        """
+        Export all tracked series as a Pandas DataFrame. Of several runs it has the median
+        under the name of the series, and the range with "_p5" and "_p95" after that name.
+        """
         import pandas as pd
-        data: dict[str, np.ndarray] = {
-            "time_days": self.get_completed_timesteps()
-        }
-        for (eid, port), array in self._arrays.items():
-            name = self.element_names.get(eid, eid)
-            data[f"{name}.{port}"] = array[: self.completed_steps]
-        return pd.DataFrame(data)
+        # No dict: an outlet can be called "Town_p5", next to one called "Town"
+        names, columns = ["time_days"], [self.get_completed_timesteps()]
+        for eid, port in self._arrays:
+            name = f"{self.element_names.get(eid, eid)}.{port}"
+            band = self.get_band(eid, port)
+            for ending, values in (("", self.get_series(eid, port)), *zip(("_p5", "_p95"), band or ())):
+                names.append(name + ending)
+                columns.append(values[: self.completed_steps])
+        table = pd.DataFrame(dict(enumerate(columns)))
+        table.columns = names
+        return table
 
     # ── State ─────────────────────────────────────────────────────────────────
 
     @property
     def is_complete(self) -> bool:
-        return self.completed_steps >= self._n and not self.was_stopped
+        return self._run == self.runs - 1 and self.completed_steps >= self._n and not self.was_stopped
 
     @property
     def tracked_ports(self) -> list[tuple[str, str]]:
         return list(self._arrays.keys())
+
+    # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _range_of(self, element_id: str, port_name: str) -> np.ndarray:
+        """Worked out only once, when all runs are there."""
+        key = (element_id, port_name)
+        if key in self._ranges:
+            return self._ranges[key]
+        found = self._range(key)
+        if self.is_complete:
+            self._ranges[key] = found
+        return found
+
+    def _range(
+        self, key: tuple[str, str], before_each_part: Callable[[], None] = lambda: None
+    ) -> np.ndarray:
+        """The 5th percentile, the median and the 95th of each step of a series, as three rows."""
+        values = self._arrays[key]
+        found  = np.empty((3, self._n))
+        steps  = max(1, _AT_ONCE // self.runs)
+        for first in range(0, self._n, steps):
+            before_each_part()
+            # A copy with the values of a step next to each other, which numpy can put in order
+            part, here = values[:, first:first + steps].T.copy(), slice(first, first + steps)
+            with np.errstate(invalid="ignore", over="ignore"):   # a value can be no number, or huge
+                found[1, here]   = np.median(part, axis=1, overwrite_input=True)
+                found[::2, here] = np.percentile(part, [5, 95], axis=1, overwrite_input=True)
+        return found

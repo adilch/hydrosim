@@ -158,6 +158,11 @@ def step_text(dt: float) -> str:
     return days_text(round(dt, 6) or dt)
 
 
+def runs_text(runs: int, steps: int) -> str:
+    """How much is calculated in several runs: "1,000 runs of 365 steps"."""
+    return f"{runs:,} runs of {steps:,} step{'' if steps == 1 else 's'}"
+
+
 def _is_finite(value: float) -> bool:
     try:
         return math.isfinite(value)

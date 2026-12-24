@@ -15,9 +15,11 @@ from numbers import Real
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from hydrosim.model.base import (
+    HIGHEST_SEED,
+    MOST_RUNS,
     Connection,
     ModelFileError,
     SimulationSettings,
@@ -26,7 +28,10 @@ from hydrosim.model.base import (
 from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.field_element import FieldElement
 
-CURRENT_FORMAT_VERSION = "1"
+CURRENT_FORMAT_VERSION = "2"
+# What can be in a file of version 1. Without anything else a file is still saved as one, so
+# that earlier versions of HydroSim can open it
+_IN_VERSION_1 = {"Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression", "TimeHistoryResult"}
 HYDROSIM_VERSION       = "1.0"
 
 
@@ -46,6 +51,8 @@ class SimSettingsSchema(BaseModel):
     dt:         float
     time_mode:  Literal["elapsed", "calendar"]
     start_date: str | None = None  # ISO date string or null
+    runs:       int = Field(1, ge=1, le=MOST_RUNS)      # from version 2 on, as the seed
+    seed:       int = Field(1, ge=0, le=HIGHEST_SEED)
 
     @field_validator("dt")
     @classmethod
@@ -222,12 +229,15 @@ class ModelSerialiser:
             "start_date": settings.start_date.isoformat()
                           if settings.start_date else None,
         }
+        several = {name: value for name, value in (("runs", settings.runs), ("seed", settings.seed))
+                   if value != 1}
+        is_new = several or any(type(el).__name__ not in _IN_VERSION_1 for el in graph.elements.values())
 
         return {
             "hydrosim_version":    HYDROSIM_VERSION,
-            "file_format_version": CURRENT_FORMAT_VERSION,
+            "file_format_version": CURRENT_FORMAT_VERSION if is_new else "1",
             "metadata":            meta,
-            "simulation_settings": sim,
+            "simulation_settings": {**sim, **several},
             "elements":            [el.to_dict() for el in graph.elements.values()],
             "connections":         [
                 {
@@ -309,6 +319,8 @@ class ModelSerialiser:
             dt=ss.dt,
             time_mode=ss.time_mode,
             start_date=start_date,
+            runs=ss.runs,
+            seed=ss.seed,
         )
         try:
             settings.n_steps
