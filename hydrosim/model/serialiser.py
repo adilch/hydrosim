@@ -23,7 +23,7 @@ from hydrosim.model.base import (
     SimulationSettings,
     VersionMismatchError,
 )
-from hydrosim.model.elements import ELEMENT_TYPES, TimeHistoryResult
+from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.field_element import FieldElement
 
 CURRENT_FORMAT_VERSION = "1"
@@ -129,7 +129,7 @@ def _check_values(element) -> None:
             raise must_be("its description", element.description, "text")
         # Only the fields that validate() checks as well: what passes there must open
         # again, because run, save and undo all restore the model
-        for field in filter(element.applies, element.FIELDS):
+        for field in filter(element.applies, element.present_fields()):
             problem = field.wrong_kind(getattr(element, field.key))
             if problem:
                 raise ValueError(problem)
@@ -338,17 +338,11 @@ class ModelSerialiser:
                 ) from exc
             graph.add_element(element)
 
-        # A chart has only series_1 until links are added, and the file may list
-        # its links in any order or with gaps, so make room for all of them first.
-        charts = [el for el in graph.elements.values()
-                  if isinstance(el, TimeHistoryResult)]
-        for chart in charts:
-            used = {c.to_port_name for c in schema.connections
-                    if c.to_element_id == chart.id}
-            chart.set_series_count(max(
-                (n for n in range(1, chart.MAX_SERIES + 1) if f"series_{n}" in used),
-                default=1,
-            ))
+        # Of the growing inputs there is only the first until links are added, and the
+        # file may list these in any order or with gaps, so make room for all of them.
+        growing = [el for el in graph.elements.values() if el.GROWING_INPUT]
+        for element in growing:
+            element.set_input_count(element.GROWING_INPUT[1])
 
         for conn_schema in schema.connections:
             conn = Connection(
@@ -370,8 +364,8 @@ class ModelSerialiser:
                     f"Could not restore connection '{conn_schema.id}': {exc}"
                 ) from exc
 
-        for chart in charts:
-            graph.close_series_gaps(chart.id)
+        for element in growing:
+            graph.close_series_gaps(element.id)
 
         metadata = dict(schema.metadata)
         return graph, settings, metadata

@@ -14,10 +14,9 @@ class TimeHistoryResult(ElementBase):
     """
     Terminal/sink element. Collects connected outputs during simulation.
     compute() is a no-op — the ResultsStore handles data recording.
-    New series ports are added dynamically as connections are made.
     """
 
-    MAX_SERIES = 8
+    GROWING_INPUT = ("series_", 8)
 
     def __init__(
         self,
@@ -48,29 +47,7 @@ class TimeHistoryResult(ElementBase):
         return ElementCategory.RESULT
 
     def _define_ports(self) -> None:
-        self._add_input_port("series_1", "-", "First time series to display", required=True)
-
-    def add_series_port(self) -> str:
-        """
-        Add the next series input port (series_2, series_3 …).
-        Called by ModelGraph when the current last port gets connected.
-        Returns the new port name.
-        """
-        n = len(self._input_ports) + 1
-        if n > self.MAX_SERIES:
-            raise ValueError(f"Maximum {self.MAX_SERIES} series per TimeHistoryResult")
-        port_name = f"series_{n}"
-        self._add_input_port(port_name, "-", f"Series {n} to display", required=False)
-        return port_name
-
-    def set_series_count(self, n: int) -> None:
-        """Make the inputs exactly series_1 to series_n."""
-        if not 1 <= n <= self.MAX_SERIES:
-            raise ValueError(f"Series count must be 1 to {self.MAX_SERIES}, not {n}")
-        self._input_ports.clear()
-        self._define_ports()
-        for _ in range(n - 1):
-            self.add_series_port()
+        self._add_input_port("series_1", "-", "Time series to display", required=True)
 
     def validate(self) -> list[ValidationError]:
         errors = []

@@ -181,6 +181,49 @@ def test_own_check_comes_after_the_fields():
     assert [e.message for e in Strict("S", share="9").validate()] == ["'S': Share must be a number"]
 
 
+# ── Growing inputs and outlets ────────────────────────────────────────────────
+
+def test_growing_inputs_keep_their_place():
+    dam = Dam("D")
+    others = {name: port for name, port in dam.input_ports.items() if name != "inflow_1"}
+    dam.set_input_count(3)
+    assert list(dam.input_ports) == [
+        "rain", "inflow_1", "inflow_2", "inflow_3", "Town_demand", "Farm_demand"]
+    assert dam.growing_inputs() == ["inflow_1", "inflow_2", "inflow_3"]
+    assert [dam.input_ports[name].required for name in dam.growing_inputs()] == [True, False, False]
+    assert {dam.input_ports[name].description for name in dam.growing_inputs()} == {"Flow into the dam"}
+    assert all(dam.input_ports[name] is port for name, port in others.items())
+
+    dam.set_parameters({"units": "ML", "users": [["City", 1]]})
+    assert list(dam.input_ports) == ["rain", "inflow_1", "inflow_2", "inflow_3", "City_demand"]
+    assert {port.units for port in dam.input_ports.values()} == {"ML"}
+    dam.set_input_count(1)
+    assert list(dam.input_ports) == ["rain", "inflow_1", "City_demand"]
+    for count in (0, 5):
+        with pytest.raises(ValueError):
+            dam.set_input_count(count)
+    assert list(dam.input_ports) == ["rain", "inflow_1", "City_demand"]
+
+
+def test_an_element_without_growing_inputs_or_outlets():
+    lag = Lag("L")
+    assert lag.GROWING_INPUT is None and lag.growing_inputs() == [] and lag.outlet_names() == []
+
+
+@pytest.mark.parametrize("name, reason", [
+    ("rain", "already used"), ("Unmet", "already used"), ("inflow_1", "already used"),
+    ("Inflow_4", "already used"),      # not there yet, but it will be
+    ("inflow_5", ""), ("inflow_", ""), ("inflow_01", ""), ("inflow", ""), ("Farm_demand", "_demand"),
+])
+def test_an_outlet_is_not_called_like_another_port(name, reason):
+    messages = [e.message for e in Dam("D", users=[["Farm", 1], [name, 2]]).validate()]
+    if reason:
+        assert len(messages) == 1 and reason in messages[0]
+        assert messages[0].startswith(f"'D': Users, row 2 ({name}): Name ")
+    else:
+        assert messages == []
+
+
 # ── Files and undo ────────────────────────────────────────────────────────────
 
 def test_defaults_for_missing_parameters():
@@ -274,6 +317,30 @@ class Reach(FieldElement):
 
     def compute(self, state, connections_in):
         state.set(self.id, "value", 0.0)
+
+
+class Dam(FieldElement):
+    """Growing inputs between others, and outlets that have an input each."""
+    CATEGORY = ElementCategory.EXPRESSION
+    GROWING_INPUT = ("inflow_", 4)
+    OUTLETS = "users"
+    FIELDS = (
+        Field("users", "Users", "table", (("Town", 1), ("Farm", 2)), columns=(
+            Field("name", "Name", "text", ""), Field("demand", "Demand", "number", 0, low=0))),
+        Field("units", "Units", "text", "-"),
+    )
+
+    def _define_ports(self):
+        self._add_input_port("rain", self.units, "")
+        self._add_input_port("inflow_1", self.units, "Flow into the dam", required=True)
+        for name in self.outlet_names():
+            self._add_input_port(f"{name}_demand", self.units, "")
+            self._add_output_port(name, self.units, "")
+        self._add_output_port("unmet", self.units, "")
+
+    def compute(self, state, connections_in):
+        for n, port in enumerate(self.output_ports):
+            state.set(self.id, port, float(n))
 
 
 EMPTY_CELLS = [[[None]], [["abc"]], [[]]]     # what a table that is being typed can hold

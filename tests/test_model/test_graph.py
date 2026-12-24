@@ -17,6 +17,7 @@ from hydrosim.model.elements.timeseries  import TimeSeries
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.timehistory import TimeHistoryResult
+from tests.test_elements.test_field_element import Dam
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -371,6 +372,38 @@ def test_removing_an_element_closes_the_chart_gap():
     g.remove_element(a.id)
     assert [l.to_port_name for l in g.get_connections_to(h.id)] == ["series_1"]
     assert list(h.input_ports) == ["series_1", "series_2"]
+
+
+# ── Growing inputs beside others ──────────────────────────────────────────────
+
+def test_growing_inputs_beside_others():
+    """A free input appears and gaps close, whether the others are linked or not."""
+    g, dam = ModelGraph(), Dam("Dam")
+    feeds = [Constant(name=n, value=1.0) for n in "ABCDE"]
+    for el in [dam, *feeds]:
+        g.add_element(el)
+
+    def links():
+        return {c.to_port_name: g.get_element(c.from_element_id).name for c in g.get_connections_to(dam.id)}
+
+    def link(feed, port):
+        g.add_connection(_conn(feed, "value", dam, port))
+        return next(c.id for c in g.get_connections_to_port(dam.id, port))
+
+    link(feeds[4], "Town_demand")
+    assert dam.growing_inputs() == ["inflow_1"]
+    ids = [link(feeds[n], f"inflow_{n + 1}") for n in range(3)]
+    assert dam.growing_inputs() == ["inflow_1", "inflow_2", "inflow_3", "inflow_4"]
+    g.remove_connection(ids[0])
+    assert links() == {"inflow_1": "B", "inflow_2": "C", "Town_demand": "E"}
+    assert list(dam.input_ports) == [
+        "rain", "inflow_1", "inflow_2", "inflow_3", "Town_demand", "Farm_demand"]
+
+    link(feeds[0], "inflow_3")
+    link(feeds[3], "inflow_4")      # the last there can be
+    assert len(dam.growing_inputs()) == 4 and len(links()) == 5
+    g.remove_connection(g.get_connections_to_port(dam.id, "Town_demand")[0].id)
+    assert links() == {"inflow_1": "B", "inflow_2": "C", "inflow_3": "A", "inflow_4": "D"}
 
 
 # ── Name → ID map ─────────────────────────────────────────────────────────────

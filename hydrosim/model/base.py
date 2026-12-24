@@ -8,7 +8,7 @@ import math
 import uuid
 import zlib
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from enum import Enum, auto
 from typing import TYPE_CHECKING
@@ -261,6 +261,11 @@ class ElementBase(ABC):
     # such an element never make a loop.
     READY_AT_START: bool = False
 
+    # Inputs that grow in number as they are linked: ("in_", 20) for in_1 up to in_20.
+    # _define_ports() adds the first. ModelGraph keeps them linked without gaps and one
+    # more free, and leaves the other inputs of the element alone.
+    GROWING_INPUT: tuple[str, int] | None = None
+
     def __init__(
         self,
         name:        str,
@@ -287,6 +292,32 @@ class ElementBase(ABC):
         Populate ports by calling _add_input_port() / _add_output_port().
         Called during __init__, and again by elements whose ports can change.
         """
+
+    def growing_inputs(self) -> list[str]:
+        """The present inputs of the kind that GROWING_INPUT describes, in order."""
+        return [name for name in self._possible_growing_inputs() if name in self._input_ports]
+
+    def set_input_count(self, count: int) -> None:
+        """
+        Make the growing inputs exactly the first `count`, in the place that they have
+        among the others. All are like the first, but only that one can be required.
+        """
+        possible = self._possible_growing_inputs()
+        if not 1 <= count <= len(possible):
+            raise ValueError(f"The number of inputs must be 1 to {len(possible)}, not {count}")
+        ports: dict[str, Port] = {}
+        for name, port in self._input_ports.items():
+            if name not in possible:
+                ports[name] = port
+            elif name == possible[0]:
+                ports[name] = port
+                for further in possible[1:count]:
+                    ports[further] = replace(port, name=further, required=False)
+        self._input_ports = ports
+
+    def _possible_growing_inputs(self) -> list[str]:
+        prefix, most = self.GROWING_INPUT or ("", 0)
+        return [f"{prefix}{n}" for n in range(1, most + 1)]
 
     def _add_input_port(
         self, name: str, units: str, description: str, required: bool = False

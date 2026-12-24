@@ -1,8 +1,10 @@
 """FieldElement — the base of elements that describe their values as a list of fields."""
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 
+from hydrosim.engine.parser import spelling_problem
 from hydrosim.model.base import (
     ERR_INVALID_PARAMETER,
     ElementBase,
@@ -10,6 +12,8 @@ from hydrosim.model.base import (
     ValidationError,
 )
 from hydrosim.model.fields import Field
+
+DEMAND = "_demand"      # the end of the name of an input that belongs to an outlet
 
 
 class FieldElement(ElementBase):
@@ -26,7 +30,10 @@ class FieldElement(ElementBase):
 
     FIELDS:   tuple[Field, ...] = ()
     CATEGORY: ElementCategory
-    OUTLETS:  str | None = None     # key of a table whose first column names outputs
+    # Key of a table whose first column names outputs. It has to apply always. An outlet
+    # "Town" is the output of that name, and "Town_demand" the input for what it needs,
+    # if the element has such inputs.
+    OUTLETS:  str | None = None
 
     def __init__(
         self,
@@ -61,7 +68,24 @@ class FieldElement(ElementBase):
         key, values = field.when
         return getattr(self, key) in values
 
+    def outlet_names(self) -> list[str]:
+        """
+        The names in the table of outlets, from the top. A damaged table can hold
+        anything, so whatever is no name is left out.
+        """
+        table = getattr(self, self.OUTLETS) if self.OUTLETS else []
+        rows  = table if isinstance(table, list) else []
+        return [row[0] for row in rows
+                if isinstance(row, list) and row and isinstance(row[0], str) and row[0]]
+
     # ── To be overridden ──────────────────────────────────────────────────────
+
+    def present_fields(self) -> tuple[Field, ...]:
+        """
+        FIELDS as people read them with the present values. The columns of a table can
+        have another label or help than in FIELDS, such as "Amount" for "Share".
+        """
+        return self.FIELDS
 
     def check(self) -> list[str]:
         """
@@ -81,8 +105,9 @@ class FieldElement(ElementBase):
         return self.CATEGORY
 
     def validate(self) -> list[ValidationError]:
-        problems = [f.problem(getattr(self, f.key)) for f in self.FIELDS if self.applies(f)]
-        problems = [p for p in problems if p] or self.check()
+        problems = [f.problem(getattr(self, f.key))
+                    for f in self.present_fields() if self.applies(f)]
+        problems = [p for p in problems if p] or self._outlet_problems() or self.check()
         return [
             ValidationError(
                 code=ERR_INVALID_PARAMETER,
@@ -127,6 +152,43 @@ class FieldElement(ElementBase):
             setattr(self, key, fields[key].stored(value))
 
     def _rebuild_ports(self) -> None:
+        count = len(self.growing_inputs())
         self._input_ports.clear()
         self._output_ports.clear()
         self._define_ports()
+        if count:
+            self.set_input_count(count)
+
+    def _outlet_problems(self) -> list[str]:
+        """The first thing wrong with the names of the outlets, if there is one."""
+        if self.OUTLETS is None:
+            return []
+        label = next(f.label for f in self.FIELDS if f.key == self.OUTLETS)
+        ports = self._ports_beside_the_outlets()
+        rows: dict[str, int] = {}
+        for n, (name, *_) in enumerate(getattr(self, self.OUTLETS), 1):
+            # Formulas find an output in any spelling of its case
+            key = name.lower()
+            if key in ports:
+                clash = "Name is already used for another input or output"
+            elif key.endswith(DEMAND):
+                clash = f"Name must not end in {DEMAND}"
+            elif key in rows:
+                clash = f"Name is already used in row {rows[key]}, even if capital letters differ"
+            else:
+                clash = ""
+            problem = spelling_problem(name) or clash
+            if problem:
+                shown = f" ({name})" if name.strip() else ""
+                return [f"{label}, row {n}{shown}: {problem}"]
+            rows[key] = n
+        return []
+
+    def _ports_beside_the_outlets(self) -> set[str]:
+        """The names, in small letters, of the inputs and outputs that are there without outlets."""
+        bare = copy.copy(self)
+        setattr(bare, self.OUTLETS, [])
+        bare._input_ports, bare._output_ports = {}, {}
+        bare._define_ports()
+        names = (*bare._input_ports, *bare._output_ports, *self._possible_growing_inputs())
+        return {name.lower() for name in names}

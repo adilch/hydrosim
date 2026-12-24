@@ -286,12 +286,14 @@ class ElementItem(QGraphicsItem):
                 name,
             )
 
-        for i, (name, port) in enumerate(self.element.output_ports.items()):
+        width = CARD_WIDTH // 2 - CARD_PADDING_H
+        for i, name in enumerate(self.element.output_ports):
             y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 6
             painter.drawText(
-                QRectF(CARD_WIDTH / 2, y, CARD_WIDTH / 2 - CARD_PADDING_H, 14),
+                QRectF(CARD_WIDTH / 2, y, width, 14),
                 Qt.AlignmentFlag.AlignRight | Qt.TextFlag.TextSingleLine,
-                name,
+                # An outlet can have any name, and its beginning has to be in sight
+                QFontMetrics(lbl_font).elidedText(name, Qt.TextElideMode.ElideRight, width),
             )
 
         # Type-specific content preview

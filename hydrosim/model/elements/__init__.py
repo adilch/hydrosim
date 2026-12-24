@@ -7,13 +7,15 @@ from hydrosim.model.elements.expression    import Expression
 from hydrosim.model.elements.timehistory   import TimeHistoryResult
 from hydrosim.model.elements.lag           import Lag
 from hydrosim.model.elements.running_total import RunningTotal
+from hydrosim.model.elements.sum           import Sum
+from hydrosim.model.elements.splitter      import Splitter
 
 # Every element there is, by the name of its type in a file
 ELEMENT_TYPES: dict[str, type[ElementBase]] = {
     cls.__name__: cls
     for cls in (Constant, TimeSeries, WaterStore, Reservoir, Expression,
-                TimeHistoryResult, Lag, RunningTotal)
+                TimeHistoryResult, Lag, RunningTotal, Sum, Splitter)
 }
 
 __all__ = ["Constant", "TimeSeries", "WaterStore", "Reservoir",
-           "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "ELEMENT_TYPES"]
+           "Expression", "TimeHistoryResult", "Lag", "RunningTotal", "Sum", "Splitter", "ELEMENT_TYPES"]

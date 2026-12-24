@@ -8,11 +8,12 @@ from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.lag         import Lag
 from hydrosim.model.elements.reservoir   import Reservoir
+from hydrosim.model.elements.splitter    import Splitter
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.test_elements.test_field_element import Sample
+from tests.test_elements.test_field_element import Dam, Sample
 from tests.test_model.test_examples import EXAMPLES
 
 
@@ -461,6 +462,183 @@ def test_set_parameters_to_the_same_values_changes_nothing():
     assert state(g) == before
     editing.set_parameters(g, lag.id, {"days": 3})
     assert inputs(g, x) == {"L": ("L", "value")}
+
+
+# ── Outlets ───────────────────────────────────────────────────────────────────
+
+def test_renaming_an_outlet_keeps_links_and_formulas():
+    g, chart, x = ModelGraph(), TimeHistoryResult("Chart_1"), Expression("X", "Weir.Town * 2")
+    weir = Splitter("Weir", outlets=[["Town", 0.2], ["Farm", 0.3]])
+    for element in (weir, chart, x):
+        editing.add(g, element)
+    editing.link(g, weir.id, "Town", chart.id, "series_1")
+    ids = set(g.connections)
+
+    assert editing.set_parameters(g, weir.id, {"outlets": [["City", 0.2], ["Farm", 0.3]]}) == []
+    assert x.formula == "Weir.City * 2" and set(g.connections) == ids
+    assert inputs(g, chart) == {"series_1": ("Weir", "City")}
+    assert inputs(g, x) == {"Weir.City": ("Weir", "City")}
+
+
+def test_removing_an_outlet_removes_its_links():
+    g, chart, x = ModelGraph(), TimeHistoryResult("Chart_1"), Expression("X", "Weir.Town * 2")
+    weir = Splitter("Weir", outlets=[["Town", 0.2], ["Farm", 0.3]])
+    for element in (weir, chart, x):
+        editing.add(g, element)
+    editing.link(g, weir.id, "Town", chart.id, "series_1")
+    removed = editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.3]]})
+    assert sorted(removed) == ["Weir.Town → Chart_1", "Weir.Town → X"]
+    assert g.connections == {} and x.formula == "Weir.Town * 2"
+    # It is linked again by its name when it comes back
+    editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.1], ["Farm", 0.3]]})
+    assert inputs(g, x) == {"Weir.Town": ("Weir", "Town")}
+
+
+def dam_model(formula="Dam.Town - Dam.Farm"):
+    """
+    Constant A feeds inflow_1 of a Dam, B and C the demands of its outlets Town (1) and
+    Farm (2), which are linked to series 1 and 2 of a chart and are used by X. Other
+    things are called Town as well: a Constant, and an outlet of another element.
+    """
+    g, dam, chart, x = ModelGraph(), Dam("Dam"), TimeHistoryResult("Chart"), Expression("X", formula)
+    others = [Constant(name=n, value=1.0) for n in ("A", "B", "C", "Town")]
+    weir, big = Splitter("Weir", outlets=[["Town", 0.5]]), Dam("BigDam")
+    for element in (dam, chart, *others, weir, big, x):
+        editing.add(g, element)
+    for source, port in zip(others, ("inflow_1", "Town_demand", "Farm_demand")):
+        editing.link(g, source.id, "value", dam.id, port)
+    for port, series in (("Town", "series_1"), ("Farm", "series_2")):
+        editing.link(g, dam.id, port, chart.id, series)
+    return g, dam, chart, x
+
+
+@pytest.mark.parametrize("before, after", [
+    ("Dam.Town * 2", "Dam.City * 2"),
+    ("Dam . Town + Dam.Farm", "Dam . City + Dam.Farm"),
+    ("(Dam\n  .\tTown)", "(Dam\n  .\tCity)"),
+    ("dam.TOWN + Town", "dam.City + Town"),
+    ("Weir.Town - Dam.Town", "Weir.Town - Dam.City"),
+    ("BigDam.Town + Dam.Town/BigDam.Farm", "BigDam.Town + Dam.City/BigDam.Farm"),
+    ("max(Dam.Town, Dam) + 1", "max(Dam.City, Dam) + 1"),
+    ("Dam.Town + Dam.town + DAM.Town", "Dam.City + Dam.City + DAM.City"),
+    ("Town + BigDam.Town + Weir . Town", "Town + BigDam.Town + Weir . Town"),
+])
+def test_renaming_an_outlet_changes_only_that_word(before, after):
+    g, dam, chart, x = dam_model(before)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert x.formula == after
+    # Every input still has the link of what it names
+    assert set(inputs(g, x)) == set(x.input_ports)
+    for reference, (name, output) in inputs(g, x).items():
+        source, port = editing.named_output(g, reference)
+        assert (source.name, port) == (name, output)
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("Dam.Townsend + Dam.Town", "Dam.Townsend + Dam.City"),
+    ("Dam.Town+Dam.Old_Town+Dam.Townsend", "Dam.City+Dam.Old_Town+Dam.Townsend"),
+])
+def test_renaming_an_outlet_that_is_part_of_another_name(formula, expected):
+    g, dam, chart, x = dam_model("1")
+    users = [["Town", 1], ["Townsend", 2], ["Old_Town", 3]]
+    editing.set_parameters(g, dam.id, {"users": users})
+    editing.set_formula(g, x.id, formula)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], *users[1:]]}) == []
+    assert x.formula == expected
+    assert set(inputs(g, x)) == set(x.input_ports)
+
+
+@pytest.mark.parametrize("new", ["City", "TOWN", "Farmer"])
+def test_every_link_of_a_renamed_outlet_stays(new, monkeypatch):
+    monkeypatch.setitem(ELEMENT_TYPES, "Dam", Dam)
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    # The number of another outlet may change at the same time
+    assert editing.set_parameters(g, dam.id, {"users": [[new, 1], ["Farm", 7]], "units": "ML"}) == []
+    assert set(g.connections) == ids
+    assert inputs(g, dam) == {
+        "inflow_1": ("A", "value"), f"{new}_demand": ("B", "value"), "Farm_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", new), "series_2": ("Dam", "Farm")}
+    assert x.formula == f"Dam.{new} - Dam.Farm"
+    assert list(dam.input_ports) == ["rain", "inflow_1", "inflow_2", f"{new}_demand", "Farm_demand"]
+    settings = SimulationSettings(0.0, 1.0, 1.0, "elapsed", None)
+    restored, _, _ = ModelSerialiser.from_dict(ModelSerialiser.to_dict(g, settings))
+    assert state(restored) == state(g)
+
+
+def test_two_outlets_swap_their_names():
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 1], ["Town", 2]]}) == []
+    assert set(g.connections) == ids
+    assert inputs(g, dam) == {
+        "inflow_1": ("A", "value"), "Farm_demand": ("B", "value"), "Town_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Farm"), "series_2": ("Dam", "Town")}
+    assert x.formula == "Dam.Farm - Dam.Town"
+    assert inputs(g, x) == {"Dam.Farm": ("Dam", "Farm"), "Dam.Town": ("Dam", "Town")}
+
+
+def test_outlets_in_another_order_keep_their_links():
+    g, dam, chart, x = dam_model()
+    before = [inputs(g, element) for element in (dam, chart, x)]
+    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 2], ["Town", 1]]}) == []
+    assert [inputs(g, element) for element in (dam, chart, x)] == before
+    assert x.formula == "Dam.Town - Dam.Farm"
+
+
+@pytest.mark.parametrize("users", [
+    [["City", 9], ["Farm", 2]],                     # another number: another outlet
+    [["City", 1], ["Farm", 2], ["Mill", 3]],        # another number of rows
+    [["Farm", 2]],
+])
+def test_an_outlet_that_is_not_just_renamed_loses_its_links(users):
+    g, dam, chart, x = dam_model()
+    removed = editing.set_parameters(g, dam.id, {"users": users})
+    assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart", "Dam.Town → X"]
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Farm_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Farm")}
+    assert x.formula == "Dam.Town - Dam.Farm" and inputs(g, x) == {"Dam.Farm": ("Dam", "Farm")}
+
+
+def test_a_name_that_passes_to_another_outlet():
+    """The old Town is gone, and what was Farm is called Town: only its links remain."""
+    g, dam, chart, x = dam_model("Dam.Farm")
+    removed = editing.set_parameters(g, dam.id, {"users": [["Mill", 9], ["Town", 2]]})
+    assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart"]
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Town_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Town")}
+    assert x.formula == "Dam.Town" and inputs(g, x) == {"Dam.Town": ("Dam", "Town")}
+
+
+def test_a_link_by_hand_follows_the_outlet():
+    """The formula says Town and is linked to Farm, which stays so."""
+    g, dam, chart, x = dam_model("Dam.Town")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    editing.link(g, dam.id, "Farm", x.id, "Dam.Town")
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert x.formula == "Dam.City" and inputs(g, x) == {"Dam.City": ("Dam", "Farm")}
+
+
+def test_a_formula_that_waits_for_the_new_name_is_linked():
+    g, dam, chart, x = dam_model("Dam.City + 1")
+    assert inputs(g, x) == {}
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert inputs(g, x) == {"Dam.City": ("Dam", "City")}
+
+
+@pytest.mark.parametrize("name", ["farm", "max", "rain", "unmet", "inflow_2", "Town_demand", ""])
+def test_a_bad_outlet_name_changes_nothing(name):
+    g, dam, chart, x = dam_model()
+    message = refused(g, editing.set_parameters, dam.id, {"users": [["Farm", 1], [name, 2]]})
+    assert message.startswith("'Dam': Users, row 2") and name in message
+
+
+@pytest.mark.parametrize("damaged", [None, "abc", [["Town"], []], [["Town", None], [None, 2]]])
+def test_a_damaged_table_can_be_repaired(damaged):
+    g, dam = ModelGraph(), Dam("Dam", users=damaged)
+    g.add_element(dam)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert dam.outlet_names() == ["City", "Farm"]
 
 
 # ── Outputs that come and go ──────────────────────────────────────────────────

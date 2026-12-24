@@ -58,7 +58,7 @@ class FieldForm(QWidget):
             self._editors[field.key] = editor
             self._rows[field.key]    = _labelled(label, editor, field.help)
             layout.addWidget(self._rows[field.key])
-        self._show_those_that_apply()
+        self._show_present_fields()
 
     def values(self) -> dict:
         """The value of every field, also of those that do not apply and are hidden."""
@@ -77,17 +77,20 @@ class FieldForm(QWidget):
         element.set_parameters(self._values)
         return element
 
-    def _show_those_that_apply(self) -> None:
+    def _show_present_fields(self) -> None:
+        """Those that apply, and tables with the headings that they have now."""
         element = self._changed_element()
-        for field in element.FIELDS:
+        for field in element.present_fields():
             self._rows[field.key].setVisible(element.applies(field))
+            if field.kind == "table":
+                self._editors[field.key].show_headings(field.columns)
 
     def _make_editor(self, field: Field) -> QWidget:
         value = self._values[field.key]
 
         def store(new_value: object) -> None:
             self._values[field.key] = field.stored(new_value)
-            self._show_those_that_apply()
+            self._show_present_fields()
             self.changed.emit()
 
         if field.kind == "table":
@@ -357,6 +360,10 @@ class _TableEditor(QWidget):
             table.currentCellChanged.connect(self._enable_remove)
         self._show_rows()
 
+    def show_headings(self, columns: tuple[Field, ...]) -> None:
+        """Put the labels of these columns above the present ones."""
+        self._table.show_headings(columns)
+
     def _whole(self, row: object) -> list:
         """A row with a value for every column, None where it has none."""
         cells = row if isinstance(row, list) else []
@@ -432,16 +439,22 @@ class _Table(QTableWidget):
         self.setMinimumWidth(80)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        for c, column in enumerate(columns):
-            heading = QTableWidgetItem(column.label)
-            heading.setToolTip(column.help or column.label)
-            heading.setTextAlignment(self.HEADING)
-            self.setHorizontalHeaderItem(c, heading)
+        for c in range(len(columns)):
+            self.setHorizontalHeaderItem(c, QTableWidgetItem())
+            self.horizontalHeaderItem(c).setTextAlignment(self.HEADING)
+        self.show_headings(columns)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.verticalHeader().setMinimumSectionSize(FORM_TABLE_ROW_H)
         self.verticalHeader().setDefaultSectionSize(FORM_TABLE_ROW_H)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def show_headings(self, columns: tuple[Field, ...]) -> None:
+        for c, column in enumerate(columns):
+            self.horizontalHeaderItem(c).setText(column.label)
+            self.horizontalHeaderItem(c).setToolTip(column.help or column.label)
+        self._fit_headings()
+        self.updateGeometry()
 
     def fit(self) -> None:
         """To call when the number of rows is another one."""
@@ -458,8 +471,11 @@ class _Table(QTableWidget):
         return QSize(super().sizeHint().width(), self.minimumHeight())
 
     def resizeEvent(self, event) -> None:
-        self.horizontalHeader().setFixedHeight(self._headings_height(self.width()))
+        self._fit_headings()
         super().resizeEvent(event)
+
+    def _fit_headings(self) -> None:
+        self.horizontalHeader().setFixedHeight(self._headings_height(self.width()))
 
     def _height(self, headings: int) -> int:
         rows = min(max(1, self.rowCount()), FORM_TABLE_ROWS)

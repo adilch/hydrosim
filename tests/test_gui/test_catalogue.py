@@ -12,8 +12,8 @@ import pytest
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PyQt6.QtGui import QFont, QFontDatabase, QImage, QPainter, QWheelEvent
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-    QTableWidget, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QScrollArea, QTableWidget, QWidget,
 )
 
 import hydrosim
@@ -27,7 +27,8 @@ from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Lag, Reservoir, RunningTotal, TimeHistoryResult,
+    ELEMENT_TYPES, Constant, Expression, Lag, Reservoir, RunningTotal, Splitter, Sum,
+    TimeHistoryResult,
 )
 from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
@@ -50,6 +51,7 @@ def test_catalogue_is_complete():
     for e in catalogue.ENTRIES:
         assert (ICONS / f"{e.icon}.svg").exists() and e.group in catalogue.GROUPS
         assert catalogue.entry(e.type_name) is e
+    assert [e.label for e in catalogue.ENTRIES if e.group == catalogue.FLOWS] == ["Lag", "Sum", "Splitter"]
 
 
 def add_from_the_list(window, qtbot, entry):
@@ -218,23 +220,37 @@ def test_dialog_refuses_a_bad_value(window, qtbot):
     assert element(window, "Lag_1").days == 1
 
 
+def picture_of_card(window, name):
+    image = QImage(300, 200, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    painter = QPainter(image)
+    window._scene.render(painter, QRectF(image.rect()), item(window, name).sceneBoundingRect())
+    painter.end()
+    return image
+
+
 def test_canvas_shows_the_summary(window):
     editing.add(window._graph, Lag("L", days=2))
     window._after_edit()
-
-    def picture():
-        image = QImage(300, 200, QImage.Format.Format_RGB32)
-        image.fill(Qt.GlobalColor.white)
-        painter = QPainter(image)
-        window._scene.render(painter, QRectF(image.rect()), item(window, "L").sceneBoundingRect())
-        painter.end()
-        return image
-
-    before = picture()
+    before = picture_of_card(window, "L")
     edit(window, "L", lambda dialog: dialog._form._editors["days"].setValue(20))
-    assert picture() != before      # the days are nowhere else on the card
+    assert picture_of_card(window, "L") != before   # the days are nowhere else on the card
     edit(window, "L", lambda dialog: dialog._form._editors["days"].setValue(2))
-    assert picture() == before
+    assert picture_of_card(window, "L") == before
+
+
+def test_canvas_shows_the_beginning_of_a_long_outlet(real_font, window):
+    weir = Splitter("Weir", outlets=[["Town", 0.1]])
+    editing.add(window._graph, weir)
+
+    def picture(name):
+        editing.set_parameters(window._graph, weir.id, {"outlets": [[name, 0.1]]})
+        window._after_edit()
+        return picture_of_card(window, "Weir")
+
+    common = "Farm_and_orchard_supply_of_the_whole_valley"
+    assert picture(f"{common}_north") == picture(f"{common}_south")     # the end has no room
+    assert picture(f"West_{common}") != picture(f"East_{common}")
 
 
 def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch):
@@ -269,6 +285,88 @@ def test_removed_links_are_named(window, boxes, monkeypatch):
     (title, text), = boxes.shown
     assert title == "Links removed" and "Smp.out_3 → Chart" in text.splitlines()
     assert "curve" not in text
+    assert_in_step(window)
+
+
+def test_an_outlet_in_the_window(window, qtbot, boxes):
+    """Renamed in the table, it keeps its links and formulas; removed, its links are named."""
+    graph = window._graph
+    weir, chart = Splitter("Weir", outlets=[["Town", 0.2], ["Farm", 0.3]]), TimeHistoryResult("Chart")
+    for n, new in enumerate((weir, chart, Expression("X", "Weir.Town * 2"))):
+        new.position = (260 * n, 0)
+        editing.add(graph, new)
+    editing.link(graph, weir.id, "Town", chart.id, "series_1")
+    window._after_edit()
+    before = state(window)
+
+    def rename(dialog):
+        table = dialog.findChild(QTableWidget)
+        table.item(0, 0).setText("City")
+
+    edit(window, "Weir", rename)
+    assert boxes.shown == [] and element(window, "X").formula == "Weir.City * 2"
+    assert list(weir.output_ports) == ["City", "Farm", "remainder"] and len(graph.connections) == 2
+    assert_in_step(window)
+
+    def remove(dialog):
+        dialog.findChild(QTableWidget).setCurrentCell(0, 0)
+        next(b for b in dialog.findChildren(QPushButton) if "Remove row" in b.text()).click()
+
+    boxes.replies = [OK]
+    edit(window, "Weir", remove)
+    (title, text), = boxes.shown
+    assert title == "Links removed"
+    assert {"Weir.City → Chart", "Weir.City → X"} <= set(text.splitlines())
+    assert_in_step(window)
+    undo(window, qtbot)
+    undo(window, qtbot)
+    assert state(window) == before
+    assert_in_step(window)
+
+
+def test_an_outlet_renamed_after_a_run(window, qtbot):
+    """The results stay as they were, and are marked as out of date."""
+    graph = window._graph
+    feed, weir = Constant("Feed", 10.0), Splitter("Weir", outlets=[["Town", 0.2]])
+    chart = TimeHistoryResult("Chart")
+    for new in (feed, weir, chart):
+        editing.add(graph, new)
+    editing.link(graph, feed.id, "value", weir.id, "inflow")
+    editing.link(graph, weir.id, "Town", chart.id, "series_1")
+    window._after_edit()
+    press(window, qtbot, Qt.Key.Key_F5)
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert results(window) == "current"
+
+    edit(window, "Weir", lambda dialog: dialog.findChild(QTableWidget).item(0, 0).setText("City"))
+    assert results(window) == "out of date"
+    window._on_element_double_clicked(chart.id)
+    assert_in_step(window)
+    press(window, qtbot, Qt.Key.Key_F5)
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert results(window) == "current"
+    assert list(window._results_store.get_series(weir.id, "City"))[:2] == [2.0, 2.0]
+
+
+def test_links_to_a_sum_in_the_window(window, qtbot):
+    graph, total = window._graph, Sum("Total")
+    total.position = (300, 0)
+    editing.add(graph, total)
+    for n in range(3):
+        feed = Constant(f"C{n}", 1.0)
+        feed.position = (0, 150 * n)
+        editing.add(graph, feed)
+    window._after_edit()
+    for n in range(3):
+        window._on_connection_requested(element(window, f"C{n}").id, "value", total.id, f"in_{n + 1}")
+        assert_in_step(window)
+    assert list(total.input_ports) == ["in_1", "in_2", "in_3", "in_4"]
+    item(window, "C0").setSelected(True)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    assert list(total.input_ports) == ["in_1", "in_2", "in_3"] and len(graph.connections) == 2
+    assert_in_step(window)
+    undo(window, qtbot)
+    assert len(window._graph.connections) == 3
     assert_in_step(window)
 
 
@@ -412,6 +510,27 @@ def test_escape_gives_a_cell_its_old_value_back(dialog_of, qtbot, value):
     type_into(qtbot, editor, "Farm")
     table.setCurrentCell(0, 1)
     assert form.values()["users"] == [["Farm", 1, value]]
+
+
+def test_headings_follow_the_method(qtbot):
+    """The numbers of a Splitter are shares or amounts."""
+    form = FieldForm(Splitter("Weir", outlets=[["Town", -1]]))
+    qtbot.addWidget(form)
+    table, method = form.findChild(QTableWidget), form._editors["mode"]
+
+    def heading():
+        shown = table.horizontalHeaderItem(1)
+        return shown.text(), shown.toolTip()
+
+    assert heading() == ("Share", "Share")
+    assert form.problem() == "Outlets, row 1: Share must be 0 or more"
+    method.setCurrentIndex(1)
+    assert heading() == ("Amount", "Amount")
+    assert form.problem() == "Outlets, row 1: Amount must be 0 or more"
+    assert table.item(0, 0).text() == "Town" and table.item(0, 1).text() == "-1"
+    method.setCurrentIndex(0)
+    assert heading() == ("Share", "Share")
+    assert form.values()["outlets"] == [["Town", -1]]
 
 
 def test_a_choice_in_a_cell_counts_at_once(qtbot):
@@ -986,13 +1105,16 @@ def test_form_fits_in_300_pixels(real_font, qtbot, make):
     form = FieldForm(make("Elm"))
     scroll.setWidget(form)
     scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
     scroll.resize(300 + scroll.verticalScrollBar().sizeHint().width(), 100)
     scroll.show()
-    qtbot.waitUntil(scroll.verticalScrollBar().isVisible)
+    qtbot.waitExposed(scroll)
+    QApplication.processEvents()
     assert form.width() == 300
     assert scroll.horizontalScrollBar().maximum() == 0
     for widget in form.findChildren(QWidget):
-        if widget.isVisibleTo(form) and not isinstance(widget.parentWidget(), QTableWidget):
+        # Not the parts of a table, some of which are away from sight
+        if widget.isVisibleTo(form) and not isinstance(widget.parentWidget(), QAbstractItemView):
             assert widget.parentWidget().rect().contains(widget.geometry()), widget
     for table in form.findChildren(QTableWidget):
         assert table.horizontalScrollBar().maximum() == 0

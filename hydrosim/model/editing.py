@@ -7,16 +7,13 @@ from __future__ import annotations
 
 import copy
 import itertools
-import keyword
-import re
 from collections.abc import Iterable, Mapping
 
-from hydrosim.engine.parser import _RESERVED, ExpressionParser
+from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
 from hydrosim.model.elements.expression import Expression
+from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import _NAME_IN_FORMULA, ModelGraph
-
-_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class EditError(ValueError):
@@ -32,15 +29,9 @@ def name_problem(graph: ModelGraph, name: str, element_id: str | None = None) ->
     """
     if element_id is not None and name == graph.get_element(element_id).name:
         return ""
-    if not name.strip():
-        return "Name is required"
-    if not _NAME_RE.fullmatch(name):
-        return ("Name must start with a letter/underscore and contain only "
-                "letters, digits, underscores")
-    if name.startswith("__"):   # refused in formulas
-        return "Name must not start with two underscores"
-    if keyword.iskeyword(name) or name in _RESERVED:
-        return f"Name '{name}' has its own meaning in formulas and cannot be used"
+    problem = spelling_problem(name)
+    if problem:
+        return problem
     existing = graph.get_element_by_name(name)
     if existing is not None and existing.id != element_id:
         return f"Name '{name}' is already used by another element"
@@ -125,7 +116,8 @@ def describe(graph: ModelGraph, element_id: str, description: str) -> None:
 def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[str]:
     """
     Change values of a FieldElement, and its links with them, if it has other inputs or
-    outputs then. Returns the links that were removed, worded as in refresh_links().
+    outputs then. An outlet with a new name keeps its links, and formulas follow.
+    Returns the links that were removed, worded as in refresh_links().
     Raises EditError, and changes nothing, if the element could not be used with them.
     """
     element = graph.get_element(element_id)
@@ -137,8 +129,19 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
     # Compared as text, or True would pass for 1
     if repr(changed.parameters()) == repr(element.parameters()):
         return []
+
+    renamed = _renamed_ports(element, changed)
+    # An outlet that is gone can leave its name to another one, but not its links
+    passed_on = set(renamed.values()) - set(renamed)
+    removed = [_remove_link(graph, conn)
+               for conn in graph.get_connections_from(element_id)
+               if conn.from_port_name in passed_on]
+    removed += [_remove_link(graph, conn)
+                for conn in graph.get_connections_to(element_id)
+                if conn.to_port_name in passed_on]
     element.set_parameters(values)
-    return refresh_links(graph, element_id)
+    graph.rename_ports(element_id, renamed)
+    return removed + refresh_links(graph, element_id)
 
 
 # ── Formulas and links ────────────────────────────────────────────────────────
@@ -244,8 +247,7 @@ def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
         target = graph.get_element(conn.to_element_id)
         if (conn.from_port_name not in source.output_ports
                 or conn.to_port_name not in target.input_ports):
-            removed.append(f"{source.name}.{conn.from_port_name} → {target.name}")
-            graph.remove_connection(conn.id)
+            removed.append(_remove_link(graph, conn))
 
     for expression in _expressions(graph):
         _link_by_name(graph, expression, only=element)
@@ -256,6 +258,35 @@ def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
 
 def _expressions(graph: ModelGraph) -> list[Expression]:
     return [el for el in graph.elements.values() if isinstance(el, Expression)]
+
+
+def _remove_link(graph: ModelGraph, conn: Connection) -> str:
+    """Remove a link, and describe it for the user."""
+    source = graph.get_element(conn.from_element_id)
+    target = graph.get_element(conn.to_element_id)
+    text = f"{source.name}.{conn.from_port_name} → {target.name}"
+    graph.remove_connection(conn.id)
+    return text
+
+
+def _renamed_ports(old: FieldElement, new: FieldElement) -> dict[str, str]:
+    """
+    The inputs and outputs of the outlets that have another name in `new`, as
+    {old name: new name}. An outlet is renamed if the table has as many rows as before
+    and only the name in its row changed. `old` can have a damaged table.
+    """
+    table = next((f for f in old.FIELDS if f.key == old.OUTLETS), None)
+    if table is None or table.wrong_kind(getattr(old, table.key)):
+        return {}
+    old_rows, new_rows = getattr(old, table.key), getattr(new, table.key)
+    if len(old_rows) != len(new_rows):
+        return {}
+    ports = {}
+    for (old_name, *old_rest), (new_name, *new_rest) in zip(old_rows, new_rows):
+        if old_name != new_name and old_rest == new_rest:
+            ports[old_name] = new_name
+            ports[old_name + DEMAND] = new_name + DEMAND
+    return ports
 
 
 def _links_to_keep(

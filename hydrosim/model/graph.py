@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import keyword
 import re
+from collections.abc import Callable, Mapping
 
 import networkx as nx
 
@@ -21,6 +22,8 @@ from hydrosim.model.base import (
 
 # A whole name in a formula; the lookbehind leaves out the port after a dot
 _NAME_IN_FORMULA = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
+# "Dam.Town" as the name, the dot with the spaces around it, and the output
+_OUTPUT_IN_FORMULA = re.compile(r"(?<![\w.])([A-Za-z_]\w*)(\s*\.\s*)([A-Za-z_]\w*)")
 
 
 class ModelGraph:
@@ -102,10 +105,44 @@ class ModelGraph:
             return
         element.name = new_name
 
-        from hydrosim.model.elements.expression import Expression
-        for el in self._elements.values():
-            if isinstance(el, Expression) and el.formula:
-                self._rename_in_expression(el, old_name, new_name)
+        from hydrosim.engine.parser import _RESERVED
+
+        def replace(match: re.Match) -> str:
+            word = match.group()
+            if word.lower() != old_name.lower() or keyword.iskeyword(word):
+                return word
+            # The output in "S . overflow", where the pattern does not see the dot
+            if match.string[:match.start()].rstrip().endswith("."):
+                return word
+            # "max(" and "t" are the formula's own words; "t.overflow" is an element
+            is_element = match.string[match.end():].lstrip().startswith(".")
+            return word if word in _RESERVED and not is_element else new_name
+
+        self._replace_in_formulas(_NAME_IN_FORMULA, replace)
+
+    def rename_ports(self, element_id: str, new_names: Mapping[str, str]) -> None:
+        """
+        Follow an element whose inputs and outputs have new names, as {old: new}, in its
+        links and in the formulas that use it: "Dam.Town" becomes "Dam.City". All names
+        change at the same time, so two of them can be swapped.
+        """
+        if not new_names:
+            return
+        for link in self.get_connections_from(element_id):
+            link.from_port_name = new_names.get(link.from_port_name, link.from_port_name)
+        for link in self.get_connections_to(element_id):
+            link.to_port_name = new_names.get(link.to_port_name, link.to_port_name)
+
+        element_name = self._elements[element_id].name.lower()
+        in_any_case  = {old.lower(): new for old, new in new_names.items()}
+
+        def replace(match: re.Match) -> str:
+            name, dot, output = match.groups()
+            if name.lower() != element_name:
+                return match.group()
+            return name + dot + in_any_case.get(output.lower(), output)
+
+        self._replace_in_formulas(_OUTPUT_IN_FORMULA, replace)
 
     @property
     def elements(self) -> dict[str, ElementBase]:
@@ -132,7 +169,7 @@ class ModelGraph:
 
         After adding:
           - Updates the NetworkX graph (unless source is a stock element)
-          - Auto-adds a new series port on TimeHistoryResult if needed
+          - Adds the next of the growing inputs once all of them are linked
         """
         from_elem = self._elements.get(connection.from_element_id)
         to_elem   = self._elements.get(connection.to_element_id)
@@ -184,26 +221,15 @@ class ModelGraph:
 
         self._connections[connection.id] = connection
 
-        # Auto-add next series port on TimeHistoryResult when the current last
-        # port gets connected and we haven't hit MAX_SERIES yet.
-        from hydrosim.model.elements.timehistory import TimeHistoryResult
-        if isinstance(to_elem, TimeHistoryResult):
-            connected_ports = {
-                c.to_port_name
-                for c in self._connections.values()
-                if c.to_element_id == to_elem.id
-            }
-            all_ports = list(to_elem.input_ports.keys())
-            if (
-                all(p in connected_ports for p in all_ports)
-                and len(all_ports) < TimeHistoryResult.MAX_SERIES
-            ):
-                to_elem.add_series_port()
+        growing = to_elem.growing_inputs()
+        linked  = {c.to_port_name for c in self.get_connections_to(to_elem.id)}
+        if connection.to_port_name in growing and linked.issuperset(growing):
+            self._set_input_count(to_elem, len(growing) + 1)
 
     def remove_connection(self, connection_id: str) -> None:
         """
         Remove a connection. Raises KeyError if not found.
-        A chart's remaining links are renumbered so that no series is skipped.
+        The other links to growing inputs are renumbered so that none is skipped.
         """
         conn = self._connections.get(connection_id)
         if conn is None:
@@ -220,23 +246,25 @@ class ModelGraph:
         ):
             self._nx_graph.remove_edge(conn.from_element_id, conn.to_element_id)
 
-        from hydrosim.model.elements.timehistory import TimeHistoryResult
-        if isinstance(self._elements[conn.to_element_id], TimeHistoryResult):
-            self.close_series_gaps(conn.to_element_id)
+        self.close_series_gaps(conn.to_element_id)
 
-    def close_series_gaps(self, chart_id: str) -> None:
+    def close_series_gaps(self, element_id: str) -> None:
         """
-        Number a chart's links series_1, series_2 … in their present order and
-        leave one free input after them (none when all are used).
+        Number the links to the growing inputs of an element 1, 2 … in their present
+        order, and leave one free input after them (none when all are used). Nothing
+        changes for an element without such inputs.
         """
-        chart = self._elements[chart_id]
+        element = self._elements[element_id]
+        growing = element.growing_inputs()
+        if not growing:
+            return
         links = sorted(
-            self.get_connections_to(chart_id),
-            key=lambda c: int(c.to_port_name.removeprefix("series_")),
+            (c for c in self.get_connections_to(element_id) if c.to_port_name in growing),
+            key=lambda c: growing.index(c.to_port_name),
         )
-        for n, link in enumerate(links, start=1):
-            link.to_port_name = f"series_{n}"
-        chart.set_series_count(min(len(links) + 1, chart.MAX_SERIES))
+        for name, link in zip(growing, links):
+            link.to_port_name = name
+        self._set_input_count(element, len(links) + 1)
 
     def get_connection(self, connection_id: str) -> Connection:
         return self._connections[connection_id]
@@ -345,36 +373,33 @@ class ModelGraph:
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
-    def _rename_in_expression(self, expression, old_name: str, new_name: str) -> None:
+    def _set_input_count(self, element: ElementBase, count: int) -> None:
+        """Give an element so many growing inputs, or as many as it can have."""
+        element.set_input_count(min(count, element.GROWING_INPUT[1]))
+
+    def _replace_in_formulas(
+        self, pattern: re.Pattern, replace: Callable[[re.Match], str]
+    ) -> None:
         """
-        Replace old_name, in any spelling of its case, in one formula and in the
-        input names of the links into it. Two spellings become one input, which
-        keeps the first of their links.
+        Replace what the pattern finds in every formula, and in the input names of the
+        links into it. Two spellings of a name become one input, which keeps the first
+        of their links.
         """
-        from hydrosim.engine.parser import _RESERVED
+        from hydrosim.model.elements.expression import Expression
+        for expression in self._elements.values():
+            if not isinstance(expression, Expression) or not expression.formula:
+                continue
+            formula = pattern.sub(replace, expression.formula)
+            if formula == expression.formula:
+                continue
+            expression.set_formula(formula)
 
-        def replace(match: re.Match) -> str:
-            word = match.group()
-            if word.lower() != old_name.lower() or keyword.iskeyword(word):
-                return word
-            # The output in "S . overflow", where the pattern does not see the dot
-            if match.string[:match.start()].rstrip().endswith("."):
-                return word
-            # "max(" and "t" are the formula's own words; "t.overflow" is an element
-            is_element = match.string[match.end():].lstrip().startswith(".")
-            return word if word in _RESERVED and not is_element else new_name
-
-        formula = _NAME_IN_FORMULA.sub(replace, expression.formula)
-        if formula == expression.formula:
-            return
-        expression.set_formula(formula)
-
-        taken: set[str] = set()
-        for link in self.get_connections_to(expression.id):
-            link.to_port_name = _NAME_IN_FORMULA.sub(replace, link.to_port_name)
-            if link.to_port_name in taken:
-                self.remove_connection(link.id)
-            taken.add(link.to_port_name)
+            taken: set[str] = set()
+            for link in self.get_connections_to(expression.id):
+                link.to_port_name = pattern.sub(replace, link.to_port_name)
+                if link.to_port_name in taken:
+                    self.remove_connection(link.id)
+                taken.add(link.to_port_name)
 
     def _should_add_nx_edge(self, from_element: ElementBase) -> bool:
         """

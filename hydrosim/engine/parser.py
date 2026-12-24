@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ast
 import difflib
+import keyword
 import math
+import re
 from types import CodeType
 
 from hydrosim.model.base import ExpressionEvaluationError
@@ -68,6 +70,22 @@ _RESTRICTED_GLOBALS: dict[str, object] = {
 }
 
 _RESERVED = frozenset(SAFE_FUNCTIONS.keys()) | {"t", "dt", "True", "False", "None"}
+
+_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def spelling_problem(name: str) -> str:
+    """Why a formula could not use something of this name, or "" if it can."""
+    if not name.strip():
+        return "Name is required"
+    if not _NAME_RE.fullmatch(name):
+        return ("Name must start with a letter/underscore and contain only "
+                "letters, digits, underscores")
+    if name.startswith("__"):
+        return "Name must not start with two underscores"
+    if keyword.iskeyword(name) or name in _RESERVED:
+        return f"Name '{name}' has its own meaning in formulas and cannot be used"
+    return ""
 
 
 # ── Checking and compiling ────────────────────────────────────────────────────
