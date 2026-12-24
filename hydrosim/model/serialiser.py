@@ -127,7 +127,9 @@ def _check_values(element) -> None:
     if isinstance(element, FieldElement):
         if not isinstance(element.description, str):
             raise must_be("its description", element.description, "text")
-        for field in element.FIELDS:
+        # Only the fields that validate() checks as well: what passes there must open
+        # again, because run, save and undo all restore the model
+        for field in filter(element.applies, element.FIELDS):
             problem = field.wrong_kind(getattr(element, field.key))
             if problem:
                 raise ValueError(problem)

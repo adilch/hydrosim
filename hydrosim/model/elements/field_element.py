@@ -18,9 +18,10 @@ class FieldElement(ElementBase):
     element. Setting, checking, saving and loading them is done here; an element
     adds its ports, compute(), and where needed check() and summary().
 
-    An element can hold a wrong value, from a damaged file or while it is being
-    typed. So _define_ports() and summary() must not fail for any value, while
-    check(), check_run() and the run itself can rely on validated ones.
+    An element can hold a wrong value: from a damaged file, while it is being typed,
+    and for as long as its field does not apply. So _define_ports() and summary()
+    must not fail for any value. check(), check_run() and the run itself can rely on
+    the values of the fields that apply, and must not use the others.
     """
 
     FIELDS:   tuple[Field, ...] = ()

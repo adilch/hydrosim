@@ -213,7 +213,10 @@ ODD_VALUES = ["x", "", 5, -1, 2.5, None, True, [], {}, [[]], [["x", None, {}]], 
     for cls in [*NEW_TYPES, Sample] for field in cls.FIELDS
 ])
 def test_wrong_values_in_a_file(cls, field, monkeypatch):
-    """Nothing fails, the message is in plain words, and a file with a wrong kind is refused."""
+    """
+    Nothing fails, the message is in plain words, and a file with a wrong kind is
+    refused where the field applies.
+    """
     monkeypatch.setitem(ELEMENT_TYPES, cls.__name__, cls)
     for value in ODD_VALUES:
         data = cls("Elm").to_dict()
@@ -229,13 +232,87 @@ def test_wrong_values_in_a_file(cls, field, monkeypatch):
 
         file = ModelSerialiser.to_dict(ModelGraph(), run_settings(3))
         file["elements"] = [data]
-        if field.wrong_kind(value):
+        if field.wrong_kind(value) and element.applies(field):
             with pytest.raises(ModelFileError) as error:
                 ModelSerialiser.from_dict(file)
             assert "'Elm'" in str(error.value) and field.label in str(error.value)
         else:
             state = snapshot.take(*ModelSerialiser.from_dict(file)[:2])
             assert snapshot.take(*snapshot.restore(state)) == state
+
+
+class Reach(FieldElement):
+    """One field of every kind that applies to one method only."""
+    CATEGORY = ElementCategory.EXPRESSION
+    TABLE = ("method", ("table",))
+    FIELDS = (
+        Field("shares", "Shares", "table", ((1,),), when=TABLE,
+              columns=(Field("share", "Share", "number", 1, low=0),)),
+        Field("method", "Method", "choice", "delay", options=(("delay", "Delay"), ("table", "Table"))),
+        Field("count", "Count", "integer", 2, when=TABLE),
+        Field("weight", "Weight", "number", 0.2, when=TABLE),
+        Field("note", "Note", "text", "", when=TABLE),
+        Field("steady", "Steady", "yes_no", True, when=TABLE),
+        Field("rule", "Rule", "formula", "0", when=TABLE),
+        Field("side", "Side", "choice", "left", options=(("left", "Left"),), when=TABLE),
+    )
+    CONDITIONAL = tuple(field.key for field in FIELDS if field.when)
+
+    def _define_ports(self):
+        self._add_output_port("value", "-", "")
+
+    def compute(self, state, connections_in):
+        state.set(self.id, "value", 0.0)
+
+
+EMPTY_CELLS = [[[None]], [["abc"]], [[]]]     # what a table that is being typed can hold
+
+
+@pytest.mark.parametrize("value", [*EMPTY_CELLS, *ODD_VALUES], ids=lambda value: repr(value)[:20])
+def test_what_passes_the_check_can_be_restored(value, monkeypatch, tmp_path):
+    """Run, save and undo all restore the model, so an unused value must not stop them."""
+    monkeypatch.setitem(ELEMENT_TYPES, "Reach", Reach)
+    reach = Reach("R", **{key: value for key in Reach.CONDITIONAL})
+    assert reach.validate() == [] and reach.summary() == ""
+    graph, settings = ModelGraph(), run_settings(3)
+    graph.add_element(reach)
+
+    state = snapshot.take(graph, settings)
+    restored = snapshot.restore(state)
+    assert snapshot.take(*restored) == state
+    path = tmp_path / "model.hydrosim"
+    ModelSerialiser.save(graph, settings, path)
+    opened = ModelSerialiser.load(path)[0]
+    assert repr(opened.get_element(reach.id).parameters()) == repr(reach.parameters())
+
+    # As soon as the fields apply, each wrong value is named
+    for element in (restored[0].get_element(reach.id), opened.get_element(reach.id)):
+        element.set_parameters({"method": "table"})
+        wrong = [field for field in Reach.FIELDS if field.when and field.problem(value)]
+        messages = [e.message for e in element.validate()]
+        assert len(messages) == len(wrong)
+        assert all(field.label in message for field, message in zip(wrong, messages))
+
+
+@pytest.mark.parametrize("shares", EMPTY_CELLS)
+@pytest.mark.parametrize("method", ["table", "delay", "gone", None, 5, ["table"], {}, "missing"])
+def test_file_where_it_is_unclear_what_applies(method, shares, monkeypatch):
+    """Refused with the name of the element, or opened and then named by the check."""
+    monkeypatch.setitem(ELEMENT_TYPES, "Reach", Reach)
+    data = Reach("R", method=method, shares=shares).to_dict()
+    if method == "missing":     # and so it is "delay"
+        del data["parameters"]["method"]
+    file = ModelSerialiser.to_dict(ModelGraph(), run_settings(3))
+    file["elements"] = [data]
+    if method == "table" or not isinstance(method, str):
+        reason = "Shares, row 1" if method == "table" else "Method must be one of"
+        with pytest.raises(ModelFileError) as error:
+            ModelSerialiser.from_dict(file)
+        assert str(error.value).startswith(f"Could not load element 'R': {reason}")
+    else:
+        graph = ModelSerialiser.from_dict(file)[0]
+        messages = [e.message for e in ModelValidator(graph).validate_all()]
+        assert messages == (["'R': Method must be one of: Delay, Table"] if method == "gone" else [])
 
 
 @pytest.mark.parametrize("key, value, reason", [
