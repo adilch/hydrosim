@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import BaseElementDialog
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.model import editing
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 
 
@@ -145,7 +146,7 @@ class TimeHistoryDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name         = self._name_field.text().strip()
+        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description  = self._desc_field.text().strip()
         self.element.title        = self._title_field.text().strip()
         self.element.y_axis_label = self._ylabel_field.text().strip()

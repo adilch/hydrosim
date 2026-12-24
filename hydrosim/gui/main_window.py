@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.gui.simulation_thread import SimulationThread
+from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.graph import ModelGraph
 
@@ -523,9 +524,10 @@ class MainWindow(QMainWindow):
         self._scene  = HydroScene()
         self._canvas = HydroView(self._scene)
 
-        self._scene.element_moved.connect(self._on_element_moved)
+        self._scene.moves_finished.connect(self._on_moves_finished)
         self._scene.element_double_clicked.connect(self._on_element_double_clicked)
         self._scene.connection_requested.connect(self._on_connection_requested)
+        self._scene.delete_requested.connect(self._on_delete_requested)
         self._canvas.element_dropped.connect(self._on_element_dropped)
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
         return self._canvas
@@ -1009,56 +1011,44 @@ class MainWindow(QMainWindow):
     def _on_zoom_reset(self) -> None:
         if hasattr(self, "_canvas"): self._canvas.zoom_reset()
 
-    # ── Element creation (palette drop / double-click) ────────────────────────
+    # ── Edits ─────────────────────────────────────────────────────────────────
+
+    def _after_edit(self) -> None:
+        """The one call after every change to the model: show it, mark it unsaved."""
+        self._scene.sync(self._graph)
+        self._set_modified(True)
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
-        """Called when user drops a palette item onto the canvas."""
+        """User dropped a palette item: add the element there and open its dialog."""
         element = self._create_element_of_type(type_name, (scene_pos.x(), scene_pos.y()))
         if element is None:
             return
-        self._graph.add_element(element)
-        self._scene.add_element(element, scene_pos)
-        self._set_modified(True)
-        # Open property dialog immediately
+        editing.add(self._graph, element)
+        self._after_edit()
         self._open_property_dialog(element)
 
     def _on_element_double_clicked_palette(self, type_name: str) -> None:
-        """Called when user double-clicks a palette item."""
-        from PyQt6.QtCore import QPointF
-        # Place at centre of current viewport
-        vp_centre = self._canvas.mapToScene(
-            self._canvas.viewport().rect().center()
-        )
-        element = self._create_element_of_type(type_name, (vp_centre.x(), vp_centre.y()))
-        if element is None:
-            return
-        self._graph.add_element(element)
-        self._scene.add_element(element, vp_centre)
-        self._set_modified(True)
-        self._open_property_dialog(element)
+        """User double-clicked a palette item: add it at the centre of the view."""
+        centre = self._canvas.viewport().rect().center()
+        self._on_element_dropped(type_name, self._canvas.mapToScene(centre))
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
-        """Instantiate a default element of the given type name."""
+        """Instantiate a default element of the given type name, with a free name."""
         from hydrosim.model.elements import (
-            Constant, TimeSeries, WaterStore, Expression, TimeHistoryResult,
+            Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
         )
-        # Count existing elements of this type for default naming
-        existing = sum(
-            1 for el in self._graph.elements.values()
-            if el.__class__.__name__ == type_name
-        )
-        n = existing + 1
-        from hydrosim.model.elements.reservoir import Reservoir
-        defaults = {
-            "Constant":          lambda: Constant(name=f"Constant_{n}",      position=position),
-            "TimeSeries":        lambda: TimeSeries(name=f"TimeSeries_{n}",   position=position),
-            "WaterStore":        lambda: WaterStore(name=f"WaterStore_{n}",   position=position),
-            "Reservoir":         lambda: Reservoir(name=f"Reservoir_{n}",     position=position),
-            "Expression":        lambda: Expression(name=f"Expression_{n}",   position=position),
-            "TimeHistoryResult": lambda: TimeHistoryResult(name=f"Result_{n}", position=position),
+        kinds = {
+            "Constant":          (Constant,          "Constant"),
+            "TimeSeries":        (TimeSeries,        "TimeSeries"),
+            "WaterStore":        (WaterStore,        "WaterStore"),
+            "Reservoir":         (Reservoir,         "Reservoir"),
+            "Expression":        (Expression,        "Expression"),
+            "TimeHistoryResult": (TimeHistoryResult, "Result"),
         }
-        factory = defaults.get(type_name)
-        return factory() if factory else None
+        if type_name not in kinds:
+            return None
+        klass, base = kinds[type_name]
+        return klass(name=editing.free_name(self._graph, base), position=position)
 
     def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
         """Open the appropriate property dialog for an element."""
@@ -1084,8 +1074,13 @@ class MainWindow(QMainWindow):
         dlg = klass(element, self._graph, parent=self)
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
-            self._scene.update_element_card(element.id)
-            self._set_modified(True)
+            self._after_edit()
+            if dlg.removed_links:
+                self._warn("Links removed", "\n".join((
+                    "These links used the curve and were removed with it:",
+                    *dlg.removed_links,
+                    "Undo brings them back.",
+                )))
 
     def _on_element_double_clicked(self, element_id: str) -> None:
         """Canvas double-click → open result viewer or property dialog."""
@@ -1101,60 +1096,26 @@ class MainWindow(QMainWindow):
         else:
             self._open_property_dialog(element)
 
-    def _on_element_moved(self, element_id: str, x: float, y: float) -> None:
-        """Keep ModelGraph position in sync when card is dragged."""
-        element = self._graph.elements.get(element_id)
-        if element:
-            element.position = (x, y)
-        self._set_modified(True)
+    def _on_moves_finished(self, moves: dict[str, tuple[float, float]]) -> None:
+        """User let go of the cards that were dragged."""
+        editing.move(self._graph, moves)
+        self._after_edit()
 
     def _on_connection_requested(
         self, from_id: str, from_port: str, to_id: str, to_port: str
     ) -> None:
-        """User completed a drag-connect. Create connection in graph + scene."""
-        from hydrosim.model.base import Connection, PortType
-        from hydrosim.gui.canvas.connection_item import ConnectionItem
-
-        conn = Connection("", from_id, from_port, to_id, to_port)
+        """User completed a drag-connect."""
         try:
-            self._graph.add_connection(conn)
-        except ValueError as exc:
+            editing.link(self._graph, from_id, from_port, to_id, to_port)
+        except editing.EditError as exc:
             self._warn("Cannot Connect", str(exc))
             return
+        self._after_edit()
 
-        # Find port items
-        from_elem_item = self._scene.element_items.get(from_id)
-        to_elem_item   = self._scene.element_items.get(to_id)
-        if not from_elem_item or not to_elem_item:
-            return
-
-        from_port_item = from_elem_item.get_port_item(from_port, PortType.OUTPUT)
-        to_port_item   = to_elem_item.get_port_item(to_port, PortType.INPUT)
-        if not from_port_item or not to_port_item:
-            return
-
-        category = from_elem_item.element.category.value
-        ci = ConnectionItem(conn, from_port_item, to_port_item, category)
-        self._scene.add_connection_item(conn, ci)
-        self._set_modified(True)
-
-        # Only rebuild ports when TimeHistoryResult gained a new series port
-        from hydrosim.model.elements.timehistory import TimeHistoryResult as _THR
-        if isinstance(self._graph.get_element(to_id), _THR):
-            self._scene.update_element_card(to_id)
-            # Re-apply connected state to the new port items
-            to_port_item_new = to_elem_item.get_port_item(conn.to_port_name, PortType.INPUT)
-            if to_port_item_new:
-                to_port_item_new.set_connected(True)
-
-    def _on_connection_delete_requested(self, connection_id: str) -> None:
-        """User pressed Delete on a selected connection arrow."""
-        try:
-            self._graph.remove_connection(connection_id)
-        except KeyError:
-            pass
-        self._scene.remove_connection_item(connection_id)
-        self._set_modified(True)
+    def _on_delete_requested(self, element_ids: list[str], connection_ids: list[str]) -> None:
+        """User pressed Delete or Backspace."""
+        editing.delete(self._graph, element_ids, connection_ids)
+        self._after_edit()
 
     def _set_modified(self, modified: bool) -> None:
         self._modified = modified

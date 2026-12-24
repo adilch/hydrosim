@@ -15,6 +15,7 @@ from hydrosim.gui.styles.theme import (
     FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
     CAT_COLOURS,
 )
+from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
 from hydrosim.engine.parser import ExpressionParser, SAFE_FUNCTIONS
 
@@ -124,6 +125,7 @@ class ExpressionDialog(BaseElementDialog):
 
         self._formula_edit = QTextEdit()
         self._formula_edit.setPlainText(self.element.formula)
+        self._old_formula = self._formula()
         self._formula_edit.setFont(QFont(FONT_MONO, 13))
         self._formula_edit.setMinimumHeight(90)
         self._formula_edit.setMaximumHeight(150)
@@ -193,8 +195,11 @@ class ExpressionDialog(BaseElementDialog):
         cursor.insertText(ref)
         self._formula_edit.setFocus()
 
+    def _formula(self) -> str:
+        return self._formula_edit.toPlainText().strip()
+
     def _run_test(self) -> None:
-        formula = self._formula_edit.toPlainText().strip()
+        formula = self._formula()
         if not formula:
             return
         try:
@@ -224,31 +229,31 @@ class ExpressionDialog(BaseElementDialog):
         else:
             self._show_error(self._name_err, "")
 
-        formula = self._formula_edit.toPlainText().strip() if self._formula_edit else ""
-        syntax_errs = ExpressionParser.validate_syntax(formula)
-        if syntax_errs:
-            msg = "; ".join(syntax_errs[:2])
-            errors.append(msg); self._show_error(self._formula_err, msg)
-        else:
-            # Check references exist
-            refs = ExpressionParser.extract_references(formula)
-            unknown = [
-                r.split(".")[0] for r in refs
-                if self.graph.get_element_by_name(r.split(".")[0]) is None
-            ]
-            if unknown:
-                msg = f"Unknown element(s): {', '.join(unknown)}"
-                errors.append(msg); self._show_error(self._formula_err, msg)
-            else:
-                self._show_error(self._formula_err, "")
+        formula = self._formula()
+        problem = (editing.formula_problem(self.graph, self.element.id, formula)
+                   or self._unknown_elements(formula))
+        self._show_error(self._formula_err, problem)
+        # A formula that is left alone is no reason to refuse the other changes
+        if problem and formula != self._old_formula:
+            errors.append(problem)
         return errors
 
+    def _unknown_elements(self, formula: str) -> str:
+        """Return error string naming what no element is called, or ''."""
+        refs    = ExpressionParser.extract_references(formula)
+        names   = dict.fromkeys(ref.split(".")[0] for ref in refs)
+        unknown = [n for n in names if self.graph.get_element_by_name(n) is None]
+        return f"Unknown element(s): {', '.join(unknown)}" if unknown else ""
+
     def apply_changes(self) -> None:
-        self.element.name         = self._name_field.text().strip()
+        # The formula first, because _validate() checked it under the old name.
+        # Neither can be refused any more, so OK changes everything or nothing.
+        if self._formula() != self._old_formula:
+            editing.set_formula(self.graph, self.element.id, self._formula())
+        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description  = self._desc_field.text().strip()
         self.element.output_units = self._units_field.text().strip() or "-"
-        self.element.set_formula(self._formula_edit.toPlainText().strip())
-        self.element._prepared    = False
+        self.element._define_ports()   # ports repeat the units
 
 
 # ── Minimal flow layout (no Qt5Compat dependency) ─────────────────────────────

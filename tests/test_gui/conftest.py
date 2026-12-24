@@ -18,7 +18,11 @@ from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from hydrosim.gui.canvas.element_item import ElementItem
+from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.main_window import MainWindow
+from hydrosim.model import snapshot
+from hydrosim.model.base import PortType
+from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_model.test_examples import EXAMPLES
 
 
@@ -121,6 +125,44 @@ def open_example(window: MainWindow, name: str) -> Path:
 def item(window: MainWindow, name: str) -> ElementItem:
     """The card on the canvas of the element with this name."""
     return window._scene.element_items[window._graph.get_element_by_name(name).id]
+
+
+def assert_in_step(window: MainWindow) -> None:
+    """
+    To call after every edit. The canvas shows exactly the model, each link drawn
+    between the dots it joins, and the model is the same after save and reopen.
+    """
+    graph, scene = window._graph, window._scene
+
+    def ports(element):
+        return [*element.input_ports.values(), *element.output_ports.values()]
+
+    assert scene.element_items.keys() == graph.elements.keys()
+    for element_id, element in graph.elements.items():
+        card = scene.element_items[element_id]
+        assert card.element is element
+        assert (card.x(), card.y()) == tuple(element.position)
+        assert [dot.port for dot in card._port_items.values()] == ports(element)
+    n_dots = sum(isinstance(shown, PortItem) for shown in scene.items())
+    assert n_dots == sum(len(ports(element)) for element in graph.elements.values())
+
+    assert scene.connection_items.keys() == graph.connections.keys()
+    for link_id, link in graph.connections.items():
+        shown = scene.connection_items[link_id]
+        start = scene.element_items[link.from_element_id].get_port_item(
+            link.from_port_name, PortType.OUTPUT)
+        end = scene.element_items[link.to_element_id].get_port_item(
+            link.to_port_name, PortType.INPUT)
+        assert shown.from_port_item is start and shown.to_port_item is end
+        assert shown._start == start.scene_connection_point()
+        assert shown._end == end.scene_connection_point()
+
+    path = Path.home() / "in_step.hydrosim"
+    ModelSerialiser.save(graph, window._sim_settings, path)
+    reopened, settings, _ = ModelSerialiser.load(path)
+    assert snapshot.take(reopened, settings) == snapshot.take(graph, window._sim_settings)
+    for element_id, element in graph.elements.items():
+        assert ports(reopened.get_element(element_id)) == ports(element)
 
 
 def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> None:

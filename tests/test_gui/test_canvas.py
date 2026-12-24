@@ -43,10 +43,15 @@ def show_chart(window, n_links):
 
 def test_redrawing_leaves_no_stray_dots(window):
     open_example(window, HAWKESBURY)
-    ports = sum(len(e.all_ports) for e in window._graph.elements.values())
-    for eid in window._graph.elements:
-        window._scene.update_element_card(eid)
-    assert dots(window) == ports == 30
+    old = {dot for shown in window._scene.element_items.values()
+           for dot in shown._port_items.values()}
+    ports = [port for element in window._graph.elements.values()
+             for port in element.all_ports.values()]
+    for port in ports:
+        port.units = "new"   # so that every dot is made again
+    window._scene.sync(window._graph)
+    assert dots(window) == len(ports) == len(old) == 30
+    assert not old & set(window._scene.items())
 
 
 def test_sync_shows_exactly_the_model(window):
@@ -93,7 +98,7 @@ def test_sync_shows_the_elements_of_a_restored_model(window):
     before = snapshot.take(window._graph, window._sim_settings)
     old_places = positions(window._graph)
     card = item(window, "SoilMoisture")
-    card.moveBy(70, 300)
+    editing.move(window._graph, {card.element.id: (950.0, 580.0)})
     editing.delete(window._graph, [item(window, "RunoffRate").element.id])
     window._scene.sync(window._graph)
 
@@ -126,7 +131,7 @@ def test_sync_writes_nothing_into_the_model(window):
     assert not reported and not window._modified
 
     item(window, "SoilMoisture").moveBy(5, 0)   # moves are still reported afterwards
-    assert soil.position == (16.0, 22.0)
+    assert reported == [(soil.id, 16.0, 22.0)]
 
 
 # ── Dots ──────────────────────────────────────────────────────────────────────
@@ -205,7 +210,7 @@ def test_a_card_changes_size_only_when_told(window):
 
 
 def test_a_link_without_its_port_is_left_out(window):
-    """What a formula edit in the dialog leaves behind at present."""
+    """No edit in the window leaves one behind, but it must not close the app."""
     show_chart(window, n_links=1)
     runoff = Expression("Runoff", "Rain * 2")
     editing.add(window._graph, runoff)

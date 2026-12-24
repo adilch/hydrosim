@@ -13,6 +13,7 @@ from hydrosim.gui.dialogs import BaseElementDialog
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
+from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir, VOLUME_UNITS, FLOW_UNITS
 
 
@@ -393,7 +394,7 @@ class ReservoirDialog(BaseElementDialog):
     # ── Apply ──────────────────────────────────────────────────────────────────
 
     def apply_changes(self) -> None:
-        self.element.name           = self._name_field.text().strip()
+        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description    = self._desc_field.text().strip()
         self.element.volume_units   = self._vol_units.currentText()
         self.element.flow_units     = self._flow_units.currentText()
@@ -405,4 +406,6 @@ class ReservoirDialog(BaseElementDialog):
         )
         self.element.bathymetry = self._get_bathymetry()
         # Rebuild dynamic ports (level, area) based on new data
+        self.element._define_ports()   # ports repeat the units
         self.element.rebuild_output_ports()
+        self.removed_links = editing.refresh_links(self.graph, self.element.id)

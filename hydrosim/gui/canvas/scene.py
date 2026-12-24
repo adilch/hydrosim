@@ -1,6 +1,6 @@
 """
 HydroScene — QGraphicsScene that owns all ElementItems and ConnectionItems.
-Keeps the ModelGraph in sync with every visual change.
+Shows the ModelGraph and reports what the user does; the window edits the model.
 """
 from __future__ import annotations
 
@@ -19,22 +19,26 @@ from hydrosim.model.graph import ModelGraph
 
 class HydroScene(QGraphicsScene):
     """
-    The infinite canvas.  All model-building happens here.
+    The infinite canvas.  sync() draws the model on it.
 
     Signals
     -------
     element_added(element_id)
     element_removed(element_id)
-    element_moved(element_id, x, y)
+    element_moved(element_id, x, y)       at every step of a drag; not an edit yet
+    moves_finished({element_id: (x, y)})  once, when the mouse is released after it
     element_double_clicked(element_id)
     connection_requested(from_id, from_port, to_id, to_port)
+    delete_requested(element_ids, connection_ids)
     """
 
     element_added          = pyqtSignal(str)
     element_removed        = pyqtSignal(str)
     element_moved          = pyqtSignal(str, float, float)
+    moves_finished         = pyqtSignal(object)
     element_double_clicked = pyqtSignal(str)
     connection_requested   = pyqtSignal(str, str, str, str)
+    delete_requested       = pyqtSignal(list, list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -158,13 +162,6 @@ class HydroScene(QGraphicsScene):
         self.removeItem(item)
         self.element_removed.emit(element_id)
 
-    def update_element_card(self, element_id: str) -> None:
-        """Repaint one element card (called after property dialog OK)."""
-        item = self.element_items.get(element_id)
-        if item:
-            item.refresh_ports()
-            item.refresh()
-
     # ── Connection management ─────────────────────────────────────────────────
 
     def add_connection_item(
@@ -185,24 +182,6 @@ class HydroScene(QGraphicsScene):
             pi = to_item.get_port_item(connection.to_port_name, PortType.INPUT)
             if pi:
                 pi.set_connected(True)
-
-    def remove_connection_item(self, connection_id: str) -> None:
-        ci = self.connection_items.pop(connection_id, None)
-        if not ci:
-            return
-        conn = ci.connection
-        # Un-mark ports
-        from_item = self.element_items.get(conn.from_element_id)
-        to_item   = self.element_items.get(conn.to_element_id)
-        if from_item:
-            pi = from_item.get_port_item(conn.from_port_name, PortType.OUTPUT)
-            if pi:
-                pi.set_connected(False)
-        if to_item:
-            pi = to_item.get_port_item(conn.to_port_name, PortType.INPUT)
-            if pi:
-                pi.set_connected(False)
-        self.removeItem(ci)
 
     def _update_connections_for(self, element_id: str) -> None:
         """Refresh all ConnectionItems attached to the given element (on move)."""
@@ -273,16 +252,30 @@ class HydroScene(QGraphicsScene):
                     )
             return
         super().mouseReleaseEvent(event)
+        if not event.buttons() & Qt.MouseButton.LeftButton:
+            self._report_moves()
+
+    def _report_moves(self) -> None:
+        """Tell where cards were dragged to. The model still has their old places."""
+        places = {eid: (item.x(), item.y()) for eid, item in self.element_items.items()}
+        moves  = {eid: place for eid, place in places.items()
+                  if place != tuple(self.element_items[eid].element.position)}
+        if moves:
+            self.moves_finished.emit(moves)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self._dragging:
             self._cancel_drag()
             event.accept()
             return
-        if event.key() == Qt.Key.Key_Delete:
-            self._delete_selected_items()
-            event.accept()
-            return
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            selected = self.selectedItems()
+            elements = [i.element.id for i in selected if isinstance(i, ElementItem)]
+            links    = [i.connection.id for i in selected if isinstance(i, ConnectionItem)]
+            if elements or links:
+                self.delete_requested.emit(elements, links)
+                event.accept()
+                return
         super().keyPressEvent(event)
 
     def _cancel_drag(self) -> None:
@@ -310,32 +303,6 @@ class HydroScene(QGraphicsScene):
             if isinstance(item, PortItem) and item.port.port_type == PortType.INPUT:
                 return item
         return None
-
-    def _delete_selected_items(self) -> None:
-        """Delete selected ConnectionItems; ElementItem deletion is in HydroView."""
-        from hydrosim.gui.canvas.connection_item import ConnectionItem
-        for item in list(self.selectedItems()):
-            if isinstance(item, ConnectionItem):
-                self.connection_removed_requested(item.connection.id)
-
-    def connection_removed_requested(self, connection_id: str) -> None:
-        """
-        Called when the user deletes a connection (via Delete key or context menu).
-        Emits a signal so MainWindow can update the ModelGraph.
-        This is a direct call for now; wired to a signal in Phase 11.
-        """
-        # Delegate upward — find the MainWindow via the view
-        views = self.views()
-        if views:
-            view = views[0]
-            parent = view.parent()
-            while parent:
-                if hasattr(parent, "_on_connection_delete_requested"):
-                    parent._on_connection_delete_requested(connection_id)
-                    return
-                parent = parent.parent() if hasattr(parent, "parent") else None
-        # Fallback: just remove from scene
-        self.remove_connection_item(connection_id)
 
     # ── Results highlighting ──────────────────────────────────────────────────
 

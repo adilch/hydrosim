@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.model import editing
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements.timeseries import TimeSeries
 
@@ -191,10 +192,11 @@ class TimeSeriesDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name          = self._name_field.text().strip()
+        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description   = self._desc_field.text().strip()
         self.element.units         = self._units_field.text().strip() or "-"
         self.element.data_type     = self._dtype_combo.currentData()
         self.element.interpolation = self._interp_combo.currentData()
         self.element.data          = self._get_data()
         self.element._prepared     = False   # force rebuild on next simulate
+        self.element._define_ports()   # ports repeat the units

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.model import editing
 from hydrosim.model.elements.waterstore import WaterStore
 
 
@@ -203,7 +204,7 @@ class WaterStoreDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name            = self._name_field.text().strip()
+        editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description     = self._desc_field.text().strip()
         self.element.units           = self._units_field.text().strip() or "m3"
         self.element.initial_storage = self._initial_spin.value()
@@ -212,3 +213,4 @@ class WaterStoreDialog(BaseElementDialog):
             None if self._unbounded_cb.isChecked()
             else self._upper_spin.value()
         )
+        self.element._define_ports()   # ports repeat the units

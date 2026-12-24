@@ -1,0 +1,593 @@
+"""Edits in the window: what the canvas shows, the model and the saved file agree."""
+import pytest
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+from hydrosim.model import editing, snapshot
+from hydrosim.model.base import PortType
+from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
+from hydrosim.model.serialiser import ModelSerialiser
+from hydrosim.model.validator import ModelValidator
+from tests.test_gui.conftest import assert_in_step, in_dialog, item, open_example
+
+HAWKESBURY = "Hawkesbury_Water_Balance_2020"
+BLUE_MOUNTAINS = "BlueMountains_Reservoir_2020"
+LEFT = Qt.MouseButton.LeftButton
+
+
+def element(window, name):
+    return window._graph.get_element_by_name(name)
+
+
+def state(window):
+    return snapshot.take(window._graph, window._sim_settings)
+
+
+def link_between(window, source, target):
+    """The first link on the canvas between two elements, given their names."""
+    ends = element(window, source).id, element(window, target).id
+    return next(
+        shown for shown in window._scene.connection_items.values()
+        if (shown.connection.from_element_id, shown.connection.to_element_id) == ends)
+
+
+def sources(window, name):
+    """{input: "Element.output"} for the linked inputs of an element."""
+    graph = window._graph
+    return {link.to_port_name:
+            f"{graph.get_element(link.from_element_id).name}.{link.from_port_name}"
+            for link in graph.get_connections_to(element(window, name).id)}
+
+
+def press(window, qtbot, key):
+    qtbot.keyClick(window._canvas, key)
+
+
+def place(window, shown, x=100.0, y=20.0):
+    """Where a point of a card or a dot is in the view, for the mouse."""
+    return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
+
+
+def edit(window, name, change):
+    """Open the dialog of an element, call change(dialog) and click OK."""
+    def act(dialog):
+        change(dialog)
+        assert dialog._ok_btn.isEnabled(), dialog._errors
+        dialog._ok_btn.click()
+
+    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
+
+
+# ── Deleting ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
+def test_delete_key_removes_from_model_and_file(window, qtbot, boxes, key):
+    path = open_example(window, HAWKESBURY)
+    item(window, "SoilMoisture_Plot").setSelected(True)
+    press(window, qtbot, key)
+
+    assert element(window, "SoilMoisture_Plot") is None
+    assert len(window._scene.element_items) == 10
+    assert len(window._graph.connections) == 12
+    assert window._modified
+    assert_in_step(window)
+
+    window._on_save()
+    saved, _, _ = ModelSerialiser.load(path)
+    assert saved.element_count == 10
+    assert saved.get_element_by_name("SoilMoisture_Plot") is None
+    assert boxes.shown == []
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
+def test_delete_key_removes_a_link(window, qtbot, key):
+    open_example(window, HAWKESBURY)
+    assert len(window._graph.connections) == 14
+    link = link_between(window, "SoilMoisture", "SoilMoisture_Plot")
+    link.setSelected(True)
+    press(window, qtbot, key)
+
+    assert link.connection.id not in window._graph.connections
+    assert len(window._graph.connections) == len(window._scene.connection_items) == 13
+    assert window._graph.element_count == 11
+    assert sources(window, "SoilMoisture_Plot") == {"series_1": "SoilMoisture.overflow"}
+    assert_in_step(window)
+
+
+def test_delete_elements_and_links_together(window, qtbot):
+    open_example(window, HAWKESBURY)
+    item(window, "RunoffRate").setSelected(True)
+    item(window, "PET").setSelected(True)
+    link_between(window, "Daily_Rainfall", "RunoffRate").setSelected(True)   # goes twice
+    link_between(window, "GW_Baseflow", "ShallowGroundwater").setSelected(True)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    assert window._graph.element_count == 9
+    assert len(window._graph.connections) == 14 - 3 - 1 - 1
+    assert_in_step(window)
+
+
+def test_delete_key_without_a_selection_does_nothing(window, qtbot):
+    open_example(window, HAWKESBURY)
+    before, sent = state(window), []
+    window._scene.delete_requested.connect(lambda *ids: sent.append(ids))
+    press(window, qtbot, Qt.Key.Key_Delete)
+    press(window, qtbot, Qt.Key.Key_Backspace)
+    assert state(window) == before
+    assert not sent and not window._modified
+
+
+# ── Moving ────────────────────────────────────────────────────────────────────
+
+def drag(window, qtbot, card, *steps):
+    """Drag a card with the mouse, by these distances from where it was taken."""
+    viewport, start = window._canvas.viewport(), place(window, card)
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    for step in steps:
+        qtbot.mouseMove(viewport, start + QPoint(step, step))
+    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(steps[-1], steps[-1]))
+
+
+@pytest.fixture
+def moves(window):
+    """What the scene reports as finished moves."""
+    reported = []
+    window._scene.moves_finished.connect(reported.append)
+    return reported
+
+
+def test_drag_is_reported_once(window, qtbot, moves):
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    card, soil = item(window, "SoilMoisture"), element(window, "SoilMoisture")
+    old = soil.position
+    during = []
+    window._scene.element_moved.connect(lambda *_: during.append(soil.position))
+    drag(window, qtbot, card, 10, 25, 40)
+
+    assert len(during) == 3 and set(during) == {old}   # no edit before the release
+    assert moves == [{soil.id: soil.position}]
+    assert soil.position == (card.x(), card.y())
+    assert soil.position[0] > old[0] and soil.position[1] > old[1]
+    assert window._modified
+    assert_in_step(window)
+
+
+def test_cards_dragged_together_are_one_move(window, qtbot, moves):
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    names = "SoilMoisture", "RunoffRate"
+    for name in names:
+        item(window, name).setSelected(True)
+    drag(window, qtbot, item(window, "RunoffRate"), 10, 30)
+    assert moves == [{element(window, n).id: element(window, n).position for n in names}]
+    assert all(item(window, name).isSelected() for name in names)
+    assert_in_step(window)
+
+
+def test_a_click_is_no_move(window, qtbot, moves):
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    qtbot.mouseClick(window._canvas.viewport(), LEFT, pos=place(window, item(window, "PET")))
+    assert item(window, "PET").isSelected()
+    assert not moves and not window._modified
+
+
+def test_middle_button_during_a_drag(window, qtbot, moves):
+    """The view keeps one release for itself, but the move must not get lost."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    viewport, middle = window._canvas.viewport(), Qt.MouseButton.MiddleButton
+    start = place(window, item(window, "PET"))
+    end = start + QPoint(20, 20)
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    qtbot.mouseMove(viewport, end)
+    qtbot.mousePress(viewport, middle, pos=end)
+    qtbot.mouseRelease(viewport, LEFT, pos=end)
+    qtbot.mouseRelease(viewport, middle, pos=end)
+    assert len(moves) == 1
+    assert_in_step(window)
+
+
+def test_right_button_during_a_drag(window, qtbot, moves):
+    """Its release does not end the drag: the left button is still down."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    viewport, right = window._canvas.viewport(), Qt.MouseButton.RightButton
+    start = place(window, item(window, "PET"))
+    half, end = start + QPoint(20, 20), start + QPoint(40, 40)
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    qtbot.mouseMove(viewport, half)
+    for kind, buttons in ((QEvent.Type.MouseButtonPress, LEFT | right),
+                          (QEvent.Type.MouseButtonRelease, LEFT)):
+        # Made by hand, because QTest does not say which buttons are still down
+        QApplication.sendEvent(viewport, QMouseEvent(
+            kind, QPointF(half), QPointF(viewport.mapToGlobal(half)), right, buttons,
+            Qt.KeyboardModifier.NoModifier))
+    assert not moves
+    qtbot.mouseMove(viewport, end)
+    qtbot.mouseRelease(viewport, LEFT, pos=end)
+    assert len(moves) == 1
+    assert_in_step(window)
+
+
+def test_delete_during_a_drag(window, qtbot, moves):
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    viewport, start = window._canvas.viewport(), place(window, item(window, "PET"))
+    qtbot.mousePress(viewport, LEFT, pos=start)
+    qtbot.mouseMove(viewport, start + QPoint(20, 20))
+    press(window, qtbot, Qt.Key.Key_Delete)
+    qtbot.mouseMove(viewport, start + QPoint(40, 40))
+    qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(40, 40))
+    assert element(window, "PET") is None and not moves
+    assert_in_step(window)
+
+
+# ── Adding ────────────────────────────────────────────────────────────────────
+
+def test_new_elements_get_free_names(window, qtbot):
+    def add():
+        known = set(window._graph.elements)
+        in_dialog(lambda: window._palette.element_requested.emit("Constant"),
+                  lambda dialog: dialog._ok_btn.click())
+        assert_in_step(window)
+        new, = set(window._graph.elements) - known
+        return new
+
+    first, second = add(), add()
+    window._scene.element_items[first].setSelected(True)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    third = add()
+    names = {window._graph.get_element(i).name for i in (second, third)}
+    assert len(names) == 2
+    assert window._graph.element_count == 2
+
+
+@pytest.mark.parametrize("kind, name", [
+    ("Constant", "Constant_1"), ("TimeSeries", "TimeSeries_1"),
+    ("WaterStore", "WaterStore_1"), ("Reservoir", "Reservoir_1"),
+    ("Expression", "Expression_1"), ("TimeHistoryResult", "Result_1"),
+])
+def test_drop_from_the_list(window, kind, name):
+    in_dialog(lambda: window._canvas.element_dropped.emit(kind, QPointF(120.0, -40.0)),
+              lambda dialog: dialog.reject())
+    assert element(window, name).position == (120.0, -40.0)
+    assert window._modified
+    assert_in_step(window)
+
+
+# ── Linking ───────────────────────────────────────────────────────────────────
+
+def draw_link(window, qtbot, source, output, target, input_name):
+    window._canvas.zoom_to_fit()
+    viewport = window._canvas.viewport()
+    start = item(window, source).get_port_item(output, PortType.OUTPUT)
+    end = item(window, target).get_port_item(input_name, PortType.INPUT)
+    qtbot.mousePress(viewport, LEFT, pos=place(window, start, 0, 0))
+    qtbot.mouseMove(viewport, place(window, end, 0, 0))
+    qtbot.mouseRelease(viewport, LEFT, pos=place(window, end, 0, 0))
+
+
+def show(window, *elements):
+    for new in elements:
+        editing.add(window._graph, new)
+    window._scene.sync(window._graph)
+
+
+def test_drawing_links(window, qtbot, moves):
+    show(window, WaterStore("S"), TimeHistoryResult("Chart", position=(400.0, 0.0)))
+    draw_link(window, qtbot, "S", "storage", "Chart", "series_1")
+    assert_in_step(window)
+    draw_link(window, qtbot, "S", "overflow", "Chart", "series_2")
+    assert_in_step(window)
+    assert sources(window, "Chart") == {"series_1": "S.storage", "series_2": "S.overflow"}
+    assert window._modified and not moves
+
+
+def test_a_link_that_is_refused(window, qtbot, boxes):
+    show(window, Constant("Rain"), Expression("A", "Rain", position=(300.0, 0.0)),
+         Expression("B", "A * Gone", position=(600.0, 0.0)))
+    editing.set_formula(window._graph, element(window, "A").id, "Rain * Missing")
+    window._scene.sync(window._graph)
+    before = state(window)
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    draw_link(window, qtbot, "B", "value", "A", "Missing")
+    (title, text), = boxes.shown
+    assert title == "Cannot Connect" and "'B'" in text and "'A'" in text
+    assert state(window) == before and not window._modified
+    assert_in_step(window)
+
+
+# ── Dialogs ───────────────────────────────────────────────────────────────────
+
+def test_rename_in_the_dialog(window):
+    open_example(window, HAWKESBURY)
+    edit(window, "RunoffCoeff", lambda dialog: dialog._name_field.setText("RunoffC"))
+    assert element(window, "RunoffRate").formula == "Daily_Rainfall * RunoffC"
+    assert not ModelValidator(window._graph).validate_all()
+    assert len(window._graph.connections) == 14
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("example, name", [
+    (HAWKESBURY, "RunoffCoeff"), (HAWKESBURY, "Daily_Rainfall"), (HAWKESBURY, "RunoffRate"),
+    (HAWKESBURY, "SoilMoisture"), (HAWKESBURY, "SoilMoisture_Plot"),
+    (BLUE_MOUNTAINS, "BlueReservoir"),
+])
+def test_every_dialog_renames(window, example, name):
+    open_example(window, example)
+    outputs = list(element(window, name).output_ports)   # a chart has none
+    if outputs:
+        show(window, Expression("User", f"{name}.{outputs[0]} * 2"))
+    links = set(window._graph.connections)
+
+    def change(dialog):
+        dialog._name_field.setText("  NewName ")
+        dialog._desc_field.setText("As measured")
+
+    edit(window, name, change)
+    assert element(window, name) is None
+    assert element(window, "NewName").description == "As measured"
+    if outputs:
+        assert element(window, "User").formula == f"NewName.{outputs[0]} * 2"
+    assert set(window._graph.connections) == links
+    assert not ModelValidator(window._graph).validate_all()
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("name, problem", [
+    ("", "Name is required"), ("2nd", "must start with a letter"),
+    ("pet", "already used"), ("max", "its own meaning in formulas"),
+])
+def test_a_bad_name_disables_ok(window, name, problem):
+    open_example(window, HAWKESBURY)
+    before = state(window)
+
+    def act(dialog):
+        dialog._units_field.setText("mm")
+        dialog._name_field.setText(name)
+        assert problem in dialog._name_err.text()
+        assert not dialog._ok_btn.isEnabled()
+        dialog._on_ok()   # as if the button were enabled
+        assert dialog.isVisible()
+
+    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffCoeff")), act)
+    assert state(window) == before
+
+
+@pytest.mark.parametrize("example, name, field, units", [
+    (HAWKESBURY, "RunoffCoeff", "_units_field", "%"),
+    (HAWKESBURY, "Daily_Rainfall", "_units_field", "inch"),
+    (HAWKESBURY, "RunoffRate", "_units_field", "inch"),
+    (HAWKESBURY, "SoilMoisture", "_units_field", "ML"),
+    (BLUE_MOUNTAINS, "BlueReservoir", "_vol_units", "GL"),
+    (BLUE_MOUNTAINS, "BlueReservoir", "_flow_units", "cfs"),
+])
+def test_dots_show_new_units(window, example, name, field, units):
+    """As they do when the file is opened again."""
+    open_example(window, example)
+
+    def change(dialog):
+        widget = getattr(dialog, field)
+        (widget.setText if field == "_units_field" else widget.setCurrentText)(units)
+
+    edit(window, name, change)
+    assert any(units in dot.toolTip() for dot in item(window, name)._port_items.values())
+    assert_in_step(window)
+
+
+# ── The formula dialog ────────────────────────────────────────────────────────
+
+def test_formula_in_the_dialog(window, boxes):
+    path = open_example(window, HAWKESBURY)
+    edit(window, "RunoffRate",
+         lambda dialog: dialog._formula_edit.setPlainText(" Daily_Rainfall * 0.25\n"))
+    assert element(window, "RunoffRate").formula == "Daily_Rainfall * 0.25"
+    assert_in_step(window)
+
+    window._on_save()
+    window._load_file(path)
+    assert (window._graph.element_count, len(window._graph.connections)) == (11, 13)
+    assert boxes.shown == []
+
+
+def test_formula_links_new_inputs(window):
+    open_example(window, HAWKESBURY)
+    edit(window, "RunoffRate",
+         lambda dialog: dialog._formula_edit.setPlainText("PET + SoilMoisture.overflow"))
+    assert sources(window, "RunoffRate") == {
+        "PET": "PET.value", "SoilMoisture.overflow": "SoilMoisture.overflow"}
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("formula, name", [
+    ("NetSoilInflow * 2", "RunoffRate"),
+    ("NetSoilInflow * 2", "Runoff"),      # a good new name does not help
+    ("RunoffRate * 2", "RunoffRate"),
+    ("Daily_Rainfall *", "RunoffRate"),
+    ("", "RunoffRate"),
+])
+def test_formula_that_loops(window, formula, name):
+    """Nothing of a refused change reaches the model, the other fields included."""
+    open_example(window, HAWKESBURY)
+    before, runoff = state(window), element(window, "RunoffRate")
+    problem = editing.formula_problem(window._graph, runoff.id, formula)
+    assert problem
+
+    def act(dialog):
+        dialog._name_field.setText(name)
+        dialog._desc_field.setText("New")
+        dialog._units_field.setText("inch")
+        dialog._formula_edit.setPlainText(formula)
+        assert dialog._formula_err.text() == problem
+        assert not dialog._formula_err.isHidden()
+        assert not dialog._ok_btn.isEnabled()
+        dialog._on_ok()   # as if the button were enabled
+        assert dialog.isVisible()
+
+    in_dialog(lambda: window._open_property_dialog(runoff), act)
+    assert state(window) == before
+    assert_in_step(window)
+
+
+def test_a_formula_cannot_use_its_own_new_name(window):
+    open_example(window, HAWKESBURY)
+    before = state(window)
+
+    def act(dialog):
+        dialog._name_field.setText("Runoff")
+        dialog._formula_edit.setPlainText("Runoff * 2")
+        assert not dialog._ok_btn.isEnabled()
+
+    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
+    assert state(window) == before
+
+
+def test_new_name_and_new_formula_together(window):
+    open_example(window, HAWKESBURY)
+
+    def change(dialog):
+        dialog._name_field.setText("Runoff")
+        dialog._formula_edit.setPlainText("PET * RunoffCoeff")
+
+    edit(window, "RunoffRate", change)
+    assert sources(window, "Runoff") == {"PET": "PET.value", "RunoffCoeff": "RunoffCoeff.value"}
+    assert element(window, "NetSoilInflow").formula == "Daily_Rainfall - Runoff - ActualET"
+    assert not ModelValidator(window._graph).validate_all()
+    assert_in_step(window)
+
+
+def test_new_name_that_another_formula_waits_for(window):
+    """
+    C already uses B, which nobody has. The formula is fine as long as A is not
+    called B, so OK must not stop halfway: both changes reach the model.
+    """
+    show(window, Constant("Rain"), Expression("A", "Rain"), Expression("C", "B * 2"))
+    a = element(window, "A")
+
+    def change(dialog):
+        dialog._name_field.setText("B")
+        dialog._formula_edit.setPlainText("C + Rain")
+
+    edit(window, "A", change)
+    assert (a.name, a.formula) == ("B", "C + Rain")
+    assert_in_step(window)
+
+
+def test_an_unchanged_formula_blocks_nothing(window):
+    """
+    A uses B, which nobody had. Then C, which is calculated from A, is renamed to
+    B: now the formula of A is one that could not be typed in.
+    """
+    show(window, Constant("Rain"), Expression("A", "Rain + B"), Expression("C", "A * 2"))
+    editing.rename(window._graph, element(window, "C").id, "B")
+    window._scene.sync(window._graph)
+    a, links = element(window, "A"), set(window._graph.connections)
+    problem = editing.formula_problem(window._graph, a.id, a.formula)
+    assert problem
+
+    def change(dialog):
+        assert dialog._formula_err.text() == problem   # shown, but no obstacle
+        dialog._name_field.setText("Sum")
+        dialog._desc_field.setText("Both")
+        dialog._units_field.setText("mm")
+
+    edit(window, "A", change)
+    assert (a.name, a.description, a.output_units) == ("Sum", "Both", "mm")
+    assert a.formula == "Rain + B" and element(window, "B").formula == "Sum * 2"
+    assert set(window._graph.connections) == links
+    assert_in_step(window)
+
+
+def test_a_formula_with_a_deleted_input_keeps_its_text(window, qtbot):
+    open_example(window, HAWKESBURY)
+    item(window, "PET").setSelected(True)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    edit(window, "ActualET", lambda dialog: dialog._desc_field.setText("To do"))
+    assert element(window, "ActualET").formula == "min(PET, Daily_Rainfall * 0.7)"
+    assert element(window, "ActualET").description == "To do"
+    assert_in_step(window)
+
+
+# ── The reservoir's curve ─────────────────────────────────────────────────────
+
+def test_clearing_the_curve_in_the_dialog(window, boxes):
+    path = open_example(window, BLUE_MOUNTAINS)
+    curve = element(window, "BlueReservoir").bathymetry
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    edit(window, "BlueReservoir", lambda dialog: dialog._clear_all())
+
+    (title, text), = boxes.shown
+    assert title == "Links removed"
+    first, *links, last = text.splitlines()
+    assert first == "These links used the curve and were removed with it:"
+    assert sorted(links) == ["BlueReservoir.area → EvapLoss", "BlueReservoir.level → Level_Plot"]
+    assert last == "Undo brings them back."
+    assert len(window._graph.connections) == 10
+    assert_in_step(window)
+
+    window._on_save()
+    window._load_file(path)
+    assert (window._graph.element_count, len(window._graph.connections)) == (10, 10)
+    assert len(boxes.shown) == 1
+
+    # With the curve back, the formula finds its input again
+    def restore(dialog):
+        for row in curve:
+            dialog._add_table_row(*row)
+
+    edit(window, "BlueReservoir", restore)
+    assert sources(window, "EvapLoss")["BlueReservoir.area"] == "BlueReservoir.area"
+    assert len(boxes.shown) == 1
+    assert_in_step(window)
+
+
+def test_links_that_stay_give_no_message(window, boxes):
+    open_example(window, BLUE_MOUNTAINS)
+    edit(window, "BlueReservoir", lambda dialog: dialog._initial_volume_spin.stepUp())
+    assert len(window._graph.connections) == 12
+    assert boxes.shown == []
+    assert_in_step(window)
+
+
+# ── Elements that are gone ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("example, name", [
+    (HAWKESBURY, "RunoffCoeff"), (HAWKESBURY, "Daily_Rainfall"), (HAWKESBURY, "RunoffRate"),
+    (HAWKESBURY, "SoilMoisture"), (HAWKESBURY, "SoilMoisture_Plot"),
+    (BLUE_MOUNTAINS, "BlueReservoir"),
+])
+def test_element_deleted_while_its_dialog_is_open(window, qtbot, example, name):
+    open_example(window, example)
+    window._canvas.zoom_to_fit()
+    gone, after = element(window, name).id, []
+
+    def act(dialog):
+        editing.delete(window._graph, [gone])
+        window._scene.sync(window._graph)
+        after.append(state(window))
+        dialog._name_field.setText("Other")
+        dialog._ok_btn.click()
+        assert not dialog.isVisible()
+
+    in_dialog(
+        lambda: qtbot.mouseDClick(
+            window._canvas.viewport(), LEFT, pos=place(window, item(window, name))),
+        act)
+    assert after == [state(window)]
+    assert_in_step(window)
+
+
+def test_signals_about_elements_that_are_gone(window, boxes):
+    show(window, Constant("Rain"), TimeHistoryResult("Chart"))
+    rain, chart = element(window, "Rain").id, element(window, "Chart").id
+    editing.delete(window._graph, [rain])
+    window._scene.sync(window._graph)
+    window._scene.element_double_clicked.emit(rain)
+    window._scene.moves_finished.emit({rain: (1.0, 2.0)})
+    window._scene.delete_requested.emit([rain], ["no such link"])
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    window._scene.connection_requested.emit(rain, "value", chart, "series_1")
+    assert [title for title, _ in boxes.shown] == ["Cannot Connect"]
+    assert_in_step(window)

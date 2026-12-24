@@ -114,10 +114,6 @@ class HydroView(QGraphicsView):
             self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
             event.accept()
             return
-        if event.key() == Qt.Key.Key_Delete:
-            self._delete_selected()
-            event.accept()
-            return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event) -> None:
@@ -162,32 +158,6 @@ class HydroView(QGraphicsView):
             event.accept()
             return
         super().mouseReleaseEvent(event)
-
-    # ── Delete ────────────────────────────────────────────────────────────────
-
-    def _delete_selected(self) -> None:
-        """Ask scene to remove selected element items."""
-        scene = self.scene()
-        if not isinstance(scene, HydroScene):
-            return
-        selected = [
-            item for item in scene.selectedItems()
-            if item.__class__.__name__ == "ElementItem"
-        ]
-        if not selected:
-            return
-        from PyQt6.QtWidgets import QMessageBox
-        names = ", ".join(f"'{i.element.name}'" for i in selected)
-        reply = QMessageBox.question(
-            self,
-            "Delete Elements",
-            f"Delete {names} and their connections?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            for item in selected:
-                scene.remove_element(item.element.id)
 
     # ── Drag-drop from palette ─────────────────────────────────────────────────
 

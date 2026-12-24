@@ -3,8 +3,6 @@ Base dialog class shared by all element property dialogs.
 """
 from __future__ import annotations
 
-import re
-
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter
 from PyQt6.QtWidgets import (
@@ -16,10 +14,8 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, DIALOG_ICON_BG, FONT_MONO, FONT_UI,
     PANEL_BG, SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
+from hydrosim.model import editing
 from hydrosim.model.base import ElementBase
-
-# Valid element name: alphanumeric + underscore, starts with letter/underscore
-_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 COMMON_UNITS = ["-", "m3", "m3/s", "mm", "mm/day", "m", "km2",
                 "ML", "ML/day", "m2", "s/m^(1/3)", "°C", "kPa"]
@@ -47,8 +43,11 @@ class BaseElementDialog(QDialog):
 
     Subclasses must implement:
         _build_body() -> QWidget
-        apply_changes() -> None
+        apply_changes() -> None    (all of the changes: _validate() found no errors)
         _validate() -> list[str]   (return error strings; empty = valid)
+
+    After OK, removed_links names the links that the change took with it, as
+    "BlueReservoir.area → EvapLoss".
     """
 
     def __init__(
@@ -62,6 +61,7 @@ class BaseElementDialog(QDialog):
         self.element   = element
         self.graph     = graph
         self._errors:  list[str] = []
+        self.removed_links: list[str] = []
 
         self.setModal(True)
         self.setMinimumWidth(min_width)
@@ -183,6 +183,8 @@ class BaseElementDialog(QDialog):
 
     def _run_validation(self) -> None:
         """Run all validators; update OK button and any inline error labels."""
+        if self._is_gone():
+            return
         self._errors = self._validate()
         self._ok_btn.setEnabled(len(self._errors) == 0)
 
@@ -192,19 +194,18 @@ class BaseElementDialog(QDialog):
 
     def _validate_name(self, name: str) -> str:
         """Return error string or '' if valid."""
-        if not name.strip():
-            return "Name is required"
-        if not _NAME_RE.match(name):
-            return "Name must start with a letter/underscore and contain only letters, digits, underscores"
-        # Uniqueness check (skip current element)
-        existing = self.graph.get_element_by_name(name)
-        if existing and existing.id != self.element.id:
-            return f"Name '{name}' is already used by another element"
-        return ""
+        return editing.name_problem(self.graph, name, self.element.id)
 
     # ── OK handler ────────────────────────────────────────────────────────────
 
+    def _is_gone(self) -> bool:
+        """True if the element was deleted while the dialog was open."""
+        return self.element.id not in self.graph.elements
+
     def _on_ok(self) -> None:
+        if self._is_gone():
+            self.reject()
+            return
         self._run_validation()
         if self._errors:
             return

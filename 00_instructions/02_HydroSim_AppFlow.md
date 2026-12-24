@@ -511,8 +511,8 @@ Connections are what make HydroSim a simulation tool rather than a collection of
 
 **Delete a connection:**
 - Select the connection arrow
-- Press Delete key
-- Or right-click → Delete Connection
+- Press Delete or Backspace
+- There is no confirmation question; undo brings the connection back
 
 ### 6.4 Reconnecting a Port
 
@@ -797,9 +797,9 @@ This prevents the user from forgetting that the displayed results are stale.
 
 **Delete an element:**
 1. Click to select
-2. Press Delete
-3. Confirm: `"Delete 'RunoffRate' and its connections? [Cancel] [Delete]"`
-4. Element and all its connections are removed
+2. Press Delete or Backspace
+3. Element and all its connections are removed, without a confirmation question
+4. Undo brings them back
 5. Re-run if needed
 
 **Modify a connection:**
@@ -1165,7 +1165,7 @@ User selects correct columns and imports successfully.
 | Stop | Escape (during run) |
 | **Canvas** | |
 | Select All | Ctrl+A |
-| Delete Selected | Delete |
+| Delete Selected | Delete or Backspace |
 | Zoom In | Ctrl+= |
 | Zoom Out | Ctrl+- |
 | Zoom to Fit | Ctrl+Shift+F |
