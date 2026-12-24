@@ -76,6 +76,12 @@ QPushButton[primary="true"]:disabled {
     color: #7AAFD4;
 }
 
+/* For narrow places. Leave the height to the button, or its text may be cut off. */
+QPushButton[compact="true"] {
+    font-size: 12px;
+    padding: 3px 12px;
+}
+
 QPushButton[danger="true"] {
     color: #E53935;
     background: #FFF6F6;
@@ -138,6 +144,10 @@ QComboBox {
     font-size: 13px;
     background: #FFFFFF;
     color: #1A1A2E;
+}
+QComboBox[compact="true"] {
+    font-size: 12px;
+    padding: 3px 8px;
 }
 QComboBox:focus {
     border-color: #2E86C1;

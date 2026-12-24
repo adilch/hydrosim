@@ -147,8 +147,7 @@ class _SeriesRow(QWidget):
         self._axis_combo.addItem("L", "left")
         self._axis_combo.addItem("R", "right")
         self._axis_combo.setCurrentIndex(0 if config.axis == "left" else 1)
-        self._axis_combo.setFixedSize(40, 24)
-        self._axis_combo.setFont(QFont(FONT_UI, 10))
+        self._axis_combo.setProperty("compact", True)
         self._axis_combo.setToolTip("Left axis / Right axis")
         self._axis_combo.currentIndexChanged.connect(self._on_axis_change)
         lay.addWidget(self._axis_combo)
@@ -519,8 +518,7 @@ class DataTableWidget(QWidget):
 
         # Copy to clipboard button
         copy_btn = QPushButton("Copy")
-        copy_btn.setFixedSize(52, 24)
-        copy_btn.setFont(QFont(FONT_UI, 10))
+        copy_btn.setProperty("compact", True)
         copy_btn.setToolTip("Copy visible data to clipboard")
         copy_btn.setStyleSheet(
             f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 5px; "
@@ -724,9 +722,8 @@ class ResultTab(QWidget):
         b1_lay.addWidget(leg_lbl)
 
         self._legend_combo = QComboBox()
-        self._legend_combo.setFont(QFont(FONT_UI, 11))
-        self._legend_combo.setFixedHeight(28)
-        self._legend_combo.setFixedWidth(140)
+        self._legend_combo.setProperty("compact", True)
+        self._legend_combo.setMinimumWidth(140)
         for display, loc in [
             ("Best (auto)",   "best"),
             ("Upper right",   "upper right"),
@@ -811,8 +808,7 @@ class ResultTab(QWidget):
         b2_lay.addStretch()
 
         apply_btn = QPushButton("Apply")
-        apply_btn.setFixedSize(64, 28)
-        apply_btn.setFont(QFont(FONT_UI, 11))
+        apply_btn.setProperty("compact", True)
         apply_btn.setStyleSheet(
             "QPushButton { background: #2E86C1; color: white; border: none; "
             "border-radius: 6px; font-weight: 600; }"
@@ -821,8 +817,7 @@ class ResultTab(QWidget):
         apply_btn.clicked.connect(self._apply_range)
 
         reset_btn = QPushButton("Reset")
-        reset_btn.setFixedSize(60, 28)
-        reset_btn.setFont(QFont(FONT_UI, 11))
+        reset_btn.setProperty("compact", True)
         reset_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {TEXT_SECONDARY}; "
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; }}"
@@ -964,10 +959,14 @@ class ResultTab(QWidget):
     def _on_series_changed(self) -> None:
         self._draw()
 
+    @property
+    def title(self) -> str:
+        return self._result_element.title or self._result_element.name
+
     def _look(self) -> tuple:
         """What the drawing takes from the chart's settings."""
         chart = self._result_element
-        return (chart.title or chart.name, chart.y_axis_label, chart.y_axis_units,
+        return (self.title, chart.y_axis_label, chart.y_axis_units,
                 chart.y_min, chart.y_max)
 
     def rebind(self, result_element: "TimeHistoryResult") -> None:
@@ -1075,8 +1074,7 @@ class ResultsDashboard(QMainWindow):
         else:
             tab = ResultTab(result_element, results_store, graph)
             self._tabs[eid] = tab
-            title = result_element.title or result_element.name
-            self._tab_widget.addTab(tab, title)
+            self._tab_widget.addTab(tab, self._tab_text(tab))
             self._select_tab(eid)
 
         # Update window title with model name
@@ -1102,13 +1100,17 @@ class ResultsDashboard(QMainWindow):
             if element is not None:
                 tab.rebind(element)
                 self._tab_widget.setTabText(
-                    self._tab_widget.indexOf(tab), element.title or element.name)
+                    self._tab_widget.indexOf(tab), self._tab_text(tab))
 
     def close_all_tabs(self) -> None:
         self._tab_widget.clear()
         self._tabs.clear()
 
     # ── Internal helpers ───────────────────────────────────────────────────────
+
+    @staticmethod
+    def _tab_text(tab: ResultTab) -> str:
+        return tab.title.replace("&", "&&")   # Qt leaves a single one out
 
     def _select_tab(self, element_id: str) -> None:
         tab = self._tabs.get(element_id)
@@ -1150,9 +1152,8 @@ class ResultsDashboard(QMainWindow):
         dir_path = QFileDialog.getExistingDirectory(self, "Choose export folder")
         if not dir_path:
             return
-        for eid, tab in self._tabs.items():
-            name = self._tab_widget.tabText(self._tab_widget.indexOf(tab))
-            path = str(Path(dir_path) / f"{name}.csv")
+        for tab in self._tabs.values():
+            path = str(Path(dir_path) / f"{tab.title}.csv")
             tab.export_csv(path)
         QMessageBox.information(self, "Export Complete",
                                 f"Exported {len(self._tabs)} file(s) to:\n{dir_path}")
@@ -1221,4 +1222,5 @@ class ResultWindowManager:
         if self._dashboard:
             self._dashboard.close_all_tabs()
             self._dashboard.close()
+            self._dashboard.deleteLater()   # its parent would keep it until the app ends
             self._dashboard = None

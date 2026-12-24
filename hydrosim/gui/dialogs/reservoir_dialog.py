@@ -214,8 +214,7 @@ class ReservoirDialog(BaseElementDialog):
             ("Clear All",   self._clear_all),
         ]:
             b = QPushButton(label)
-            b.setFixedHeight(26)
-            b.setFont(QFont(FONT_UI, 10))
+            b.setProperty("compact", True)
             btn_row.addWidget(b)
             b.clicked.connect(slot)
         lay.addLayout(btn_row)

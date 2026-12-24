@@ -74,6 +74,28 @@ def _apply_light_palette(app) -> None:
     app.setPalette(p)
 
 
+def apply_look(app) -> None:
+    """Give the application its style, colours, fonts and style sheet."""
+    from PyQt6.QtGui import QFontDatabase
+
+    # ── Force light palette regardless of Windows dark mode ──────────────
+    # Qt6 on Windows inherits the system palette (dark or light) for native
+    # widget rendering.  Setting Fusion style + an explicit light palette
+    # ensures consistent colours on every OS and mode.
+    app.setStyle("Fusion")
+    _apply_light_palette(app)
+
+    # Load bundled fonts (Inter + Fira Code)
+    fonts_dir = Path(__file__).parent / "resources" / "fonts"
+    for font_file in sorted(fonts_dir.glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(font_file))
+
+    # Apply global stylesheet (on top of the explicit palette)
+    qss_path = Path(__file__).parent / "gui" / "styles" / "stylesheet.qss"
+    if qss_path.exists():
+        app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+
+
 def offer_a_model(window) -> None:
     """
     To call before the window is shown: offer to restore an autosave. Without one,
@@ -102,7 +124,6 @@ def main() -> None:
     os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "1"
 
     from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtGui import QColor, QFontDatabase, QPalette
     from PyQt6.QtCore import Qt
 
     app = QApplication(sys.argv)
@@ -112,22 +133,7 @@ def main() -> None:
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
-    # ── Force light palette regardless of Windows dark mode ──────────────
-    # Qt6 on Windows inherits the system palette (dark or light) for native
-    # widget rendering.  Setting Fusion style + an explicit light palette
-    # ensures consistent colours on every OS and mode.
-    app.setStyle("Fusion")
-    _apply_light_palette(app)
-
-    # Load bundled fonts (Inter + Fira Code)
-    fonts_dir = Path(__file__).parent / "resources" / "fonts"
-    for font_file in sorted(fonts_dir.glob("*.ttf")):
-        QFontDatabase.addApplicationFont(str(font_file))
-
-    # Apply global stylesheet (on top of the explicit palette)
-    qss_path = Path(__file__).parent / "gui" / "styles" / "stylesheet.qss"
-    if qss_path.exists():
-        app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+    apply_look(app)
 
     from hydrosim.gui.main_window import MainWindow
     window = MainWindow()

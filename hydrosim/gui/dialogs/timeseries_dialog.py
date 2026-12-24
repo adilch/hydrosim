@@ -87,8 +87,7 @@ class TimeSeriesDialog(BaseElementDialog):
             ("Clear All",      self._clear_all),
         ]:
             b = QPushButton(label)
-            b.setFixedHeight(28)
-            b.setFont(QFont(FONT_UI, 11))
+            b.setProperty("compact", True)
             b.clicked.connect(slot)
             btn_row.addWidget(b)
         lay.addLayout(btn_row)

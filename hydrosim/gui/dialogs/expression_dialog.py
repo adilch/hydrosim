@@ -155,8 +155,7 @@ class ExpressionDialog(BaseElementDialog):
         # Test button + result
         test_row = QHBoxLayout(); test_row.setSpacing(10)
         self._test_btn = QPushButton("Test at t=0")
-        self._test_btn.setFixedHeight(30)
-        self._test_btn.setFont(QFont(FONT_UI, 11))
+        self._test_btn.setProperty("compact", True)
         self._test_btn.clicked.connect(self._run_test)
         test_row.addWidget(self._test_btn)
         self._test_result = QLabel()
