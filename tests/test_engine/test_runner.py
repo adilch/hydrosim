@@ -11,7 +11,7 @@ from hydrosim.model.graph    import ModelGraph
 from hydrosim.model.base     import Connection, SimulationSettings, SimulationError, SimulationAborted
 from hydrosim.engine.runner  import SimulationRunner
 from hydrosim.model.elements import (
-    Constant, TimeSeries, WaterStore, Expression, LookupTable, RunningTotal, Schedule,
+    Constant, TimeSeries, WaterStore, Expression, Lag, LookupTable, Routing, RunningTotal, Schedule,
     TimeHistoryResult)
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 
@@ -330,9 +330,11 @@ def test_data_is_read_at_the_start_of_each_step():
 # ── Every day begins on time, also if the time step is rounded ────────────────
 
 MINUTES = {0.041666: 60, 0.041667: 60, 0.333333: 480, 0.083333: 120, 0.020833: 30, 0.166667: 240,
-           0.666667: 960, 0.010417: 15, 0.208333: 300, 0.000694: 1}
+           0.666667: 960, 0.010417: 15, 0.208333: 300, 0.000694: 1,
+           0.3333: 480, 0.33333: 480, 0.0417: 60, 0.0833: 120, 0.0208: 30}
 MEANT   = {typed: Fraction(minutes, 1440) for typed, minutes in MINUTES.items()} | {
-    0.142857: Fraction(1, 7), 0.071428: Fraction(1, 14), 0.090909: Fraction(1, 11), 0.7: Fraction(7, 10)}
+    0.142857: Fraction(1, 7), 0.071428: Fraction(1, 14), 0.090909: Fraction(1, 11), 0.7: Fraction(7, 10),
+    0.1429: Fraction(1, 7)}
 STARTS  = [(0, None), (100, None), (0, date(2021, 3, 1))]
 
 
@@ -340,8 +342,20 @@ def _run_days(first_date, years):
     return (first_date.replace(year=first_date.year + years) - first_date).days if first_date else 365 * years
 
 
+def _on_time(begin, end, first, lasts, every):
+    """
+    The part of each step in which a schedule is on, if it is on at all, and how often it has
+    begun. All times are whole numbers of a small unit, so nothing is rounded.
+    """
+    times   = np.maximum(0, (begin - first) // every)
+    covered = sum(np.maximum(0, np.minimum(end, at + lasts) - np.maximum(begin, at))
+                  for at in (first + times * every, first + (times + 1) * every))
+    return covered / (end - begin), covered > 0, np.maximum(0, (end - 1 - first) // every + 1)
+
+
 @pytest.mark.parametrize("typed, years", [(typed, 1) for typed in MEANT if typed != 0.000694] + [
-    (0.041666, 10), (0.041667, 10), (0.142857, 10), (0.7, 10), (0.333333, 100), (0.666667, 100)])
+    (0.041666, 10), (0.041667, 10), (0.142857, 10), (0.7, 10), (0.333333, 100), (0.666667, 100),
+    (0.0417, 10), (0.3333, 10), (0.1429, 10)])
 @pytest.mark.parametrize("start, first_date", STARTS)
 def test_every_day_begins_on_time(typed, years, start, first_date):
     """Step 24 at 0.041666 is on day 1, and not a hair before it, where the data of day 0 still hold."""
@@ -370,15 +384,8 @@ def test_every_day_begins_on_time(typed, years, start, first_date):
     dates = [first_date + timedelta(d) if first_date else date(2001, 1, 1) + timedelta((start + d) % 365)
              for d in range(days)]
 
-    def on_time(first, lasts, every):
-        """The part of each step in which it is on, and how often it has begun."""
-        times   = np.maximum(0, (begin - first) // every)
-        covered = sum(np.maximum(0, np.minimum(end, at + lasts) - np.maximum(begin, at))
-                      for at in (first + times * every, first + (times + 1) * every))
-        return covered / int(step * a_day), covered > 0, np.maximum(0, (end - 1 - first) // every + 1)
-
     expected = [start + day, np.array([d.month for d in dates])[day],
-                *on_time(0, a_day // 4, a_day), *on_time(2 * a_day, a_day, 7 * a_day)]
+                *_on_time(begin, end, 0, a_day // 4, a_day), *_on_time(begin, end, 2 * a_day, a_day, 7 * a_day)]
     for (element, port), series, right in zip(ports, shown, expected):
         # Only the value of a schedule is a quotient, which can have other last digits
         miss = 1e-9 if element in (pump, gate) and port == "value" else 0
@@ -395,3 +402,83 @@ def test_every_step_of_a_long_run_is_in_its_day(typed, start, first_date):
         steps = np.arange(round(days / MEANT[typed]))
         exact = start + steps * MEANT[typed].numerator // MEANT[typed].denominator
         assert np.array_equal(np.floor(times + 1e-9), exact)
+
+
+# ── So do the times of the elements ───────────────────────────────────────────
+
+@pytest.mark.parametrize("step, first, lasts, every", [
+    (0.041667, 5.208333, 0.041666, 0.333333),
+    (0.0417, 5.2083, 0.0417, 0.3333),
+    (0.041666, 5.208333, 0.333333, 0.333333),       # all the time
+    (0.0208, 0.208333, 0.0833, 1),
+    (0.333333, 1.666667, 0.333333, 7),
+    (0.142857, 0.142857, 0.285714, 1),              # 2/7 is no such time, and stays as typed
+    (0.125, -0.208333, 0.0417, 0.1667),
+    (1, 2.37, 0.41, 3.01),                          # as typed
+])
+@pytest.mark.parametrize("years", [1, 10])
+def test_a_schedule_with_rounded_times(step, first, lasts, every, years):
+    """5.208333, 0.333333 and 0.041666 days are each a hair off, and all three meet the steps."""
+    meant = {5.208333: "125/24", 5.2083: "125/24", 0.208333: "5/24", 1.666667: "5/3", -0.208333: "-5/24",
+             0.041666: "1/24", 0.0417: "1/24", 0.041667: "1/24", 0.0208: "1/48", 0.0833: "1/12", 0.1667: "1/6",
+             0.333333: "1/3", 0.3333: "1/3", 0.142857: "1/7"}
+    exact = [Fraction(meant.get(typed, str(typed))) for typed in (step, first, lasts, every)]
+    unit  = math.lcm(*(time.denominator for time in exact))
+    step_units, *times = (int(time * unit) for time in exact)
+
+    g        = ModelGraph()
+    schedule = Schedule("Pump", first_day=first, lasts=lasts, repeats=True, every=every)
+    chart    = TimeHistoryResult(name="Plot")
+    for element in (schedule, chart): g.add_element(element)
+    before   = schedule.to_dict()
+    ports    = ("value", "on", "count")
+    for n, port in enumerate(ports, 1):
+        g.add_connection(_conn(schedule, port, chart, f"series_{n}"))
+    results  = SimulationRunner(g, _settings(365 * years, step)).run()
+    assert schedule.to_dict() == before     # the file and the dialog keep what was typed
+
+    begin = np.arange(len(results.timesteps)) * step_units
+    for port, right in zip(ports, _on_time(begin, begin + step_units, *times)):
+        series = results.get_series(schedule.id, port)
+        assert np.abs(series - right).max() <= (1e-9 if port == "value" else 0), port
+
+
+@pytest.mark.parametrize("typed, step, steps", [
+    (0.041666, 0.041667, 1), (0.0417, 0.041666, 1), (0.0833, 0.0417, 2), (0.3333, 0.041667, 8),
+    (5.208333, 0.041666, 125), (0.142857, 0.1429, 1), (1.6667, 0.3333, 5), (3, 1, 3)])
+@pytest.mark.parametrize("years", [1, 10])
+def test_a_delay_with_a_rounded_time(typed, step, steps, years):
+    """A delay of one step lets nothing through at once, and one of 125 steps ends with a step."""
+    g     = ModelGraph()
+    now   = Expression("Now", "t + 1")
+    lag   = Lag("Late", days=typed)
+    reach = Routing("Reach", days=typed)
+    chart = TimeHistoryResult(name="Plot")
+    for element in (now, lag, reach, chart): g.add_element(element)
+    g.add_connection(_conn(now, "value", lag, "input"))
+    g.add_connection(_conn(now, "value", reach, "inflow"))
+    for n, (element, port) in enumerate(((lag, "value"), (reach, "outflow")), 1):
+        g.add_connection(_conn(element, port, chart, f"series_{n}"))
+    before  = [lag.to_dict(), reach.to_dict()]
+    results = SimulationRunner(g, _settings(365 * years, step)).run()
+    assert [lag.to_dict(), reach.to_dict()] == before
+
+    expected = np.concatenate([np.zeros(steps), results.timesteps[:-steps] + 1])
+    assert np.array_equal(results.get_series(lag.id, "value"), expected)
+    assert np.array_equal(results.get_series(reach.id, "outflow"), expected)
+
+
+# ── Results that come back as data ────────────────────────────────────────────
+
+@pytest.mark.parametrize("typed", [typed for typed in MEANT if typed != 0.000694])
+@pytest.mark.parametrize("years", [1, 10])
+def test_exported_times_have_six_decimals(typed, years):
+    """Hour 2 is exported as day 0.083333 and hour 1 as 0.041667, a hair after the hour begins."""
+    times = _settings(365 * years, typed).timesteps
+    g     = ModelGraph()
+    again = TimeSeries("Again", data=[[float(f"{t:.6f}"), n] for n, t in enumerate(times)])
+    chart = TimeHistoryResult(name="Plot")
+    for element in (again, chart): g.add_element(element)
+    g.add_connection(_conn(again, "value", chart, "series_1"))
+    results = SimulationRunner(g, _settings(365 * years, typed)).run()
+    assert np.array_equal(results.get_series(again.id, "value"), np.arange(len(times)))

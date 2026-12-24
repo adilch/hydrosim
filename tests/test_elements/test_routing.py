@@ -10,7 +10,7 @@ import pytest
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing
-from hydrosim.model.base import RunInfo, SimState, SimulationError
+from hydrosim.model.base import RunInfo, SimState, SimulationError, exact_time
 from hydrosim.model.elements import Constant, Expression, Pool, Routing, TimeSeries
 from hydrosim.model.elements.routing import cascade_weights, delay_weights, muskingum_weights
 from hydrosim.model.graph import ModelGraph
@@ -425,9 +425,9 @@ def advice(river, dt):
     (0.05, 0.2, 1, "Use a time step of 0.08 days"),
     (3, 0.5, 7, "Use a time step of 3 days"),               # the only one
     (3, 0.45, 2, "Use a time step of 3 days"),              # 1.35 to 1.65 days for two of them
-    (1.041667, 0.5, 7, "Use a time step of 1.041667 days"),     # 25 hours
-    (1 / 24, 0.5, 1, "Use a time step of 0.041666 days"),
-    (1 / 7, 0.5, 1, "Use a time step of 0.142857 days"),
+    (1.041667, 0.5, 7, "Use a time step of 1.04166 days"),      # 25 hours
+    (1 / 24, 0.5, 1, "Use a time step of 0.04166 days"),
+    (1 / 7, 0.5, 1, "Use a time step of 0.14285 days"),
     (2 / 7, 0.5, 1, "Use a time step and a travel time of 0.285714 days"),  # no box takes 2/7
     (2e-7, 0.5, 1, ""),
 ])
@@ -455,14 +455,38 @@ def test_the_advice_for_muskingum_can_be_typed():
     assert seen == {"Routings in a row", "time step", "time step and a travel time"}
 
 
-@pytest.mark.parametrize("days", [1 / 24, 0.041666, 0.041667])
-@pytest.mark.parametrize("dt", [0.041666, 0.041667])
+@pytest.mark.parametrize("days", [1 / 24, 0.041666, 0.041667, 0.0417])
+@pytest.mark.parametrize("dt", [0.041666, 0.041667, 0.0417])
 def test_an_hour_of_travel_in_steps_of_an_hour(days, dt):
     """An X of 0.5 takes no other step, so it must not matter how the hour was rounded."""
     out = run_element(Routing("Reach", method="muskingum", days=days, x=0.5, starting_flow=24),
                       {"inflow": [48, 0, 0]}, dt)
     assert out["outflow"] == [24, 48, 0]
     assert out["in_transit"] == [pytest.approx(2, rel=1e-12), 0, 0]
+
+
+def test_the_limits_are_those_of_the_travel_time_that_is_meant():
+    """0.0417 is an hour. At an X of 0 the longest step is 2 hours, and not 0.0834 days."""
+    river = Routing("Reach", method="muskingum", days=0.0417, x=0)
+    assert river.check_run(run_settings(10, 0.0833)) == []
+    (error,) = river.check_run(run_settings(10, 0.0834))
+    assert error.message == (
+        "'Reach': With a travel time of 0.0417 days and a weight X of 0, Muskingum needs a time step "
+        "of at most 0.08333333333 days. It is 0.0834 days")
+
+
+@pytest.mark.parametrize("typed, exact", [
+    (0.0417, 1 / 24), (0.041666, 1 / 24), (0.3333, 1 / 3), (0.1429, 1 / 7), (5.208333, 125 / 24),
+    (2.37, 2.37), (0.04, 0.04)])
+@pytest.mark.parametrize("method, parameters", [
+    ("delay", {}), ("reservoirs", dict(count=1)), ("reservoirs", dict(count=3)), ("muskingum", dict(x=0.2))])
+def test_a_rounded_travel_time(method, parameters, typed, exact):
+    """It gives the same as the time that it was rounded from, to the last digit."""
+    dt = exact if method == "muskingum" else 1 / 24
+    inflow = {"inflow": [5, 0, 30, 7] * 100}
+    rounded, right = (run_element(Routing("Reach", method=method, days=days, starting_flow=3, **parameters),
+                                  inflow, dt) for days in (typed, exact))
+    assert rounded == right
 
 
 def test_the_time_step_in_a_message_can_be_read():
@@ -489,7 +513,8 @@ def test_the_advice_for_muskingum_works():
         if in_a_row:
             count, each = int(in_a_row[1]), float(in_a_row[2])
             assert too_small and fits(each) and each * count == pytest.approx(days)
-            assert not any(fits(days / n) for n in range(1, count))
+            # One of 2139 for 89.2 days is taken for an hour, but so many hours are less than that
+            assert not any(fits(days / n) for n in range(1, count) if abs(exact_time(days / n) - days / n) < 1e-6)
         else:
             step = float(re.fullmatch(r"Use a time step of (\S+) days?", text)[1])
             assert fits(days, step) and (step > dt) == too_small

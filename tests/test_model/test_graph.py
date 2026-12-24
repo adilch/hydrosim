@@ -1,5 +1,6 @@
 """Tests for ModelGraph (Phase 3) — includes Phase 1 data-structure tests."""
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from hydrosim.model.base import (
     ValidationError,
     CircularDependencyError,
     ERR_INVALID_PARAMETER,
+    exact_time,
 )
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.elements.constant    import Constant
@@ -66,7 +68,7 @@ def test_the_times_of_a_whole_number_of_steps(start, end, dt):
 
 @pytest.mark.parametrize("start, end, dt, count, runs_to", [
     (0, 365, 7, 52, 364), (0, 365, 30, 12, 360), (0, 11, 4, 3, 12), (100, 465, 30, 12, 460),
-    (0, 10, 0.3, 33, 9.9), (0, 11, 0.50001, 22, 11.00022), (0, 365, 0.285714, 1278, 365.142492),
+    (0, 10, 0.3, 33, 9.9), (0, 11, 0.5001, 22, 11.0022), (0, 365, 0.285714, 1278, 365.142492),
 ])
 def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     """Also if the end time is no whole number of steps away. The run then ends before or after it."""
@@ -79,9 +81,10 @@ def test_steps_are_one_time_step_apart(start, end, dt, count, runs_to):
     (0.041666, 60), (0.041667, 60), (0.04166666667, 60), (0.333333, 480), (0.083333, 120),
     (0.020833, 30), (0.166667, 240), (0.666667, 960), (0.010417, 15), (0.208333, 300), (0.000694, 1),
     (0.999999, 1440), (1.000001, 1440), (1.999999, 2880), (2.000001, 2880),
+    (0.3333, 480), (0.33333, 480), (0.0417, 60), (0.04167, 60), (0.0833, 120), (0.0208, 30), (1.0417, 1500),
 ])
 def test_a_rounded_time_step_is_a_whole_number_of_minutes(typed, minutes):
-    """The box takes six decimals, and none of them say 1/24."""
+    """The box takes six decimals, and none of them say 1/24. Many people type only four."""
     settings = SimulationSettings(0.0, 3650.0, typed, "elapsed", None)
     assert settings.dt == minutes / 1440
     assert settings.n_steps == round(3650 * 1440 / minutes)     # 87,600 hours, and not 87,601
@@ -90,16 +93,35 @@ def test_a_rounded_time_step_is_a_whole_number_of_minutes(typed, minutes):
 
 def test_a_rounded_part_of_a_day_is_that_part():
     for n in range(1, 25):
-        for typed in (round(1 / n, 6), math.floor(1e6 / n) / 1e6, 1 / n):
+        for typed in (round(1 / n, 4), round(1 / n, 5), round(1 / n, 6), math.floor(1e6 / n) / 1e6, 1 / n):
             settings = SimulationSettings(0.0, 365.0, typed, "elapsed", None)
             assert (settings.dt, settings.n_steps, settings.runs_to) == (1 / n, 365 * n, 365), (n, typed)
 
 
 def test_every_other_time_step_is_kept():
-    """No number with up to four decimals is as near to a minute or a part of a day, unless it is one."""
-    typed = [n / 10 ** places for places in range(1, 5) for n in range(1, 20000)]
-    typed += [7, 30, 365, 1 / 25, 0.034483, 0.285714, 0.000347, 1e-6, 1e-320, 1e300, 1e308, float("inf")]
+    """No number with up to three decimals is as near to half an hour or a part of a day, unless it is one."""
+    typed = [n / 10 ** places for places in range(4) for n in range(1, 30 * 10 ** places + 1)]
+    typed += [365, 0.0125, 0.0416, 0.0418, 1 / 25, 0.034483, 0.285714, 0.2857, 0.000347, 0.00004, 1e-6,
+              1e-320, 1e300, 1e308, float("inf")]
     assert [SimulationSettings(0.0, 1.0, dt, "elapsed", None).dt for dt in typed] == typed
+
+
+def test_time_steps_with_four_decimals():
+    """Only what half an hour or a part of a day is rounded to stands for that."""
+    exact  = {Fraction(n, 48) for n in range(1, 30 * 48 + 1)} | {Fraction(1, n) for n in range(1, 25)}
+    stands = {round(float(time), 4): float(time) for time in exact}
+    for typed in (n / 10_000 for n in range(1, 300_001)):
+        assert exact_time(typed) == stands.get(typed, typed), typed
+
+
+@pytest.mark.parametrize("typed, exact", [
+    (5.208333, Fraction(125, 24)), (5.2083, Fraction(125, 24)), (365.0417, 365 + Fraction(1, 24)),
+    (-0.208333, Fraction(-5, 24)), (-0.1429, Fraction(-1, 7)), (0, 0), (2.37, Fraction(237, 100)),
+    (-2.37, Fraction(-237, 100)), (10 ** 306, 10 ** 306),
+])
+def test_other_times_are_taken_for_exact_ones_too(typed, exact):
+    """Such as the first day of a Schedule, which can be 0 or before the start."""
+    assert float(exact_time(typed)) == float(exact)
 
 
 def test_connection_auto_id():

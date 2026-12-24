@@ -72,7 +72,6 @@ def muskingum_weights(days: float, x: float, dt: float, n: int) -> np.ndarray:
     def share(part: float) -> float:
         return 0.0 if abs(part) < _NO_SHARE else part       # at the limits of the step
 
-    days = exact_time(days)
     d  = 2 * days * (1 - x) + dt
     c0 = share((dt - 2 * days * x) / d)
     c2 = share((2 * days * (1 - x) - dt) / d)
@@ -168,7 +167,7 @@ class Routing(FieldElement):
             return []
         if muskingum_takes(self.days, self.x, settings.dt):
             return []
-        low, high = muskingum_steps(self.days, self.x)
+        low, high = muskingum_steps(exact_time(self.days), self.x)
         if number_text(low) == number_text(high):
             needed = f"of {days_text(low)}"
         elif low == 0:
@@ -213,7 +212,8 @@ class Routing(FieldElement):
 
     def _advice(self, dt: float) -> str:
         """What to do if Muskingum does not take this step."""
-        low, high = muskingum_steps(self.days, self.x)
+        days      = exact_time(self.days)
+        low, high = muskingum_steps(days, self.x)
         if not math.isfinite(high / dt):
             return ""
         if dt < low:
@@ -221,16 +221,16 @@ class Routing(FieldElement):
             # between the steps for one number of parts and those for the next.
             fewest = max(2, math.floor(low / dt))
             for count in (fewest, fewest + 1):
-                each = float(number_text(self.days / count))    # as people will type it
+                each = float(number_text(days / count))     # as people will type it
                 if muskingum_takes(each, self.x, dt):
                     return f"Use {count} Routings in a row, each with a travel time of {days_text(each)}"
         # The longest step with as few decimals as possible. The run settings take six.
         for n in range(7):
             step = math.floor(high * 10 ** n + 1e-6) / 10 ** n
-            if step and muskingum_takes(self.days, self.x, exact_time(step)):
+            if step and muskingum_takes(days, self.x, exact_time(step)):
                 return f"Use a time step of {days_text(step)}"
         # An X of 0.5 or nearly so, and a travel time with more decimals
-        step = round(self.days, 6)
+        step = round(days, 6)
         return f"Use a time step and a travel time of {days_text(step)}" if step else ""
 
     def _weights(self, dt: float, n: int) -> tuple[np.ndarray, float]:
@@ -239,11 +239,12 @@ class Routing(FieldElement):
             shares = [share for (share,) in self.shares]
             whole  = table_weights(shares, len(shares))
             return table_weights(shares, n), float(whole @ np.arange(len(whole))) * dt
+        days = exact_time(self.days)
         if self.method == "reservoirs":
-            return cascade_weights(self.days, self.count, dt, n), self.days
+            return cascade_weights(days, self.count, dt, n), days
         if self.method == "muskingum":
-            return muskingum_weights(self.days, self.x, dt, n), exact_time(self.days)
-        return delay_weights(self.days, dt, n), self.days
+            return muskingum_weights(days, self.x, dt, n), days
+        return delay_weights(days, dt, n), days
 
 
 class _WaterOnItsWay:

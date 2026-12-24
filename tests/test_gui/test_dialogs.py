@@ -6,6 +6,7 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMessageBox
 
+from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
@@ -14,6 +15,7 @@ from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
 from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
 from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
 from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
+from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
@@ -380,6 +382,29 @@ def test_import_series(dialog_of, import_text, header):
     assert import_text(dialog, header + "2,0.1\n0,12.5\n\n1, 7\n,\n") == []
     assert table(dialog) == [["0", "12.5"], ["1", "7"], ["2", "0.1"]]
     assert dialog._errors == []
+
+
+def test_exported_hourly_results_as_data(dialog_of, qtbot, boxes, tmp_path):
+    """The file has six decimals. Every hour reads its own row again, and not the one before."""
+    def run(series):
+        graph, chart = ModelGraph(), TimeHistoryResult("Chart")
+        for one in (series, chart):
+            editing.add(graph, one)
+        editing.link(graph, series.id, "value", chart.id, "series_1")
+        results = SimulationRunner(graph, SimulationSettings(0.0, 60.0, 0.041667, "elapsed", None)).run()
+        tab = ResultTab(chart, results, graph)
+        qtbot.addWidget(tab)
+        return tab, results.get_series(series.id, "value").tolist()
+
+    first, shown = run(TimeSeries("Rain", data=[[hour / 24, hour] for hour in range(60 * 24)]))
+    assert shown == list(range(60 * 24))
+    first.export_csv(str(tmp_path / "results.csv"))
+
+    dialog = series_dialog(dialog_of)
+    boxes.replies = [tmp_path / "results.csv"]
+    dialog._import_csv()
+    dialog._ok_btn.click()
+    assert run(copy.deepcopy(dialog.element))[1] == shown
 
 
 @pytest.mark.parametrize("header", ["", "Elevation,Volume,Area\n"])

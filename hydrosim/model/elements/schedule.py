@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
-from hydrosim.model.base import ElementCategory, SimState
+from hydrosim.model.base import ElementCategory, SimState, exact_time
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, days_text, number_text
 
@@ -45,7 +46,7 @@ class Schedule(FieldElement):
             return ["Lasts (days) must be above 0"]
         if self.repeats and self.every <= 0:
             return ["Every (days) must be above 0"]
-        if self.repeats and self.lasts > self.every:
+        if self.repeats and exact_time(self.lasts) > exact_time(self.every):
             return ["Lasts (days) must not be more than Every (days)"]
         return []
 
@@ -53,10 +54,17 @@ class Schedule(FieldElement):
         text = f"{number_text(self.amount)} for {days_text(self.lasts)}"
         return f"{text}, every {days_text(self.every)}" if self.repeats is True else text
 
+    def initialise(self, state: SimState) -> None:
+        state.memory[self.id] = _Times(
+            exact_time(self.first_day), exact_time(self.lasts),
+            exact_time(self.every) if self.repeats else math.inf,
+            1 if not self.repeats else math.inf if self.times is None else self.times)
+
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
-        start = state.t - self.first_day
+        times = state.memory[self.id]
+        start = state.t - times.first_day
         end   = start + state.dt
-        covered = self._days_on(end) - self._days_on(start)
+        covered = times.days_on(end) - times.days_on(start)
         if covered < _HAIR:
             covered = 0.0
         elif covered > state.dt - _HAIR:
@@ -64,24 +72,25 @@ class Schedule(FieldElement):
         share = covered / state.dt
         state.set(self.id, "value", self.amount * share + self.other * (1 - share))
         state.set(self.id, "on", float(share > 0))
-        state.set(self.id, "count", self._begun(end - _HAIR))
+        state.set(self.id, "count", times.begun(end - _HAIR))
 
-    # ── Private helpers ───────────────────────────────────────────────────────
-    #
-    # Both count from the first day. A schedule that does not repeat has one time only.
 
-    def _every_and_times(self) -> tuple[float, float]:
-        if not self.repeats:
-            return math.inf, 1
-        return self.every, math.inf if self.times is None else self.times
+@dataclass(frozen=True)
+class _Times:
+    """
+    When a Schedule is on during a run, with exact times. Days count from the first day. One
+    that does not repeat has one time only.
+    """
+    first_day: float
+    lasts:     float
+    every:     float
+    count:     float
 
-    def _days_on(self, days: float) -> float:
+    def days_on(self, days: float) -> float:
         """For how long it was on in so many days."""
-        every, times = self._every_and_times()
-        whole, rest  = divmod(max(0.0, days), every)
-        return times * self.lasts if whole >= times else whole * self.lasts + min(rest, self.lasts)
+        whole, rest = divmod(max(0.0, days), self.every)
+        return self.count * self.lasts if whole >= self.count else whole * self.lasts + min(rest, self.lasts)
 
-    def _begun(self, days: float) -> float:
+    def begun(self, days: float) -> float:
         """How many times it has begun in so many days."""
-        every, times = self._every_and_times()
-        return float(min(days // every + 1, times)) if days > 0 else 0.0
+        return float(min(days // self.every + 1, self.count)) if days > 0 else 0.0

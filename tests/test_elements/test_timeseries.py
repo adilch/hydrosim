@@ -36,12 +36,15 @@ def test_step_at_exact_time():
 
 @pytest.mark.parametrize("day", [1, 3, 36500, 10 ** 6])
 def test_a_step_a_hair_before_a_point_reads_it(day):
-    """The times of a run are rounded: at 0.7 day, step 90 begins at 62.99999999999999."""
+    """
+    The times of a run are rounded: at 0.7 day, step 90 begins at 62.99999999999999. So are
+    those of data with six decimals, such as exported results.
+    """
     data = [[0, 1], [day, 5]]
     steps = TimeSeries("R", data=data, interpolation=InterpolationType.STEP)
     line  = TimeSeries("R", data=data, interpolation=InterpolationType.LINEAR)
     steps.prepare()
-    for t, value in ((math.nextafter(day, 0), 5), (day - 5e-10, 5), (day - 1e-8, 1), (day, 5)):
+    for t, value in ((math.nextafter(day, 0), 5), (day - 5e-10, 5), (day - 5e-7, 5), (day - 2e-6, 1), (day, 5)):
         state = _state(t)
         steps.compute(state, {})
         assert state.get(steps.id, "value") == steps.get_value_at(t) == value

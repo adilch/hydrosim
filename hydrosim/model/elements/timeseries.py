@@ -16,8 +16,9 @@ from hydrosim.model.base import (
     ValidationError,
 )
 
-# Steps that add up to the day of a point can end so many days below it
-_HAIR = 1e-9
+# A step that begins with a point can be so many days before it: by a hair, as steps are
+# rounded, or by half of the sixth decimal, the last one that exported results have
+_HAIR = 1e-6
 
 
 class TimeSeries(ElementBase):

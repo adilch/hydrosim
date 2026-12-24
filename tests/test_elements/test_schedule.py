@@ -145,6 +145,7 @@ def test_any_times_by_exact_fractions():
     (dict(lasts=-1, repeats=True), "Lasts (days) must be above 0"),
     (dict(repeats=True, every=0), "Every (days) must be above 0"),
     (dict(repeats=True, lasts=8), "Lasts (days) must not be more than Every (days)"),
+    (dict(repeats=True, lasts=0.0421, every=0.0417), "Lasts (days) must not be more than Every (days)"),
     (dict(repeats=True, times=0), "How many times must be 1 or more"),
     (dict(repeats=True, times=2.5), "How many times must be a whole number"),
     (dict(first_day=math.nan), "First day must be a number"),
@@ -157,6 +158,8 @@ def test_refused(parameters, message):
 @pytest.mark.parametrize("parameters", [
     dict(), dict(lasts=8), dict(every=0, times=0), dict(repeats=True), dict(repeats=True, lasts=7),
     dict(repeats=True, times=3), dict(first_day=-5, amount=-1, other=2),
+    dict(repeats=True, lasts=0.041667, every=0.041666), dict(repeats=True, lasts=0.3334, every=0.3334),
+    dict(repeats=True, lasts=0.33333, every=0.3333), dict(first_day=10 ** 306, lasts=10 ** 306),
 ])
 def test_allowed(parameters):
     assert messages(**parameters) == []

@@ -71,22 +71,28 @@ class Connection:
             self.id = str(uuid.uuid4())
 
 
-# Smaller parts are so close together that ordinary time steps would be taken for them
-_PARTS_OF_A_DAY = tuple(1 / n for n in range(1, 25))
-
-
 def exact_time(days: float) -> float:
     """
-    The time that a rounded one stands for: a whole number of minutes, or one of up to 24
-    equal parts of a day. The box for the time step takes six decimals, and none of them
-    say an hour or a seventh of a day: 0.041666 is 1/24, and 0.142857 is 1/7.
+    The time that a rounded one stands for. No decimals say an hour or a seventh of a day:
+    0.041666 and 0.0417 are 1/24, and 0.142857 and 0.1429 are 1/7. With six decimals it is a
+    whole number of minutes, or one of up to 24 equal parts of a day. With four or five it is
+    a whole number of half hours, or such a part. A time with fewer decimals is never as near
+    to one of these, unless it is one.
+
+    For every time that is compared with the steps of a run. An element keeps the time as it
+    was typed, and takes the exact one only to calculate.
     """
-    if not math.isfinite(days * 1440):
+    size = abs(days)        # the first day of a Schedule can be before the start
+    if not math.isfinite(size * 1440.0):
         return days
-    for exact in (round(days * 1440) / 1440, *_PARTS_OF_A_DAY):
-        # Rounded, as 1.000001 - 1 is a hair less than 1e-6, and 2.000001 - 2 a hair more
-        if exact and round(abs(exact - days), 9) <= 1e-6:
-            return exact
+    # The nearest of the equal parts. Those below 1/24 are so close together that ordinary
+    # time steps would be taken for them
+    part = 1 / max(1, round(1 / max(size, 1 / 24)))
+    for a_day, near in ((1440, 1e-6), (48, 5e-5)):
+        for exact in (round(size * a_day) / a_day, part):
+            # Rounded, as 1.000001 - 1 is a hair less than 1e-6, and 2.000001 - 2 a hair more
+            if exact and round(abs(exact - size), 9) <= near:
+                return math.copysign(exact, days)
     return days
 
 

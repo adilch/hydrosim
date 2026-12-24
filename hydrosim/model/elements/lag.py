@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from collections import deque
 
-from hydrosim.model.base import ElementCategory, SimState
+from hydrosim.model.base import ElementCategory, SimState, exact_time
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field, days_text
 
@@ -39,7 +39,7 @@ class Lag(FieldElement):
 
     def initialise(self, state: SimState) -> None:
         # A delay longer than the run is as good as one of the whole run
-        steps = math.floor(min(self.days / state.dt + 0.5, state.run.n_steps))
+        steps = math.floor(min(exact_time(self.days) / state.dt + 0.5, state.run.n_steps))
         state.memory[self.id] = deque(maxlen=max(1, steps))     # the last inputs, oldest first
         state.set(self.id, "value", self.starting_value)
 
