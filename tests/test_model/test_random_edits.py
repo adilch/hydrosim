@@ -443,7 +443,7 @@ def change_distribution(rng, graph, chance):
     values = {"distribution": rng.choice(DISTRIBUTIONS), "drawn": rng.choice(["once", "step"])}
     if rng.random() < 0.7:
         values |= {"low": rng.randint(0, 3), "likely": rng.randint(0, 3), "high": rng.randint(0, 3),
-                   "mean": rng.randint(-1, 4), "lowest": rng.choice([None, None, 1, 2]),
+                   "mean": rng.randint(-1, 4), "skew": rng.choice([-1, 0, 1]), "lowest": rng.choice([None, None, 1, 2]),
                    "highest": rng.choice([None, None, 1, 2]), "values": rng.choice(WEIGHTS)}
     now  = chance.parameters() | values
     kind = now["distribution"]
@@ -460,10 +460,12 @@ def change_distribution(rng, graph, chance):
             is_good &= (high is None or high > first or high == first == last)
         elif kind in ("lognormal", "exponential", "gamma"):
             is_good &= now["mean"] > 0
-        elif kind in ("pearson3", "gumbel") and high is not None:
-            # One begins 2 standard deviations / skew below the mean, and the other hardly ever goes
-            # further down than this
-            is_good &= high > now["mean"] - (1 if kind == "pearson3" else 3)
+        elif kind == "pearson3" and now["skew"]:
+            # It begins or ends 2 standard deviations / skew from the mean, which is 1 here
+            end = now["mean"] - now["skew"]
+            is_good &= (high is None or high > end) if now["skew"] > 0 else (low is None or low < end)
+        elif kind == "gumbel" and high is not None:     # it hardly ever goes further down than this
+            is_good &= high > now["mean"] - 3
     try:
         assert editing.set_parameters(graph, chance.id, values) == []
         assert is_good, values
@@ -661,8 +663,11 @@ def test_random_changes_of_a_distribution():
             seen["refused"] += 1
             continue
         seen[chance.distribution] += 1
+        if chance.distribution == "pearson3":
+            seen["skew", chance.skew] += 1
         check(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
     assert min(seen[name] for name in ("refused", *DISTRIBUTIONS)) > 5
+    assert min(seen["skew", skew] for skew in (-1, 0, 1)) > 5
 
 
 @pytest.mark.parametrize("seed", range(100))

@@ -42,8 +42,9 @@ class RandomValue(FieldElement):
         Field("sd", "Standard deviation", "number", 0.5, low=0, help=(
             "Of the value itself, as the mean is. With 0 it is always the mean."),
             when=("distribution", tuple(name for name in _BY_MEAN if name != "exponential"))),
-        Field("skew", "Skew", "number", 1, low=0, when=("distribution", ("pearson3",)), help=(
-            "0 is a normal distribution. Above 0, high values are further from the mean than low ones.")),
+        Field("skew", "Skew", "number", 1, when=("distribution", ("pearson3",)), help=(
+            "0 is a normal distribution. Above 0 the high values are further from the mean. "
+            "Below 0 the low ones are.")),
         Field("chance", "Chance of yes", "number", 0.5, low=0, high=1, when=("distribution", ("yes_no",)),
               help="From 0 to 1. The value is 1 for yes, and 0 for no."),
         Field("values", "Values", "table", (), columns=(

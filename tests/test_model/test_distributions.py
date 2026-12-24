@@ -35,6 +35,9 @@ PAIRS = {
     "pearson3":          (pearson3(10, 4, 1.2), stats.pearson3(1.2, 10, 4)),
     "pearson3, skewed":  (pearson3(-5, 2, 1.9), stats.pearson3(1.9, -5, 2)),
     "pearson3, no skew": (pearson3(10, 4, 0), stats.norm(10, 4)),
+    "pearson3, -0.2":    (pearson3(10, 4, -0.2), stats.pearson3(-0.2, 10, 4)),
+    "pearson3, -1.2":    (pearson3(10, 4, -1.2), stats.pearson3(-1.2, 10, 4)),
+    "pearson3, -1.9":    (pearson3(-5, 2, -1.9), stats.pearson3(-1.9, -5, 2)),
 }
 EVERY = pytest.mark.parametrize("ours, scipys", PAIRS.values(), ids=PAIRS)
 
@@ -43,8 +46,10 @@ EVERY = pytest.mark.parametrize("ours, scipys", PAIRS.values(), ids=PAIRS)
 def test_values_and_chances(ours, scipys):
     p = np.array([1e-12, 1e-5, 0.01, 0.2, 1 / 3, 0.5, 0.7, 0.99, 1 - 1e-5])
     x = scipys.ppf(p)
-    assert ours.at_below(p) == pytest.approx(x, rel=1e-9, abs=1e-12)
-    # For pearson3, scipy takes 1 - p, which is less exact far out. See the round trip below
+    # For pearson3, scipy takes 1 - p here with a negative skew and there with a positive one, which
+    # is less exact far out. See the round trips below
+    is_less_exact = scipys.dist.name == "pearson3" and scipys.args[0] < 0
+    assert ours.at_below(p) == pytest.approx(x, rel=2e-6 if is_less_exact else 1e-9, abs=1e-12)
     assert ours.at_above(p) == pytest.approx(scipys.isf(p), rel=2e-6, abs=1e-12)
     assert ours.below(x) == pytest.approx(scipys.cdf(x), rel=1e-9)
     assert ours.above(x) == pytest.approx(scipys.sf(x), rel=1e-9)
@@ -80,10 +85,40 @@ def test_gamma_that_is_nearly_normal(shape):
 
 
 @pytest.mark.parametrize("skew", [1e-12, 0.9e-6, 1.1e-6, 1e-4, 1.9e-3, 2.1e-3])
-def test_pearson3_with_little_skew(skew):
+@pytest.mark.parametrize("side", [1, -1])
+def test_pearson3_with_little_skew(skew, side):
+    """No jump where other formulas take over, on either side of 0."""
+    skew *= side
     z = np.array([-7, -3, 0, 1, 7])
     values = pearson3(10, 4, skew).at_below(stats.norm.cdf(z))
     assert values == pytest.approx(10 + 4 * (z + (z ** 2 - 1) * skew / 6), abs=2e-4)
+
+
+# ── Pearson III with a negative skew ──────────────────────────────────────────
+
+NEGATIVE = pytest.mark.parametrize("skew", [-1e-3, -0.2, -1.2, -1.9, -3, -8])
+
+
+@NEGATIVE
+def test_a_negative_skew_is_the_mirror_image(skew):
+    p = np.array([1e-290, 1e-100, 1e-12, 0.01, 0.3, 0.5, 0.8, 0.99, 1 - 1e-12])
+    ours, mirror = pearson3(10, 4, skew), pearson3(10, 4, -skew)
+    assert ours.at_below(p) - 10 == pytest.approx(10 - mirror.at_above(p), rel=1e-12, abs=1e-12)
+    assert ours.at_above(p) - 10 == pytest.approx(10 - mirror.at_below(p), rel=1e-12, abs=1e-12)
+    x = np.array([-300, -20, 3, 9.9, 10, 10.4, 12, 16, 300])
+    assert ours.below(x) == pytest.approx(mirror.above(20 - x), rel=1e-9)
+    assert ours.above(x) == pytest.approx(mirror.below(20 - x), rel=1e-9)
+    assert ours.below(x) + ours.above(x) == pytest.approx(np.ones(len(x)))
+
+
+@NEGATIVE
+def test_a_negative_skew_has_an_upper_end_and_no_lower_one(skew):
+    ours, end = pearson3(10, 4, skew), 10 + 8 / abs(skew)
+    assert (ours.below(end * (1 + 1e-12)), ours.above(end * (1 + 1e-12))) == (1, 0)
+    assert ours.at_above(1e-300) <= end * (1 + 1e-12)
+    values = ours.at_below(np.array([1e-290, 1e-100, 1e-12, 0.01, 0.3, 0.5, 0.8, 0.99, 1 - 1e-12]))
+    assert (np.diff(values) >= 0).all() and values[0] < values[5] < values[-1]      # the greater the higher
+    assert ours.below(values[:3]) == pytest.approx([1e-290, 1e-100, 1e-12], rel=1e-9)
 
 
 # ── The cut ───────────────────────────────────────────────────────────────────
@@ -127,6 +162,23 @@ def test_a_cut_far_out():
             assert values.mean() - low == pytest.approx(stats.norm.pdf(low) / stats.norm.sf(low) - low, rel=0.02)
 
 
+@pytest.mark.parametrize("skew, low, high", [
+    (-1.2, None, -60), (-1.2, -70, -60), (-0.2, None, -90), (-3, -200, -150),       # in the long tail
+    (-1.2, 16.66, None), (-1.9, 14.2, 14.21), (-0.2, 35, None),                     # just below the end
+])
+def test_a_cut_far_out_with_a_negative_skew(skew, low, high):
+    ours, scipys = pearson3(10, 4, skew), stats.pearson3(skew, 10, 4)
+    values = ours.values(U, low, high)
+    assert low is None or values.min() >= low
+    assert high is None or values.max() <= high
+    assert len(set(values.tolist())) > 19_000
+    # The chances that scipy gives for the values are those that they were made from
+    chance = scipys.sf if scipys.cdf(high if low is None else low) > 0.5 else scipys.cdf
+    first, last = (0 if limit is None else chance(limit) for limit in (low, high))
+    assert 0 < max(first, last) < 2e-3
+    assert chance(values) == pytest.approx(first + U * (last - first), rel=1e-6)
+
+
 @pytest.mark.parametrize("low, width", [(0.3, 1e-15), (0.3, 1e-12), (5, 1e-14), (30, 1e-10), (-20, 1e-12)])
 def test_limits_that_are_close_together(low, width):
     """The chances of both round to about the same number. Every value between is as likely."""
@@ -140,7 +192,7 @@ def test_limits_that_are_close_together(low, width):
     (normal(0, 1), 50, 60), (normal(0, 1), 50, None), (normal(0, 1), None, -50), (uniform(2, 6), 6, 10),
     (uniform(2, 6), 7, 9), (uniform(2, 6), None, 2), (triangular(0, 3, 9), 9, None), (gamma(10, 6.25), -5, 0),
     (log_normal(10, 4), None, 0), (exponential(10), -5, -1), (pearson3(10, 4, 2), 0, 5.9), (gumbel(10, 4), None, -50),
-    (gamma(10, 6.25), 5000, 6000),
+    (gamma(10, 6.25), 5000, 6000), (pearson3(10, 4, -2), 14, None), (pearson3(10, 4, -2), 14.1, 20),
 ])
 def test_a_cut_that_leaves_nothing(distribution, low, high):
     assert not distribution.has_values(low, high)

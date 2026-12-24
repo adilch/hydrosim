@@ -185,8 +185,13 @@ def gamma(mean: float, shape: float, low: float = 0.0) -> Distribution:
 
 
 def pearson3(mean: float, sd: float, skew: float) -> Distribution:
-    """A gamma distribution that begins anywhere. The skew is 0 or more."""
-    if skew < _NO_SKEW:
+    """A gamma distribution that begins anywhere, or with a negative skew its mirror image, which
+    ends 2 standard deviations / skew above the mean."""
+    if abs(skew) < _NO_SKEW:
         return normal(mean, sd)
+    if skew < 0:
+        mirror = pearson3(-mean, sd, -skew)
+        return Distribution(lambda x: mirror.above(-x), lambda x: mirror.below(-x),
+                            lambda chance: -mirror.at_above(chance), lambda chance: -mirror.at_below(chance))
     from_low = 2 * sd / skew
     return gamma(from_low, (2 / skew) * (2 / skew), mean - from_low)

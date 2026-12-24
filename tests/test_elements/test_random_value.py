@@ -47,6 +47,7 @@ def messages(**parameters):
     (dict(distribution="normal", mean=10, sd=4), 10, 4), (dict(distribution="lognormal", mean=10, sd=4), 10, 4),
     (dict(distribution="exponential", mean=10), 10, 10), (dict(distribution="gamma", mean=10, sd=4), 10, 4),
     (dict(distribution="gumbel", mean=10, sd=4), 10, 4), (dict(distribution="pearson3", mean=10, sd=4, skew=1.2), 10, 4),
+    (dict(distribution="pearson3", mean=10, sd=4, skew=-1.2), 10, 4),
     (dict(distribution="yes_no", chance=0.3), 0.3, 0.458258), (dict(distribution="table", values=[[1, 1], [5, 3]]), 4, 1.732051),
 ])
 def test_mean_and_spread(kw, mean, sd):
@@ -55,8 +56,12 @@ def test_mean_and_spread(kw, mean, sd):
     assert np.std(values) == pytest.approx(sd, rel=0.03)
 
 
-def test_pearson3_has_the_skew_that_it_is_given():
-    assert stats.skew(drawn(100_000, distribution="pearson3", mean=10, sd=4, skew=1.2)) == pytest.approx(1.2, rel=0.05)
+@pytest.mark.parametrize("skew", [1.2, 0, -0.4, -1.2, -2])
+def test_pearson3_has_the_skew_that_it_is_given(skew):
+    values = drawn(100_000, distribution="pearson3", mean=10, sd=4, skew=skew)
+    assert stats.skew(values) == pytest.approx(skew, abs=0.03 + 0.05 * abs(skew))
+    if skew < 0:
+        assert max(values) <= 10 + 2 * 4 / -skew
 
 
 def test_yes_or_no_is_1_or_0():
@@ -136,6 +141,14 @@ def test_every_distribution_can_be_cut(distribution, limits):
     assert len(set(values)) == 2000
 
 
+@pytest.mark.parametrize("limits", [dict(lowest=5), dict(highest=5), dict(lowest=12, highest=16), dict(highest=-20)])
+def test_a_negative_skew_can_be_cut_on_each_side(limits):
+    """Its values end at 16.67."""
+    values = drawn(2000, distribution="pearson3", mean=10, sd=4, skew=-1.2, **limits)
+    assert min(values) >= limits.get("lowest", -math.inf) and max(values) <= limits.get("highest", 16.67)
+    assert len(set(values)) == 2000
+
+
 @pytest.mark.parametrize("distribution, value", [("yes_no", {1}), ("table", {1, 5})])
 def test_no_cut_where_it_does_not_apply(distribution, value):
     """Limits that were typed for another distribution."""
@@ -179,7 +192,11 @@ def test_a_tiny_spread_is_nearly_a_constant(distribution, sd):
     (dict(distribution="gamma", mean=0), "Mean must be above 0 for a gamma distribution"),
     (dict(distribution="gamma", mean=-2, sd=0), "Mean must be above 0 for a gamma distribution"),
     (dict(distribution="normal", sd=-1), "Standard deviation must be 0 or more"),
-    (dict(distribution="pearson3", skew=-0.5), "Skew must be 0 or more"),
+    (dict(distribution="pearson3", skew=-math.inf), "Skew must be a number"),
+    (dict(distribution="pearson3", mean=10, sd=4, skew=-2, lowest=14), "The distribution has no values above Lowest allowed (14)"),
+    (dict(distribution="pearson3", mean=10, sd=4, skew=-2, lowest=15, highest=20),
+     "The distribution has no values from Lowest allowed (15) to Highest allowed (20)"),
+    (dict(distribution="pearson3", mean=10, sd=4, skew=2, highest=6), "The distribution has no values below Highest allowed (6)"),
     (dict(distribution="yes_no", chance=1.2), "Chance of yes must be from 0 to 1"),
     (dict(distribution="table", values=[]), "Values must have at least one row"),
     (dict(distribution="table", values=[[1, 0], [2, 0]]), "Values: At least one weight must be above 0"),
@@ -206,7 +223,7 @@ def test_refused_with_a_reason(parameters, message):
 def test_a_run_never_gets_a_value_that_is_no_number(size, ratio):
     """Either it is refused, or every value can be calculated with."""
     for distribution in ("normal", "lognormal", "gamma", "gumbel", "pearson3"):
-        for skew in (1e-200, 1, 1e200):
+        for skew in (1e-200, 1, 1e200, -1e-200, -1, -1e200):
             kw = dict(distribution=distribution, mean=size, sd=min(size * ratio, 1e308), skew=skew)
             if not messages(**kw):
                 assert np.isfinite(drawn(100, **kw)).all(), kw
@@ -226,6 +243,10 @@ def test_each_distribution_has_only_its_own_fields(distribution):
     shown = {f.key for f in element.FIELDS if element.applies(f)}
     cut = set() if distribution in ("yes_no", "table") else {"lowest", "highest"}
     assert shown == {"distribution", "drawn", "units"} | cut | SHOWN.get(distribution, {"mean", "sd"})
+
+
+def test_help_says_what_a_negative_skew_means():
+    assert "Below 0" in next(f for f in RandomValue.FIELDS if f.key == "skew").help
 
 
 def test_ports():
