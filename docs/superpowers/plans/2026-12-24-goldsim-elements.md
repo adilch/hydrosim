@@ -53,7 +53,7 @@ A formula such as `(1).__class__.__base__.__subclasses__()` passes the check tod
 
 ```python
 @pytest.mark.parametrize("formula", [
-    "(1).__class__", "S.__class__", "S.overflow.real", "S._x", "_x + 1", "S.pop()", "S(1)", "max(1, 2).real",
+    "(1).__class__", "S.__class__", "S.overflow.real", "__x + 1", "S.pop()", "S(1)", "max(1, 2).real",
     "'a'", "1j", "round(number=1)", "abs", "max + 1", "sum(1)",
 ])
 def test_unsafe_or_meaningless_formulas_are_refused(formula):
@@ -73,7 +73,7 @@ def test_output_named_like_a_number_attribute():
   Also `test_unknown_output_is_an_error`: `"S + S.nope"` with only `S` given raises `ExpressionEvaluationError` whose text contains `S.nope`. Also `test_logic_in_formulas`: with `a = 1.0`, `b = 0.0`, the formulas `a > 0 and b > 0`, `a > 0 or b > 0`, `not b`, `a >= 1` give 0, 1, 1, 1.
 
 - [ ] **Step 2: Run them.** Expected: the refusals fail, and `9**9**9` does not return; run it with `timeout 20`.
-- [ ] **Step 3: Implement.** Transform the checked tree before compiling: `Name.name` becomes one `Name` node with the dotted text as id; `a ** b` becomes a call to a helper that works in floats, so that an overflow raises. Names that start with `_` are refused. The message for a function name without a call: `"max" is a function and needs brackets`.
+- [ ] **Step 3: Implement.** Transform the checked tree before compiling: `Name.name` becomes one `Name` node with the dotted text as id; `a ** b` becomes a call to a helper that works in floats, so that an overflow raises. Names and outputs that start with `__` are refused; a single `_` stays allowed, because element names may start with it. The message for a function name without a call: `"max" is a function and needs brackets`.
 - [ ] **Step 4: Run the full suite.** Expected: all pass.
 - [ ] **Step 5: Commit** `fix: formulas cannot reach Python internals`
 
@@ -112,12 +112,12 @@ class Field:
   - `to_dict()`, `from_dict()`: `type` is the class name. Missing parameters get their default, unknown ones are ignored.
   - `summary() -> str`: one short line for the canvas, for example `2 days`.
 - On `ElementBase`, all doing nothing by default:
-  - `prepare_run(run: RunInfo) -> None`, before each run. Time Series, Expression and Reservoir call their own `prepare` here; the runner no longer lists types.
+  - `prepare_run(run: RunInfo) -> None`, once, before the first run. Time Series, Expression and Reservoir call their own `prepare` here; the runner no longer lists types.
   - `check_run(settings: SimulationSettings) -> list[ValidationError]`, reported with the other errors before a run.
-  - `initialise(state) -> None`, now called for every element.
+  - `initialise(state) -> None`, now called for every element at the start of each run. `state.run` tells which run it is.
   - `READY_AT_START: bool = False` and `start_step(state) -> None`: when true, the outputs are set in `start_step`, before any element computes. Links from such an element never make a loop.
 - `RunInfo(settings, name_to_id, seed=1, run=0)` in `base.py`, frozen, with `dt`, `n_steps`, `date_at(t: float) -> date` and `random(element_id: str) -> numpy.random.Generator` (stream from seed, run and the CRC-32 of the id). `date_at`: with a calendar date, that date plus whole days; otherwise day 0 is 1 January of a year with 365 days, repeated.
-- `SimState.memory: dict[str, object]`, for what an element remembers during a run. Nothing from a run is stored on the element itself.
+- `SimState.run: RunInfo | None = None`, and `SimState.memory: dict[str, object]` for what an element remembers during a run. Nothing from a run is stored on the element itself.
 - `hydrosim.model.elements.ELEMENT_TYPES: dict[str, type[ElementBase]]`, used by the serialiser.
 - `tests/helpers.py`: `run_element(element, inputs: dict[str, list[float]], dt=1.0, start_date=None) -> dict[str, list[float]]` runs the real `SimulationRunner` with a Time Series (step) per input and a chart per output, and returns every output by name.
 - `Lag`: fields `days` (default 1, above 0), `starting_value` (0), `units` (text, `-`). Input `input` (required), output `value`.
@@ -207,7 +207,7 @@ def test_catalogue_is_complete():
 - Produces:
   - `ElementBase.GROWING_INPUT: tuple[str, int] | None`, the prefix and the largest number: `("series_", 8)` for a chart, `("in_", 20)` for Sum. The rules that exist for charts (one free input, no gaps after removing, loading in any order) now go by this and not by type.
   - `FieldElement` with `OUTLETS`: `outlet_names() -> list[str]`. A name must pass `editing.name_problem`'s spelling rules, must not be a word the element uses for its other inputs or outputs, must not end in `_demand`, and must differ from the others even without regard to case. The reason is shown.
-  - `editing.set_parameters` keeps the links of a renamed outlet and rewrites `Dam.Town` in formulas. An outlet is renamed when the table has as many rows as before and only the name in its row changed.
+  - `editing.set_parameters` keeps the links of every port of a renamed outlet and rewrites `Dam.Town` in formulas. An outlet is renamed when the table has as many rows as before and only the name in its row changed.
 - `Sum`: field `units`. Inputs `in_1`…; output `total`.
 - `Splitter`: fields `mode` (`share` "By share", `amount` "By amount"), `outlets` (table: name; number "Share" or "Amount"), `units`. Input `inflow` (required). Outputs: one per outlet, then `remainder`.
 
@@ -283,6 +283,7 @@ def test_pool(kw, dt, inflows, expected): ...     # two steps with constant infl
   Also:
   - `test_pool_keeps_every_drop`, for steps 0.25, 1 and 2 and 50 random models each (seed 1): change in storage equals (inflows − deliveries − overflow) × dt in every step.
   - `test_linked_demand_replaces_the_number` for both elements.
+  - `test_renaming_an_outlet_keeps_its_demand`: `Town` becomes `City` through `set_parameters`; the links of `Town` and of `Town_demand` both stay.
   - `test_pool_level_and_flows`: a formula reading `Dam` gets the storage at the start of the step, one reading `Dam.Town` gets this step's delivery, as with Water Store.
   - `test_pool_in_a_loop`: an outlet that returns to an inflow through a formula runs, with the one-step-late warning.
 
@@ -464,7 +465,7 @@ def test_mean_and_spread(kw, mean, sd):          # 100,000 steps, seed 1; within
   - Rain, 100,000 days with the default rows: a third of the days are wet (± 0.01), rain follows a wet day with chance 0.6 (± 0.01), mean 2.667 (± 3 %). With January all 0 there is no rain in January and there is in February. With step 0.25 each day's four values are equal, and with step 2 each value is the mean of the two days made with step 1.
 
 - [ ] **Step 2: Run them.** Expected: fail, modules missing.
-- [ ] **Step 3: Implement.** All values of a run are made in `prepare_run` with numpy, kept by run and not saved. Cutting: draw uniformly between the chances of the two limits and use the inverse distribution. Log-normal from mean m and sd s: variance of the logarithm ln(1 + s²/m²). Gumbel: scale s√6/π, location m − 0.5772156649 × scale. Whether the first day is wet: chance a / (1 + a − b).
+- [ ] **Step 3: Implement.** All values of a run are made in `initialise` with numpy and kept in `state.memory`. Cutting: draw uniformly between the chances of the two limits and use the inverse distribution. Log-normal from mean m and sd s: variance of the logarithm ln(1 + s²/m²). Gumbel: scale s√6/π, location m − 0.5772156649 × scale. Whether the first day is wet: chance a / (1 + a − b).
 - [ ] **Step 4: Run the full suite.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat: Random Value and Rain Generator`
 
@@ -492,7 +493,7 @@ def test_mean_and_spread(kw, mean, sd):          # 100,000 steps, seed 1; within
   - In the window: Stop during 1,000 runs ends within 2 seconds and leaves the previous state; New during the runs shows nothing of the old model; the progress bar never goes back; changing the number of runs marks results as out of date and can be undone.
 
 - [ ] **Step 2: Run them.** Expected: fail.
-- [ ] **Step 3: Implement.** Each run calls `prepare_run` with its number, then `initialise`. Progress counts all steps of all runs. Medians and bands are worked out once, after the last run.
+- [ ] **Step 3: Implement.** `prepare_run` is called once. Each run gets a new `SimState`, whose `run` holds its number, and calls `initialise`. The balance lines in the log are written for a single run only. Progress counts all steps of all runs. Medians and bands are worked out once, after the last run.
 - [ ] **Step 4: Run the full suite.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat: many runs with random inputs`
 
@@ -506,7 +507,7 @@ def test_mean_and_spread(kw, mean, sd):          # 100,000 steps, seed 1; within
 **Interfaces:**
 - Consumes: `ResultsStore.get_runs`, `get_band`.
 - Produces: `summarise(runs: ndarray, dt: float) -> dict[str, tuple[float, float | None, float | None]]` with the keys `Lowest`, `Highest`, `Mean`, `Last`, `Total`: the value for one run, or the median, 5th and 95th percentile of that value over the runs. `Total` is the sum × dt.
-- The chart window has three views: Chart, Table, Statistics. Statistics has one row per shown series and one column per key; with several runs a cell reads `82.1 (71.0 to 97.3)`. Total is left empty for levels, because adding up a stored volume means nothing.
+- The chart window has three views: Chart, Table, Statistics. Statistics has one row per shown series and one column per key; with several runs a cell reads `82.1 (71.0 to 97.3)`. Total is shown only for outputs whose units end in `/day` and is left empty otherwise, because adding up a volume, a level or a flow in m³/s day by day means nothing.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -518,7 +519,7 @@ def test_summarise():
     assert many["Highest"] == (100, 10, 190) and many["Total"] == (150, 15, 285)
 ```
 
-  In the window: with 20 runs the chart has a filled band per series and the legend says "median of 20 runs"; with one run neither; hiding a series hides its band and its row; the statistics follow a new run; the texts on the page fit their columns at the window's smallest size; the statistics can be copied like the table.
+  In the window: with 20 runs the chart has a filled band per series and the legend says "median of 20 runs"; with one run neither; hiding a series hides its band and its row; the statistics follow a new run; Total is filled for `mm/day` and `m3/day` and empty for `m3`, `m` and `m3/s`; the texts on the page fit their columns at the window's smallest size; the statistics can be copied like the table.
 
 - [ ] **Step 2: Run them.** Expected: fail.
 - [ ] **Step 3: Implement.** Use `SeriesConfig.unc_low` and `unc_high`, which exist for this.

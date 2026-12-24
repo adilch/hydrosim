@@ -157,7 +157,7 @@ The run settings get **Number of runs** (1 to 1,000) and **Random seed**. The sa
 
 A chart then shows the median as a line and the range from the 5th to the 95th percentile as a band. The median is taken separately for each day, so the line is not one of the runs. The legend says "median of 100 runs".
 
-The chart window gets a third view next to chart and table: **Statistics**. For each series: lowest, highest, mean, last value, and total × dt. With many runs these are worked out for each run first, and the view shows the median and the 5th and 95th percentiles of the results. For example: "highest storage: 82 (71 to 97)".
+The chart window gets a third view next to chart and table: **Statistics**. For each series: lowest, highest, mean, last value, and, for rates per day, the total over the run. With many runs these are worked out for each run first, and the view shows the median and the 5th and 95th percentiles of the results. For example: "highest storage: 82 (71 to 97)".
 
 CSV export gets two more columns per series, `_p5` and `_p95`.
 
