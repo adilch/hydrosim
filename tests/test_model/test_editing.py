@@ -622,11 +622,11 @@ def test_a_link_by_hand_follows_the_outlet():
     assert x.formula == "Dam.City" and inputs(g, x) == {"Dam.City": ("Dam", "Farm")}
 
 
-def test_a_formula_that_waits_for_the_new_name_is_linked():
+def test_a_formula_that_waits_for_an_outlet_is_not_linked_to_a_renamed_one():
     g, dam, chart, x = dam_model("Dam.City + 1")
     assert inputs(g, x) == {}
     assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
-    assert inputs(g, x) == {"Dam.City": ("Dam", "City")}
+    assert x.formula == "Dam.City + 1" and inputs(g, x) == {}
 
 
 @pytest.mark.parametrize("name", ["farm", "max", "rain", "unmet", "inflow_2", "Town_demand", ""])
@@ -649,8 +649,10 @@ def test_a_damaged_table_can_be_repaired(damaged):
 TOWN_AND_FARM = [["Town", 0.1], ["Farm", 0.2]]
 FARM_AND_TOWN = [["Farm", 0.2], ["Town", 0.1]]
 OTHER_TOWN    = [["Mill", 0.3], ["Town", 0.2]]      # Town is gone, and Farm is called Town
+CITY_AND_FARM = [["City", 0.1], ["Farm", 0.2]]      # Town is called City
 
 OPEN_TOWN = ["'X' has unconnected required input port 'Weir.Town'"]
+OPEN_CITY = ["'X' has unconnected required input port 'Weir.City'"]
 
 
 def weir_model(formula, outlets=TOWN_AND_FARM):
@@ -662,6 +664,12 @@ def weir_model(formula, outlets=TOWN_AND_FARM):
     editing.link(g, feed.id, "value", weir.id, "inflow")
     editing.link(g, x.id, "value", chart.id, "series_1")
     return g, weir, x
+
+
+def unlink(g, x, *ports):
+    """Delete the links of these inputs of x, or of all."""
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)
+                           if not ports or c.to_port_name in ports])
 
 
 def result(g, x):
@@ -727,15 +735,66 @@ def test_an_input_that_an_edit_left_open_stays_so_after_the_next(values):
     assert x.formula == "Weir.Town" and inputs(g, x) == {} and result(g, x) == OPEN_TOWN
 
 
-@pytest.mark.parametrize("outlets", [
-    [*TOWN_AND_FARM, ["City", 0.4]], [["City", 0.4]],
-    [["City", 0.1], ["Farm", 0.2]],                                 # Town has this name now
+@pytest.mark.parametrize("outlets, linked", [
+    ([*TOWN_AND_FARM, ["City", 0.4]], True),
+    ([["City", 0.4]], True),
+    ([["City", 0.1]], True),                                        # another number of rows
+    ([["City", 0.4], ["Farm", 0.2]], True),                         # another name and number
+    (CITY_AND_FARM, False),                                         # Town has this name now
 ])
-def test_an_open_input_is_linked_to_a_new_outlet(outlets):
+def test_an_open_input_is_linked_only_to_an_outlet_that_is_added(outlets, linked):
     g, weir, x = weir_model("weir.CITY + Weir.remainder")
-    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    unlink(g, x)
     assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
-    assert inputs(g, x) == {"weir.CITY": ("Weir", "City")}          # the remainder is not new
+    # (The remainder was there before)
+    assert inputs(g, x) == ({"weir.CITY": ("Weir", "City")} if linked else {})
+
+
+@pytest.mark.parametrize("formula, unlinked, after, new_formula, removed, expected", [
+    # They named two outlets, or one of them named none: the common input is open
+    ("Weir.Town + Weir.Farm", "Weir.Town", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir.Town - Weir.Farm", "Weir.Town", OTHER_TOWN, "Weir.Town - Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir + Weir.Farm", "Weir", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir.Town + Weir.Farm", "Weir.Farm", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Town + Weir.City", "Weir.City", CITY_AND_FARM, "Weir.City + Weir.City",
+     ["Weir.Town → X"], OPEN_CITY),
+    # They named the same outlet: the one link is for both
+    ("Weir + Weir.Town", "Weir", FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir + Weir.Town", "Weir.Town", FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir.town + Weir.Town", "Weir.town", CITY_AND_FARM, "Weir.City + Weir.City", [], 20),
+])
+def test_an_open_input_that_becomes_one_with_a_linked_one(
+        formula, unlinked, after, new_formula, removed, expected):
+    g, weir, x = weir_model(formula)
+    unlink(g, x, unlinked)
+    assert len(inputs(g, x)) == 1
+    assert editing.set_parameters(g, weir.id, {"outlets": after}) == removed
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("formula, new_formula, removed", [
+    ("Weir", "Weir.Town", []),
+    ("Weir.Town", "Weir.Town", []),
+    ("Weir.Town + Weir.Farm", "Weir.Town + Weir.Town", ["Weir.Farm → X"]),
+    ("Weir + Weir.Farm", "Weir.Town + Weir.Town", ["Weir.Farm → X"]),
+])
+def test_a_later_edit_gives_the_name_of_a_removed_outlet_to_another(formula, new_formula, removed):
+    g, weir, x = weir_model(formula)
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.Town → X"]
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.2]]}) == removed
+    assert x.formula == new_formula and result(g, x) == OPEN_TOWN
+
+
+@pytest.mark.parametrize("formula, new_formula", [("Weir", "Weir"), ("Weir.Town", "Weir.City")])
+def test_a_link_that_was_deleted_does_not_come_back_with_a_new_name(formula, new_formula):
+    g, weir, x = weir_model(formula)
+    unlink(g, x)
+    assert editing.set_parameters(g, weir.id, {"outlets": CITY_AND_FARM}) == []
+    assert x.formula == new_formula and inputs(g, x) == {}
 
 
 @pytest.mark.parametrize("values", [
@@ -765,6 +824,57 @@ def test_links_by_hand_give_the_same_after_another_order(formula, port, source, 
     assert result(g, x) == expected
     assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
     assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("by_hand, unlinked", [("Weir", "Weir.Town"), ("Weir.Town", "Weir")])
+def test_an_open_input_does_not_get_a_link_by_hand(by_hand, unlinked):
+    """Both say Town, but the one that is linked reads Farm. So they stay two inputs."""
+    g, weir, x = weir_model("Weir + Weir.Town")
+    unlink(g, x)
+    editing.link(g, weir.id, "Farm", x.id, by_hand)
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == "Weir + Weir.Town" and inputs(g, x) == {by_hand: ("Weir", "Farm")}
+    assert result(g, x) == [f"'X' has unconnected required input port '{unlinked}'"]
+
+
+@pytest.mark.parametrize("other_link, removed", [
+    (True, ["Weir.Farm → X", "Weir.Town → X"]), (False, ["Weir.Farm → X"])])
+def test_inputs_that_get_one_name_but_read_two_outlets(other_link, removed):
+    """Both say Town, in two spellings, and one is linked by hand to Farm."""
+    g, weir, x = weir_model("Weir.Town + Weir.town")
+    unlink(g, x, *(["Weir.town"] if other_link else []))
+    editing.link(g, weir.id, "Farm", x.id, "Weir.town")
+    assert sorted(editing.set_parameters(g, weir.id, {"outlets": CITY_AND_FARM})) == removed
+    assert x.formula == "Weir.City + Weir.City" and result(g, x) == OPEN_CITY
+
+
+@pytest.mark.parametrize("formula, port, source, after, expected", [
+    ("Weir.Town + Weir.Farm", "Weir.Town", "Farm", OTHER_TOWN, OPEN_TOWN),
+    ("Weir.Town + Weir.City", "Weir.City", "Town", CITY_AND_FARM, OPEN_CITY),
+])
+def test_inputs_that_get_one_name_but_named_two_outlets(formula, port, source, after, expected):
+    """By hand both were linked to the same outlet, but the formula said something else."""
+    g, weir, x = weir_model(formula)
+    unlink(g, x, port)
+    editing.link(g, weir.id, source, x.id, port)
+    assert editing.set_parameters(g, weir.id, {"outlets": after}) == [f"Weir.{source} → X"] * 2
+    assert result(g, x) == expected
+
+
+def test_a_renamed_element_is_linked_only_where_it_is_named():
+    g, weir, x = weir_model("Lake + Weir")
+    unlink(g, x)
+    editing.rename(g, by_name(g, "Feed").id, "Lake")
+    assert inputs(g, x) == {"Lake": ("Lake", "value")}
+
+
+def test_an_input_that_lost_its_link_is_not_given_to_an_added_outlet():
+    """X says City, which there is not, and is linked by hand to Town. Town goes, City comes."""
+    g, weir, x = weir_model("Weir.City")
+    editing.link(g, weir.id, "Town", x.id, "Weir.City")
+    outlets = [["City", 0.4], ["Farm", 0.2]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == ["Weir.Town → X"]
+    assert x.formula == "Weir.City" and result(g, x) == OPEN_CITY
 
 
 def test_an_input_that_lost_its_link_is_not_given_to_a_new_name():

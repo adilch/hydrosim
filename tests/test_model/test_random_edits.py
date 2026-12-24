@@ -53,12 +53,21 @@ def start_model(rng):
     path = rng.choice([None, "outlets", "outlets", *EXAMPLES])
     if path in (None, "outlets"):
         graph = model_with_outlets() if path else ModelGraph()
+        if rng.random() < 0.5:
+            unlink_formulas(rng, graph)
         return graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
     graph, settings, _ = ModelSerialiser.load(path)
     for element in graph.elements.values():
         if isinstance(element, TimeSeries):
             del element.data[5:]     # a year of rows would only slow the test down
     return graph, settings
+
+
+def unlink_formulas(rng, graph):
+    """Leave some inputs of formulas open, as a user or an earlier edit can."""
+    editing.delete(graph, [], [
+        c.id for c in graph.connections.values()
+        if isinstance(graph.get_element(c.to_element_id), Expression) and rng.random() < 0.3])
 
 
 def pick_name(rng, graph):
@@ -91,7 +100,8 @@ def change_outlets(rng, rows):
     """A table of outlets after one or two changes, each a name and a number."""
     rows = [list(row) for row in rows]
     for _ in range(rng.choice([1, 1, 2])):
-        change = rng.choice(["add", "add", "remove", "rename", "rename", "number", "swap", "shuffle"])
+        change = rng.choice(["add", "add", "remove", "rename", "rename", "number", "swap", "shuffle",
+                             "pass on"])
         if change == "add" or not rows:
             rows.insert(rng.randint(0, len(rows)), [rng.choice(OUTLETS[:5]), rng.choice([0.1, 0.2])])
         elif change == "remove":
@@ -103,6 +113,10 @@ def change_outlets(rng, rows):
         elif change == "swap":
             one, other = rng.choice(rows), rng.choice(rows)
             one[0], other[0] = other[0], one[0]
+        elif change == "pass on":           # one outlet makes way, and another one gets its name
+            one, other = rng.choice(rows), rng.choice(rows)
+            other[0] = one[0]
+            one[:] = [rng.choice(OUTLETS[:5]), 0.05]
         else:
             rng.shuffle(rows)
     return rows
@@ -110,8 +124,8 @@ def change_outlets(rng, rows):
 
 def what_formulas_read(graph):
     """
-    For every Expression and each place where its formula names an element: what is
-    linked there, as (element id, output) or None, and what the name stands for.
+    For every Expression and each place where its formula names an element: the input,
+    what is linked to it, as (element id, output) or None, and what its name stands for.
     """
     reads = {}
     for x in graph.elements.values():
@@ -124,55 +138,74 @@ def what_formulas_read(graph):
             for name in names:
                 if name in x.input_ports:
                     source, output = editing.named_output(graph, name)
-                    reads[x.id].append((links.get(name), (source and source.id, output)))
+                    reads[x.id].append((name, links.get(name), (source and source.id, output)))
     return reads
 
 
-def output_after(output, old_rows, new_rows):
-    """The name that an output has after a change of the outlets; None if it is gone."""
-    row = next((n for n, (name, _) in enumerate(old_rows) if name == output), None)
-    if row is None:
-        return output                       # it belongs to no outlet
+def rows_after(old_rows, new_rows):
+    """
+    What a change of the outlets does to their names, as {old name: new name, or None if
+    the outlet is gone}, and the names of the outlets that it adds.
+    """
     renamed = [len(old_rows) == len(new_rows) and old[1] == new[1] and old[0] != new[0]
                for old, new in zip(old_rows, new_rows)]
-    if row < len(renamed) and renamed[row]:
-        return new_rows[row][0]
-    for n, (name, _) in enumerate(new_rows):
-        if name == output:                  # or another outlet is called so now
-            return None if n < len(renamed) and renamed[n] else output
-    return None
+    kept = [name for n, (name, _) in enumerate(new_rows) if n >= len(renamed) or not renamed[n]]
+    names = {name: name if name in kept else None for name, _ in old_rows}
+    names.update((old[0], new[0]) for old, new, is_new in zip(old_rows, new_rows, renamed) if is_new)
+    old_names = {name.lower() for name, _ in old_rows}
+    return names, [name for name in kept if name.lower() not in old_names]
 
 
 def check_formulas(graph, element, old_rows, new_rows, before, removed):
     """
-    Every input that is still linked reads the same outlet, and says so. One that was
-    open is linked only to an outlet with a new name.
+    An input that is linked now read the same outlet before, at every place of the formula
+    where it is, or it was open and names an outlet that this edit added. All others are
+    open, and what was removed is reported.
     """
-    after = what_formulas_read(graph)
-    old_names = {name.lower() for name, _ in old_rows}
-    new_outlets = {(element.id, name) for name, _ in new_rows if name.lower() not in old_names}
+    names, added = rows_after(old_rows, new_rows)
+    after, lost = what_formulas_read(graph), set()
     for x_id, old in before.items():
         new = after[x_id]
         assert len(new) == len(old)
-        for (was, _), (now, _) in zip(old, new):
-            if was is not None and was[0] == element.id:
-                was = was[0], output_after(was[1], old_rows, new_rows)
-            assert was is None or now is None or now == was
-            # "Weir + Weir.Town" can become one input, and one of them was linked
-            linked = {now for (was, _), (now, _) in zip(old, new) if was is not None}
-            assert was is not None or now is None or now in new_outlets | linked
+        for name, now, stands_for in set(new):
+            # "Weir + Weir.Town" can become one input. An open one would read what it names.
+            places = {(link, meaning) for (_, link, meaning), (new_name, *_) in zip(old, new)
+                      if new_name == name}
+            reads = {(link or meaning, meaning) for link, meaning in places}
+            links = {link for link, _ in places if link}
+            expected = None
+            if links and len(reads) == 1:
+                source, output = links.pop()
+                output = names.get(output, output) if source == element.id else output
+                expected = output and (source, output)
+            elif not links and all(output is None for _, (_, output) in places):
+                if stands_for in [(element.id, outlet) for outlet in added]:
+                    expected = None if graph.would_loop(element.id, x_id) else stands_for
+            assert now == expected
+            if now is None:
+                lost |= {(x_id, *link) for link, _ in places if link}
         # Links by hand can go to something else than the name says
-        if all(link in (None, meaning) for link, meaning in old):
-            assert all(link in (None, meaning) for link, meaning in new)
-        x = graph.get_element(x_id)
-        gone = any(text.endswith(f" → {x.name}") for text in removed)
-        lost = any(was is not None and now is None for (was, _), (now, _) in zip(old, new))
-        assert gone == lost                 # what is reported is open, and the other way round
+        if all(link in (None, meaning) for _, link, meaning in old):
+            assert all(link in (None, meaning) for _, link, meaning in new)
+
+    def name_of(element_id):
+        return graph.get_element(element_id).name
+
+    texts = {f"{name_of(source)}.{output} → {name_of(x_id)}" for x_id, source, output in lost}
+    assert texts == {text for text in removed
+                     if isinstance(graph.get_element_by_name(text.rpartition(" → ")[2]), Expression)}
+
+
+def random_outlets(rng, graph, element):
+    old_rows, formulas = element.parameters()[element.OUTLETS], what_formulas_read(graph)
+    rows = change_outlets(rng, old_rows)
+    removed = editing.set_parameters(graph, element.id, {element.OUTLETS: rows})
+    check_formulas(graph, element, old_rows, rows, formulas, removed)
 
 
 def random_edit(rng, graph):
     action = rng.choice(["add", "add", "delete", "rename", "set_formula",
-                         "link", "link", "move", "curve", "outlets", "outlets", "units"])
+                         "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -206,14 +239,12 @@ def random_edit(rng, graph):
             element.id, rng.choice([*element.output_ports, "nothing"]),
             target.id, rng.choice(free or inputs or ["nothing"]),
         )
+    elif action == "unlink":
+        unlink_formulas(rng, graph)
     elif action == "outlets":
         elements = [el for el in graph.elements.values() if getattr(el, "OUTLETS", None)]
         if elements:
-            element = rng.choice(elements)
-            old_rows, formulas = element.parameters()[element.OUTLETS], what_formulas_read(graph)
-            rows = change_outlets(rng, old_rows)
-            removed = editing.set_parameters(graph, element.id, {element.OUTLETS: rows})
-            check_formulas(graph, element, old_rows, rows, formulas, removed)
+            random_outlets(rng, graph, rng.choice(elements))
     elif action == "units":
         element = pick_element(rng, graph, FieldElement)
         if element is not None:     # refused for a Splitter without outlets
@@ -272,3 +303,27 @@ def test_random_edits(seed):
     for _ in range(steps):
         history.undo()
     assert history.current == first
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_random_changes_of_outlets(seed):
+    """Formulas that name outlets in many ways, with inputs that are open or linked by hand."""
+    rng = random.Random(seed)
+    graph = model_with_outlets()
+    formulas = [el for el in graph.elements.values() if isinstance(el, Expression)]
+    for _ in range(25):
+        element = graph.get_element_by_name(rng.choice(["Dam", "Weir"]))
+        x, outputs = rng.choice(formulas), list(element.output_ports)
+        terms = [f"{element.name}.{name}" for name in (*outputs, rng.choice(OUTLETS[:4]))]
+        terms += [element.name, terms[0].lower()]
+        editing.set_formula(graph, x.id, " + ".join(rng.sample(terms, 3)))
+        unlink_formulas(rng, graph)
+        linked = {c.to_port_name for c in graph.get_connections_to(x.id)}
+        for port in x.input_ports:
+            if port not in linked and rng.random() < 0.2:
+                editing.link(graph, element.id, rng.choice(outputs), x.id, port)
+        try:
+            random_outlets(rng, graph, element)
+        except editing.EditError:
+            pass
+        check(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))

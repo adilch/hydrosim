@@ -159,7 +159,8 @@ class ModelGraph:
         from hydrosim.engine.parser import ExpressionParser
         name = self._elements[element_id].name
         self._replace_in_formulas(
-            lambda text: ExpressionParser.with_output(text, name, output), keep_links=True)
+            lambda text: ExpressionParser.with_output(text, name, output),
+            (element_id, output))
 
     @property
     def elements(self) -> dict[str, ElementBase]:
@@ -395,13 +396,14 @@ class ModelGraph:
         element.set_input_count(min(count, element.GROWING_INPUT[1]))
 
     def _replace_in_formulas(
-        self, replace: Callable[[str], str], keep_links: bool = False
+        self, replace: Callable[[str], str], named: tuple[str, str] | None = None
     ) -> None:
         """
         Put every formula, and the input names of the links into it, through replace().
         Two spellings of a name become one input, which keeps the first of their links.
-        With keep_links, a formula stays as it is if such links come from different
-        outputs, as links by hand can.
+        If `named` gives the output that they all stand for, as (element id, output), a
+        formula stays as it is if they do not read the same: links by hand can come from
+        another output. An open input counts as reading the one that it names.
         """
         from hydrosim.model.elements.expression import Expression
         for expression in self._elements.values():
@@ -411,10 +413,12 @@ class ModelGraph:
             if formula == expression.formula:
                 continue
             links = self.get_connections_to(expression.id)
-            sources = {(replace(c.to_port_name), c.from_element_id, c.from_port_name)
-                       for c in links}
-            if keep_links and len(sources) > len({name for name, *_ in sources}):
-                continue
+            if named:
+                sources = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in links}
+                reads   = {(replace(port), sources.get(port, named))
+                           for port in expression.input_ports}
+                if len(reads) > len({port for port, _ in reads}):
+                    continue
             expression.set_formula(formula)
 
             taken: set[str] = set()

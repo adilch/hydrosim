@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
@@ -119,8 +119,8 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
     outputs then. An outlet with a new name keeps its links, and formulas follow.
     A formula goes on reading the same output, or none: if the name of the element alone
     now stands for another output, the one that it stood for is written into the formula,
-    and an input that loses its link stays open. An open input is linked only if it names
-    an output that is new, or it could read an outlet that has the name of an earlier one.
+    and an input that loses its link stays open. An open input is linked only if it named
+    nothing before and names an output that is added now, not one with a new name.
     Returns the links that were removed, worded as in refresh_links().
     Raises EditError, and changes nothing, if the element could not be used with them.
     """
@@ -146,26 +146,32 @@ def set_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> list[
     def is_gone(port: str, ports: Mapping) -> bool:
         return port in passed_on or renamed.get(port, port) not in ports
 
-    # The inputs that lose their link, by the names that they will have. Two inputs can get
-    # the same name: "Weir.Town + Weir.Farm", if Town is removed and Farm is called Town.
-    # Then both lose their link, or the formula would read the one outlet twice.
+    # Two inputs of a formula can get the same name, and are one input then: "Weir.Town +
+    # Weir.Farm", if Town is removed and Farm is called Town. It is linked only if they
+    # did not differ in what they named and read.
     new_name = with_new_ports(element.name, renamed)
-    left_open = {
-        (conn.to_element_id, new_name(conn.to_port_name))
-        for conn in graph.connections.values()
+    inputs   = _inputs_that_name(graph, element, new_name)
+
+    def loses_its_link(conn: Connection) -> bool:
         if (conn.from_element_id == element_id
-            and is_gone(conn.from_port_name, changed.output_ports))
-        or (conn.to_element_id == element_id
-            and is_gone(conn.to_port_name, changed.input_ports))}
-    links = [conn for conn in graph.connections.values()
-             if (conn.to_element_id, new_name(conn.to_port_name)) in left_open]
+                and is_gone(conn.from_port_name, changed.output_ports)):
+            return True
+        if (conn.to_element_id == element_id
+                and is_gone(conn.to_port_name, changed.input_ports)):
+            return True
+        return len(inputs.get((conn.to_element_id, new_name(conn.to_port_name)), ())) > 1
+
+    links   = [conn for conn in graph.connections.values() if loses_its_link(conn)]
     removed = [_remove_link(graph, conn) for conn in links]
 
-    known = {output.lower() for output in element.output_ports}
     element.set_parameters(values)
     graph.rename_ports(element_id, renamed)
-    new_outputs = [output for output in element.output_ports if output.lower() not in known]
-    _link_formulas(graph, element, new_outputs, left_open)
+
+    nothing = (element_id, None)
+    for (expression_id, name), before in inputs.items():
+        if (before == {(nothing, nothing)}
+                and named_output(graph, name)[1] not in renamed.values()):
+            _link_input(graph, graph.get_element(expression_id), name)
     return removed
 
 
@@ -275,7 +281,11 @@ def refresh_links(graph: ModelGraph, element_id: str) -> list[str]:
             left_open.add((target.id, conn.to_port_name))
             removed.append(_remove_link(graph, conn))
 
-    _link_formulas(graph, element, element.output_ports, left_open)
+    for expression in _expressions(graph):
+        for name in expression.input_ports:
+            source, _ = named_output(graph, name)
+            if source is element and (expression.id, name) not in left_open:
+                _link_input(graph, expression, name)
     return removed
 
 
@@ -330,22 +340,25 @@ def _links_to_keep(
     return kept
 
 
-def _link_formulas(
-    graph:     ModelGraph,
-    element:   ElementBase,
-    outputs:   Collection[str],
-    left_open: set[tuple[str, str]],
-) -> None:
+def _inputs_that_name(
+    graph: ModelGraph, element: ElementBase, new_name: Callable[[str], str]
+) -> dict[tuple[str, str], set[tuple]]:
     """
-    Link the unlinked inputs of all formulas that name one of these outputs of an element,
-    but not the inputs in left_open, as (element id, input).
+    The inputs of formulas that name an element, by the id of the Expression and the name
+    that new_name() gives them. For each the output that it names, as (element id, output
+    or None), and the output that it reads. An open input counts as reading what it names.
     """
+    links = {(c.to_element_id, c.to_port_name): (c.from_element_id, c.from_port_name)
+             for c in graph.connections.values()}
+    inputs: dict[tuple[str, str], set[tuple]] = {}
     for expression in _expressions(graph):
         for name in expression.input_ports:
             source, output = named_output(graph, name)
-            if (source is element and output in outputs
-                    and (expression.id, name) not in left_open):
-                _link_input(graph, expression, name)
+            if source is element:
+                named = (element.id, output)
+                read  = links.get((expression.id, name), named)
+                inputs.setdefault((expression.id, new_name(name)), set()).add((named, read))
+    return inputs
 
 
 def _link_by_name(graph: ModelGraph, expression: Expression) -> None:
