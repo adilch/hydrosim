@@ -116,6 +116,7 @@ class Field:
   - `check_run(settings: SimulationSettings) -> list[ValidationError]`, reported with the other errors before a run.
   - `initialise(state) -> None`, now called for every element at the start of each run. `state.run` tells which run it is.
   - `READY_AT_START: bool = False` and `start_step(state) -> None`: when true, the outputs are set in `start_step`, before any element computes. Links from such an element never make a loop.
+  - Whole-number fields accept `2.0` and keep it as `2`, table cells included, because an undo state holds every number as a decimal. `2.5` is refused by `validate`.
 - `RunInfo(settings, name_to_id, seed=1, run=0)` in `base.py`, frozen, with `dt`, `n_steps`, `date_at(t: float) -> date` and `random(element_id: str) -> numpy.random.Generator` (stream from seed, run and the CRC-32 of the id). `date_at`: with a calendar date, that date plus whole days; otherwise day 0 is 1 January of a year with 365 days, repeated.
 - `SimState.run: RunInfo | None = None`, and `SimState.memory: dict[str, object]` for what an element remembers during a run. Nothing from a run is stored on the element itself.
 - `hydrosim.model.elements.ELEMENT_TYPES: dict[str, type[ElementBase]]`, used by the serialiser.
@@ -477,7 +478,7 @@ def test_mean_and_spread(kw, mean, sd):          # 100,000 steps, seed 1; within
 
 **Interfaces:**
 - Produces:
-  - `SimulationSettings.runs: int = 1` (1 to 1,000) and `seed: int = 1` (0 to 999,999,999).
+  - `SimulationSettings.runs: int = 1` (1 to 1,000) and `seed: int = 1` (0 to 999,999,999). Both are still whole numbers after an undo.
   - `ResultsStore(timesteps, tracked, element_names, runs=1)`, with `runs`, `begin_run(index)`, `get_runs(element_id, port) -> ndarray` of shape (runs, steps), `get_band(element_id, port) -> tuple[ndarray, ndarray] | None` (5th and 95th percentile per step; `None` for one run). `get_series` gives the median per step when there are several runs. `export_dataframe` adds `<name>_p5` and `<name>_p95` then.
   - The file holds `runs` and `seed` in `simulation_settings` only when they are not 1. `file_format_version` is `"2"` when they are written or when an element is not one of the original six, else `"1"`. `CURRENT_FORMAT_VERSION = "2"`.
   - The run settings dialog has "Number of runs" and "Random seed", with the note "Only used when the model has a Random Value or Rain Generator."
