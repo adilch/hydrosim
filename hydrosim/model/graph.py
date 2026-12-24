@@ -6,6 +6,9 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
+import keyword
+import re
+
 import networkx as nx
 
 from hydrosim.model.base import (
@@ -14,6 +17,9 @@ from hydrosim.model.base import (
     ElementBase,
     ValidationError,
 )
+
+# A whole name in a formula; the lookbehind leaves out the port after a dot
+_NAME_IN_FORMULA = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
 
 
 class ModelGraph:
@@ -78,7 +84,8 @@ class ModelGraph:
 
     def rename_element(self, element_id: str, new_name: str) -> None:
         """
-        Rename an element.
+        Rename an element, and update the formulas that use it and the links
+        into them.
         Raises ValueError if new_name is already taken by another element.
         """
         element = self._elements[element_id]
@@ -88,16 +95,15 @@ class ModelGraph:
             raise ValueError(
                 f"Element name '{new_name}' is already used by '{existing.id}'"
             )
+        old_name = element.name
+        if new_name == old_name:
+            return
         element.name = new_name
 
-        # Rebuild input ports on any Expression that references the old name
-        old_name = element.name
         from hydrosim.model.elements.expression import Expression
         for el in self._elements.values():
             if isinstance(el, Expression) and el.formula:
-                # Simple string replacement in formula, then rebuild ports
-                if old_name in el.formula:
-                    el.set_formula(el.formula.replace(old_name, new_name))
+                self._rename_in_expression(el, old_name, new_name)
 
     @property
     def elements(self) -> dict[str, ElementBase]:
@@ -331,6 +337,34 @@ class ModelGraph:
         return {el.name.lower(): el.id for el in self._elements.values()}
 
     # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _rename_in_expression(self, expression, old_name: str, new_name: str) -> None:
+        """
+        Replace old_name, in any spelling of its case, in one formula and in the
+        input names of the links into it. Two spellings become one input, which
+        keeps the first of their links.
+        """
+        from hydrosim.engine.parser import _RESERVED
+
+        def replace(match: re.Match) -> str:
+            word = match.group()
+            if word.lower() != old_name.lower() or keyword.iskeyword(word):
+                return word
+            # "max(" and "t" are the formula's own words; "t.overflow" is an element
+            is_element = match.string[match.end():].lstrip().startswith(".")
+            return word if word in _RESERVED and not is_element else new_name
+
+        formula = _NAME_IN_FORMULA.sub(replace, expression.formula)
+        if formula == expression.formula:
+            return
+        expression.set_formula(formula)
+
+        taken: set[str] = set()
+        for link in self.get_connections_to(expression.id):
+            link.to_port_name = _NAME_IN_FORMULA.sub(replace, link.to_port_name)
+            if link.to_port_name in taken:
+                self.remove_connection(link.id)
+            taken.add(link.to_port_name)
 
     def _should_add_nx_edge(self, from_element: ElementBase) -> bool:
         """
