@@ -1,0 +1,252 @@
+# HydroSim interface refresh: design
+
+Status: approved by the user on 2026-12-24. Stage 1 is being built.
+
+![The Hawkesbury model in the proposed layout](2026-12-24-interface-refresh.png)
+
+The picture is the real `Hawkesbury_Water_Balance_2020` model, with its saved positions, drawn in a 1440 × 860 window at 90 % zoom. It is a drawing, not working software. The Build tab also gets a "Tidy up" button that the picture leaves out.
+
+## Why
+
+HydroSim is for water resources engineers building water balance models. Today the interface gets in their way: elements on the canvas are large and full of detail, the list on the left takes a 200 px column, and every edit opens a pop-up window. The user asked for icons, menu tabs, compact elements and a layout inspired by their EasyFOAM app, and chose to do this before the modelling features.
+
+Checking the real window for this design also showed that basic editing can lose work. A tidier screen on top of that would not help anyone, so those fixes come first.
+
+## What is wrong today
+
+Problems 1 to 7 were reproduced in the running window, on copies of the example models. Problem 8, and the reservoir curve case below the table, were reproduced without the window.
+
+| # | What happens | Why |
+|---|---|---|
+| 1 | Edit a formula so it no longer uses one of its inputs, then save: **the file cannot be opened again**. No warning is given. | The old link stays, pointing at an input that no longer exists. `ModelSerialiser.from_dict` then refuses the whole file. |
+| 2 | Delete an element: it leaves the canvas but **stays in the model**, still runs, is saved, and is back when the file is reopened. The model is not marked unsaved. | `HydroView._delete_selected` only calls `HydroScene.remove_element`. Nothing in the GUI calls `ModelGraph.remove_element`. |
+| 3 | Links cannot be deleted. | `HydroView.keyPressEvent` takes the Delete key and handles elements only, so the scene's link code never runs. |
+| 4 | Rename an element used in a formula: the formula keeps the old name and the model no longer runs. | Dialogs set `element.name` directly. `ModelGraph.rename_element` is unused, and reads the old name after overwriting it. |
+| 5 | Close, choose Save, cancel the file chooser: the window closes and the work is gone. | `closeEvent` and `_confirm_discard_changes` do not check whether the save happened. |
+| 6 | Changing the simulation settings does not mark the model unsaved. | `_on_sim_settings` never calls `_set_modified`. |
+| 7 | The example offered at first launch opens as one pile. | All five elements are saved at position 0, 0. |
+| 8 | A formula that uses a store both by its bare name and with a dot, such as `S - S.overflow`, **gives 0 at every step**. The model check finds nothing wrong. | `_build_local_ns` in `engine/parser.py` replaces the value of `S` with a helper object that has no value of its own. |
+
+Clearing a reservoir's curve while its `area` or `level` is linked damages the file in the same way as problem 1.
+
+More were found by reading the code:
+
+- Saving drops the model's description, author and creation date, because only the name is passed on.
+- Restoring an autosave makes the hidden autosave file the model's own file, so later saves go there. Autosaves are never removed, so the question comes back at each start.
+- Moving an element marks the results out of date, though no number changed.
+- The log opens itself every time a line is written to it, including when a model is opened.
+- The "time series too short" warning is raised by the Hawkesbury and Blue Mountains models although their data covers every step of the run: it compares with the end of the last step, not its start.
+
+## Goals
+
+1. No edit loses work or damages a file, and any edit can be undone.
+2. Elements cover about a quarter of the canvas area they cover today. In the Hawkesbury model that is 61,600 instead of 261,400 square px.
+3. Every command sits in one of five tabs, with an icon and a word. The few that are always visible may also appear as bare icons.
+4. A simple model (inputs, formula, store, chart) can be built, linked and run without a pop-up window. Loading a table of data is the exception.
+5. Every existing model file opens, and gives the same results as before, except formulas affected by problem 8. The file format does not change.
+
+## Not part of this
+
+- New modelling features: catchments, calendar months, evaporation on reservoirs, scenarios, water balance table, Excel paste, unit conversion. They get their own designs. This one leaves room for them.
+- A **Data** tab. The earlier mockup had one, but everything in it except CSV import belongs to those later features. It arrives with them.
+- Link thickness showing flow. It needs flows in comparable units, and today a link can carry mm/day, m³/day or a plain number. It belongs with the water balance table.
+- Rebuilding the results window. It keeps its own window and layout, and only takes the new colours and icons.
+- Routing links around elements.
+
+## What would make this a failure
+
+- A button that does nothing or says "coming soon".
+- An engineer who knows the current app cannot find a command, or a keyboard shortcut stops working.
+- A command that can only be found as an icon without a word.
+- Results change for an existing model, other than through the fix for problem 8.
+
+## Approaches considered
+
+| | What it means | Trade-off |
+|---|---|---|
+| **A. Restyle only** | Shrink the cards and list, keep the layout and pop-ups. | Quickest. Does not give tabs or a side panel, and leaves the editing problems. |
+| **B. Rebuild in stages, in the current toolkit (chosen)** | Replace one part of the PyQt6 window at a time. The app works after every stage. | More steps. The old and new styles sit side by side for a while. |
+| **C. New front end** | Rewrite the canvas and window in Qt Quick or web technology. | Smoothest look. Throws away about 6,400 lines of working interface code, and nothing is usable until late. |
+
+B is my choice, not something the user picked. The calculation engine is separate from the interface, so B hardly touches it.
+
+## Design
+
+### 1. Safe editing and undo
+
+**One place for edits.** All changes to a model go through a new module without any Qt code, `hydrosim/model/editing.py`: add, delete, rename, change formula, link, unlink, copy, paste, move, tidy. The window calls it and then redraws. It can be tested without opening a window.
+
+**Undo and redo** (Ctrl+Z, Ctrl+Y), 100 steps. Each step stores the elements, links and run settings as text. Measured on the two larger example models, storing or restoring one takes about 1 ms or less and 17 KB. One drag, one field change, one paste or one delete is one step. Undo keeps the zoom and position. It keeps the selection where the element still exists.
+
+**Unsaved and out of date.** Both come from comparing stored text rather than from flags:
+
+- Unsaved: the model differs from the last saved one. `ModelSerialiser.to_dict` writes the current time into its result, so leave the metadata out of the comparison.
+- Results out of date: something that affects numbers differs from the model that was run. Positions, descriptions and chart titles do not count. Undoing back to the model that was run makes its results current again.
+
+**Deleting.** Delete or Backspace removes selected elements and links. There is no confirmation question, because undo brings them back.
+
+**Renaming** updates every formula that uses the name, matching whole names only (`Rain` must not change `Rainfall`), including the `Name.area` form. Links survive.
+
+**Formulas and links stay in step.** When a formula is changed:
+
+- An input the formula no longer uses is removed, with its link.
+- An input that names an existing element is linked automatically. `BlueReservoir.area` links that output. A bare name links the main output: `storage` for a store, `volume` for a reservoir, the only output for the others.
+- A link that already exists and is still used is never re-pointed.
+
+**A reservoir's curve** can be cleared while `level` or `area` is linked. The links are removed with it, a message says so, and undo brings both back.
+
+**Damaged files** open again: links to inputs or outputs that do not exist are dropped, the rest loads, and a message names what was dropped. The file on disk is untouched until the user saves.
+
+**Closing.** Cancelling the file chooser, or a save that fails, returns to the model.
+
+**Saving** keeps the description, author and creation date that were in the file.
+
+**Autosave.** A restored autosave opens as an unsaved model, and Save asks where to put it. The autosave is removed when the model is saved, or when the user chooses not to restore it.
+
+**Problem 8** is fixed in the engine, so that `S` and `S.overflow` can be used in the same formula. It is the only change to the engine in this design.
+
+### 2. Tabs
+
+A 32 px row holds the logo, the five tabs and, on the right, buttons that are always visible: search, save, undo, redo as icons with tooltips, and Run. Under it a 56 px row shows the chosen tab's buttons: a 20 px icon above an 11 px word. Together they are 88 px high; the menu bar and toolbar they replace are 80 px. Double-clicking a tab hides or shows the button row.
+
+| Tab | Buttons |
+|---|---|
+| Home | New, Open, Recent, Save, Save as · Undo, Redo, Copy, Paste, Delete, Find · Examples, About, Exit |
+| Build | Constant, Time series · Store, Reservoir · Formula · Chart · Tidy up |
+| Run | Settings, Check · Run, Stop, Clear results · Debug, with its four levels of detail in a menu |
+| Results | Charts, Export chart, Export all |
+| View | Fit, Zoom in, Zoom out, 100 % · Details, Log · Theme |
+
+- The old menus go. Every current shortcut stays. The commands must be attached to the window itself, because shortcuts stop working when the menu holding them is removed.
+- While a run is going, Run turns into Stop with a progress line. A command that cannot be used is greyed out, and its tooltip says why.
+- The Help menu's "Documentation" entry does nothing today and is dropped until there is something to open.
+- If the window is too narrow for a tab, the last buttons move into a "more" menu.
+
+### 3. The canvas
+
+**Elements** are 40 px high and 120 to 180 px wide, in steps of 20, depending on the name. Longer names are shortened with "…", with the full name in the tooltip. All 26 names in the three example models fit without being shortened. An element shows its icon, its name and one line:
+
+| Element | Second line |
+|---|---|
+| Constant | value and units |
+| Time series | number of rows |
+| Store, Reservoir | small bar and starting level or volume |
+| Formula | units |
+| Chart | number of series |
+
+Everything else moves to the details panel and the tooltip. The internal ID is no longer shown.
+
+The earlier mockup had 36 px. Drawn at real size, two lines of readable text need 40.
+
+**Connecting.** Each element has one dot on the left (in) and one on the right (out), whatever its number of inputs. Drag from the right dot and drop anywhere on another element.
+
+- If only one combination is possible, the link is made.
+- If several are, a small menu at the pointer lists them, for example "overflow → inflow". Inputs already taken are not offered.
+- Dropping on a formula that already uses the element makes the link. If it does not use it yet, the formula opens in the details panel with the name inserted, and the link appears once the formula is valid.
+- Dropping on a chart adds the next series, up to its limit of 8.
+- If nothing fits, a short message at the pointer says why.
+
+**Links** keep their colour and curve. Several links between the same two elements are drawn side by side. Selecting an element shows its links at full strength and fades the others. This is how the design deals with links that pass behind elements: small elements only reduce these cases from 4 to 3 in the Hawkesbury model.
+
+**Adding.** Click a Build button to place the element in the middle of the view, drag it to a position, or double-click empty canvas and type its name or kind. The new element is selected with its name ready to type over. No pop-up opens.
+
+**Selecting and moving.** Dragging on empty canvas draws a selection box. Panning stays on the middle button and Space. Elements snap to the 20 px grid; Alt moves them freely. Ctrl+C and Ctrl+V copy and paste. There is no separate shortcut for duplicating, because Ctrl+D already switches debug mode.
+
+Copies get a free name (`RunoffRate_2`) and keep the links among themselves. A copied formula refers to the copies where its inputs were copied too, and to the originals where they were not, so a copied formula always works. Other links to elements outside the copy, such as the inflow of a copied store, are not copied.
+
+**Tidy up** arranges the model in columns from inputs on the left to charts on the right. It is one undo step, and never runs by itself except when a file has every element at the same position.
+
+**Opening a model** fits it to the window, at no more than 100 %.
+
+### 4. Details panel
+
+A panel on the right, 280 px wide, adjustable from 260 to 420, which can be hidden. It is wider than the 200 px list it replaces, so with the panel open the canvas is 80 px narrower than today. With it hidden the canvas has the full width.
+
+- **One element selected:** its fields, then "Coming in" and "Going out" with a link to each neighbour and a button to remove the link.
+- **Nothing selected:** model name, description, run period, time step, and a button for the run settings.
+- **Several selected:** how many, with Copy and Delete.
+
+There is no OK button. A value takes effect on Enter or on leaving the field. A value that is not allowed is marked red with the reason, and the model keeps the previous one.
+
+The current dialogs cannot simply be moved into the panel: their contents need between 314 px (Constant) and 768 px (Reservoir). So the panel gets new, narrower forms that use the same checks. The checks move out of the dialogs so that both share them. The time series table and the reservoir curve need more room than the panel has. Each gets a window of its own, opened from a button in the panel. The table, CSV import and preview are taken from the current dialogs, without the name, units and other fields that the panel now holds. The formula box in the panel has the existing colouring, a list of names to insert and the "Test at t=0" result, and a button that opens the same box in a larger window. When stage 4 is done, the old element dialogs are removed.
+
+Double-clicking an element opens the panel at its first field. For a time series it opens the table. For a chart it opens the results once the model has been run, as it does today.
+
+### 5. Bottom line and log
+
+The bottom line shows the model name, problems, the state of the run, the time step with the number of steps, and the zoom.
+
+**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects the element.
+
+- Red, stops the run: everything `validate_all` reports.
+- Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step.
+- Grey, in the list only: an element with no links, or without a description. These are not counted and put no mark on the canvas, because every new element starts that way.
+
+The "too short" check is corrected to look at the start of the last step. With that, all three example models show "No problems".
+
+**After a run** the bottom line says "Finished, 365 steps" and the Charts button becomes available. Charts do not open by themselves. When results are out of date, the bottom line says "Results out of date" with a Run button next to it, replacing today's yellow banner. Old charts can still be opened, and carry the same note.
+
+The log never opens by itself. If a run fails, the problem list opens instead.
+
+### 6. Start page, search, look
+
+**Start page.** With no model open, the canvas area shows New, Open, recent files and the three example models. It replaces the first-launch question. If there is an autosave to restore, the page offers it at the top, in place of today's pop-up. Examples open as unsaved copies, so saving cannot overwrite the originals. The two larger examples move into the installed package. The simple example gets proper positions.
+
+**Search** (Ctrl+K) finds elements by name and commands by word. Choosing an element selects and centres it.
+
+**Icons.** Outline icons from the Lucide set that EasyFOAM uses, with their licence text, next to HydroSim's own six. EasyFOAM's code is not copied: it is under the GPL and HydroSim is under the MIT licence. Its ideas are followed in newly written code. Drawn icons are kept in memory; today the file is read again on every repaint.
+
+**Colours.** Inputs green, stores blue, formulas violet, charts orange. Formulas change from teal to violet because teal and green lines are hard to tell apart. All colours come from `theme.py`; about 120 lines elsewhere have their own today.
+
+**Text.** Segoe UI, at least 11 px. The code asks for the font Inter, which is not included, so Windows shows Tahoma instead.
+
+**Dark theme.** Light, dark or "same as Windows", light by default. This comes last and can be dropped without affecting the rest.
+
+## Stages
+
+Each stage ends with a working app, and can be released or stopped at.
+
+1. **Safe editing and undo** (section 1), in the current look. Also everything else listed under "What is wrong today", apart from the log and the "too short" warning, which belong to stage 2.
+2. **Tabs, icons, bottom line, log** (sections 2 and 5, icons, colours and text from 6). The left list goes when the Build tab arrives.
+3. **Compact canvas** (section 3). Until stage 4, double-click still opens the current dialogs, a new element is only selected, and dropping a link on a formula that does not use the element yet opens the current formula dialog.
+4. **Details panel** (section 4).
+5. **Start page and search** (section 6).
+6. **Dark theme.**
+
+Stage 1 builds on the timing fix in this folder (branch `fix/store-timing`), which is not committed yet and changes some of the same files.
+
+## Constraints
+
+- PyQt6 and the current dependencies. Python 3.11 to 3.14.
+- `hydrosim/engine` is not changed, except for problem 8. `hydrosim/model` stays free of Qt.
+- File format unchanged. Theme, panel width and similar choices go in the existing `~/.hydrosim/preferences.json`.
+- Saved positions are kept as they are.
+- Smallest supported window: 1024 px wide (today 1280).
+
+## How we know it works
+
+- The 256 existing tests still pass.
+- Every problem in the table above gets a test that fails before the fix.
+- `editing.py` is tested without a window: rename, formula and link changes, delete, copy and paste, undo and redo. Random sequences of edits must always leave a model that saves, reopens unchanged and can be undone to the start.
+- The interface gets its first tests, with `pytest-qt` (already a development dependency): build, link, run and undo a small model using clicks and keys.
+- All three example models give the same results before and after every stage.
+- After every stage the real window is opened with the Hawkesbury model and compared with the picture.
+
+## Left to the builder
+
+How files and classes are divided beyond `editing.py`, animation, exact spacing, wording of tooltips and messages, which Lucide icon goes with which command, the order of buttons within a group, and how the clipboard content is stored.
+
+## My choices to check
+
+These were not asked for or decided by the user:
+
+1. Safe editing comes before anything visible.
+2. Five tabs, without Data for now.
+3. No confirmation question when deleting, because undo exists.
+4. Changes in the panel apply at once, without OK or Cancel.
+5. Typing a name in a formula makes the link by itself.
+6. Elements snap to the grid.
+7. Formulas become violet.
+8. No link thickness for flow yet.
+9. One small correction in the engine, for problem 8.
+10. Missing descriptions and unlinked elements are not counted as problems.
