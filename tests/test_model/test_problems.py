@@ -12,7 +12,7 @@ import pytest
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing
 from hydrosim.model.base import (
-    CircularDependencyError, Connection, InterpolationType, SimulationError, SimulationSettings,
+    WARN_FEEDBACK_DELAY, CircularDependencyError, Connection, InterpolationType, SimulationError, SimulationSettings,
 )
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Constant, Expression, Lag, LookupTable, Pool, RainGenerator, Reservoir, Routing, Selector,
@@ -168,9 +168,9 @@ def test_a_chart_with_its_axis_upside_down():
      "Use one of the outputs of 'Dam': 'storage', 'overflow', 'deficit'"),
     ("Chart_0", "The formula uses 'Chart_0', but 'Chart_0' has no output", "Use an element that has an output"),
     ("Losses + 1", "The formula uses 'Losses' itself",
-     "For its value in the step before, link it to a Lag and use the Lag in the formula"),
+     "For its value in the step before, link it to a Lag with a delay of 1 day and use the Lag in the formula"),
     ("losses.value + LOSSES", "The formula uses 'Losses' itself",
-     "For its value in the step before, link it to a Lag and use the Lag in the formula"),
+     "For its value in the step before, link it to a Lag with a delay of 1 day and use the Lag in the formula"),
 ])
 def test_a_name_in_a_formula_that_cannot_be_used(formula, text, advice):
     """One problem for one cause: nothing is said of the input, which has no link then."""
@@ -523,43 +523,164 @@ def test_a_time_series_with_wrong_rows_is_not_too_short_as_well():
     assert texts(graph, run_settings(365), WARNING) == ["'Rain': Row 2 must have a number for its time and for its value"]
 
 
-LATE = "Put a Lag there if the delay is right, or use a shorter timestep to make it smaller"
+def late(receiver_has_a_formula=False, delay="1 day", starting_value=""):
+    """The advice for a flow that arrives one timestep late."""
+    use = " and use it in the formula" if receiver_has_a_formula else ""
+    if starting_value:
+        delay += f" and a starting value of {starting_value}"
+        use = use and f",{use}"
+    return (f"If the delay is right, put a Lag there with a delay of {delay}{use}. "
+            "If not, use a shorter timestep to make it smaller")
 
 
 def test_a_flow_that_a_loop_delays():
     """Told once for each element that receives it."""
     graph = model(WaterStore("A"), WaterStore("B"), links=["A.overflow > B.inflow", "B.overflow > A.inflow"],
                   charts=["A.storage"])
-    advice = LATE
     assert found(graph, level=WARNING) == [
-        ("'B.overflow' → 'A' is part of a loop, so it arrives one timestep late", advice, "A"),
-        ("'A.overflow' → 'B' is part of a loop, so it arrives one timestep late", advice, "B")]
+        ("'B.overflow' → 'A' is part of a loop, so it arrives one timestep late", late(), "A"),
+        ("'A.overflow' → 'B' is part of a loop, so it arrives one timestep late", late(), "B")]
     graph = model(Pool("P"), Sum("S"), links=["P.overflow > S.in_1", "P.overflow > S.in_2", "S.total > P.inflow_1"],
                   charts=["P.storage"])
     assert found(graph, level=WARNING) == [
-        ("'P.overflow' → 'S' is part of a loop, so it arrives one timestep late", advice, "S")]
+        ("'P.overflow' → 'S' is part of a loop, so it arrives one timestep late", late(), "S")]
 
 
-@pytest.mark.parametrize("dt", [1.0, 0.25])
-def test_a_lag_says_that_the_delay_is_right(dt):
-    """It takes the warning away, and nothing else changes: the Lag gives what came late before."""
-    def returning(*between, use, links):
-        """Half of what a store spills comes back to it."""
-        return model(Constant("Rain", 4.0), Pool("Dam", initial=9, upper=10), *between, Expression("Recycle", f"{use} * 0.5"),
-                     links=["Rain.value > Dam.inflow_1", "Recycle.value > Dam.inflow_2", *links],
-                     charts=["Dam.storage", "Dam.overflow", "Recycle.value"])
+def returning():
+    """Half of what a store spills comes back to it, by a formula."""
+    return model(Constant("Rain", 4.0), Pool("Dam", initial=9, upper=10), Expression("Recycle", "Dam.overflow * 0.5"),
+                 links=["Rain.value > Dam.inflow_1", "Recycle.value > Dam.inflow_2"],
+                 charts=["Dam.storage", "Dam.overflow", "Recycle.value"])
 
-    settings = run_settings(20, dt)
-    without  = returning(use="Dam.overflow", links=[])
-    assert found(without, settings, WARNING) == [
-        ("'Dam.overflow' → 'Recycle' is part of a loop, so it arrives one timestep late", LATE, "Recycle")]
-    with_lag = returning(Lag("Late", days=dt), use="Late", links=["Dam.overflow > Late.input"])
-    assert counted(problems_of(with_lag, settings)) == 0
 
-    before, after = (SimulationRunner(graph, settings).run() for graph in (without, with_lag))
-    for name, port in (("Dam", "storage"), ("Dam", "overflow"), ("Recycle", "value")):
-        values = series_of(before, name, port)
-        assert values.tobytes() == series_of(after, name, port).tobytes() and values.any()
+def returning_without_a_formula():
+    return model(Constant("Rain", 4.0), WaterStore("Dam", 9, upper_bound=10), Splitter("Weir", outlets=[["Back", 0.5]]),
+                 Sum("All"),
+                 links=["Rain.value > All.in_1", "Weir.Back > All.in_2", "All.total > Dam.inflow",
+                        "Dam.overflow > Weir.inflow"], charts=["Dam.storage", "Dam.overflow", "Weir.Back"])
+
+
+def returning_by_two_stores():
+    """Two flows of one loop are late, each by a step."""
+    return model(Constant("Rain", 4.0), Pool("Upper", initial=9, upper=10), Pool("Lower", initial=9, upper=10),
+                 Splitter("Weir", outlets=[["Back", 0.5]]),
+                 links=["Rain.value > Upper.inflow_1", "Weir.Back > Upper.inflow_2", "Upper.overflow > Lower.inflow_1",
+                        "Lower.overflow > Weir.inflow"], charts=["Upper.overflow", "Lower.overflow", "Weir.Back"])
+
+
+def returning_by_a_river():
+    """A flow that is not 0 at the start, with more digits than a number is shown with elsewhere."""
+    return model(Constant("Rain", 4.0), Routing("River", method="reservoirs", days=0.5, starting_flow=10 / 3),
+                 Sum("All"),
+                 Selector("Recycle", cases=[["River.outflow > 1e9", "0"]], otherwise="River.outflow * 0.5"),
+                 links=["Rain.value > All.in_1", "Recycle.value > All.in_2", "All.total > River.inflow"],
+                 charts=["River.outflow", "Recycle.value"])
+
+
+def lag_of(advice):
+    """The Lag that an advice asks for, with its numbers typed as they are shown. The rest is as in a new one."""
+    lag = Lag("Late")
+    for name, words in (("days", r"a delay of (\S+) days?"), ("starting_value", r"a starting value of (\S+?)[.,]? ")):
+        number = re.search(words, advice)
+        if number:
+            setattr(lag, name, float(number[1]))
+    return lag
+
+
+def follow(graph, problem):
+    """Do what the advice for a late flow says, and no more."""
+    source, output = re.match(r"'(\w+)\.(\w+)' → ", problem.text).groups()
+    source, receiver = graph.get_element_by_name(source), graph.get_element(problem.element_id)
+    links = [link for link in graph.get_connections_to(receiver.id)
+             if (link.from_element_id, link.from_port_name) == (source.id, output)]
+    lag = lag_of(problem.advice)
+    lag.name = f"Late_{source.name}"
+    editing.add(graph, lag)
+    editing.link(graph, source.id, output, lag.id, "input")
+    assert ("use it in the formula" in problem.advice) == bool(receiver.formulas())
+    if isinstance(receiver, Expression):
+        editing.set_formula(graph, receiver.id, receiver.formula.replace(f"{source.name}.{output}", lag.name))
+    elif isinstance(receiver, Selector):
+        def by_the_lag(formula):
+            return formula.replace(f"{source.name}.{output}", lag.name)
+        editing.set_parameters(graph, receiver.id, {
+            "cases": [[by_the_lag(formula) for formula in row] for row in receiver.cases],
+            "otherwise": by_the_lag(receiver.otherwise)})
+    else:
+        for link in links:
+            graph.remove_connection(link.id)
+            editing.link(graph, lag.id, "value", receiver.id, link.to_port_name)
+
+
+# As they are typed: a day, 6 hours, 4 hours, an hour, 10 minutes, a minute, others, and what only a file can have
+STEPS = [1, 0.25, 0.1667, 0.0417, 0.006944, 0.000694, 2.5, 0.3, 0.1429, 1e-6, 1.5e-6, 6e-7]
+
+
+@pytest.mark.parametrize("dt", STEPS)
+@pytest.mark.parametrize("build", [
+    returning, returning_without_a_formula, returning_by_two_stores, returning_by_a_river])
+def test_a_lag_says_that_the_delay_is_right(build, dt):
+    """Who does what the advice says has the same results, to the last bit, and no warning."""
+    graph    = build()
+    steps    = min(round(10 / dt), 300) if dt >= 0.001 else 300
+    settings = run_settings(max(steps, 20), dt)
+    # Of a short run with short steps only the first flows are seen, so they are made large
+    graph.get_element_by_name("Rain").value = 4.0 if dt >= 0.001 else 4.0 / dt
+    before   = SimulationRunner(graph, settings).run()
+    problems = [p for p in problems_of(graph, settings) if p.level > NOTE]
+    assert problems and all(p.text.endswith("is part of a loop, so it arrives one timestep late") for p in problems)
+    for problem in problems:
+        follow(graph, problem)
+    assert counted(problems_of(graph, settings)) == 0
+
+    after = SimulationRunner(graph, settings).run()
+    for element_id, port in graph.get_charted_outputs():
+        values = before.get_series(element_id, port)
+        assert values.tobytes() == after.get_series(element_id, port).tobytes()
+    assert len(set(values)) > 3     # what comes back changes, so that another delay would be seen
+
+
+@pytest.mark.parametrize("dt, delay", [
+    (1, "1 day"), (0.25, "0.25 days"), (0.0417, "0.041667 days"), (0.006944, "0.006944 days"), (6e-7, "6e-07 days")])
+def test_the_delay_of_the_advice_is_the_timestep_as_it_is_shown(dt, delay):
+    late_flow = "'Dam.overflow' → 'Recycle' is part of a loop, so it arrives one timestep late"
+    assert found(returning(), run_settings(20, dt), WARNING) == [(late_flow, late(True, delay), "Recycle")]
+    graph = returning_by_a_river()
+    graph.get_element_by_name("River").starting_flow = 3.0
+    assert [advice for _, advice, _ in found(graph, run_settings(20, dt), WARNING)] == [late(True, delay, "3")]
+    graph = model(Routing("River", starting_flow=3), Sum("S"), charts=["S.total"],
+                  links=["River.outflow > S.in_1", "S.total > River.inflow"])
+    assert [advice for _, advice, _ in found(graph, run_settings(20, dt), WARNING)] == [late(False, delay, "3")]
+
+
+def test_the_delay_of_the_advice_without_run_settings():
+    """The validator can be asked without them."""
+    (warning,) = [w for w in ModelValidator(returning()).get_warnings() if w.code == WARN_FEEDBACK_DELAY]
+    assert warning.suggestion == late(True, "one timestep")
+    graph = charted(Expression("X", "1"))
+    graph.get_element_by_name("X").set_formula("X + 1")
+    (error,) = ModelValidator(graph).validate_all()
+    assert error.suggestion == ("For its value in the step before, link it to a Lag with a delay of one timestep "
+                                "and use the Lag in the formula")
+
+
+@pytest.mark.parametrize("dt", STEPS)
+def test_the_lag_of_the_advice_gives_an_element_its_value_of_the_step_before(dt):
+    graph = model(Constant("Rain", 4.0), Expression("Wetness", "Rain"), charts=["Wetness.value"])
+    wetness, settings = graph.get_element_by_name("Wetness"), run_settings(40, dt)
+    wetness.set_formula("Wetness * 0.9 + Rain")
+    ((text, advice, _),) = found(graph, settings, WARNING)
+    assert text == "'Wetness': The formula uses 'Wetness' itself"
+
+    lag = lag_of(advice)
+    editing.add(graph, lag)
+    editing.link(graph, wetness.id, "value", lag.id, "input")
+    editing.set_formula(graph, wetness.id, "Late * 0.9 + Rain")
+    assert counted(problems_of(graph, settings)) == 0
+    expected = [0.0]
+    for _ in range(40):
+        expected.append(expected[-1] * 0.9 + 4.0)
+    assert list(series_of(SimulationRunner(graph, settings).run(), "Wetness", "value")) == expected[1:]
 
 
 APART = "so that formulas and results can tell them apart"
@@ -610,7 +731,7 @@ def test_notes():
     ("Dam.spill", "The formula uses 'Dam.spill', but 'Dam' has no output 'spill'",
      "Use one of the outputs of 'Dam': 'storage', 'overflow', 'deficit'. "),
     ("X + 1", "The formula uses 'X' itself",
-     "For its value in the step before, link it to a Lag and use the Lag in the formula. "),
+     "For its value in the step before, link it to a Lag with a delay of 1 day and use the Lag in the formula. "),
     ("Dma + Damm", "The formula uses 'Dma', but no element has that name; "
      "The formula uses 'Damm', but no element has that name",
      f"{DMA}. Did you mean 'Dam'? If not, add an element with the name 'Damm'. "),
@@ -736,6 +857,17 @@ def test_no_run_settings_in_a_file_stop_the_check(key):
                 changed["simulation_settings"] |= {"start_time": other, key: value}
                 checked += assert_can_be_checked(changed)
     assert checked > 20
+
+
+@pytest.mark.parametrize("flow", [NAN, INF, -INF, 10 ** 400])
+def test_a_starting_flow_that_is_no_number_is_not_a_part_of_the_advice(flow):
+    """It has its own error."""
+    graph = returning_by_a_river()
+    graph.get_element_by_name("River").starting_flow = flow
+    assert assert_can_be_checked(ModelSerialiser.to_dict(graph, run_settings(10)))
+    assert [(text, advice) for text, advice, _ in found(graph, level=WARNING)] == [
+        ("'River': Starting flow must be a number", ""),
+        ("'River.outflow' → 'Recycle' is part of a loop, so it arrives one timestep late", late(True))]
 
 
 def test_series_without_rows_and_formulas_that_cannot_be_read():

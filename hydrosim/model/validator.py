@@ -32,7 +32,7 @@ from hydrosim.model.base import (
     ValidationError,
     ValidationWarning,
 )
-from hydrosim.model.fields import is_finite, number_text, runs_text, sentences
+from hydrosim.model.fields import days_text, is_finite, number_text, runs_text, sentences, step_text
 
 WARN_ISOLATED_ELEMENT = "ISOLATED_ELEMENT"
 
@@ -88,7 +88,7 @@ class ModelValidator:
         errors.extend(self._check_model_not_empty())
         # An element need not look at a run that is too long
         errors.extend(self._check_element_parameters(None if of_the_runs else settings))
-        errors.extend(self._check_inputs_and_loops())
+        errors.extend(self._check_inputs_and_loops(settings))
         return errors + of_the_runs
 
     def check_steps(self, settings: SimulationSettings) -> list[ValidationError]:
@@ -116,8 +116,8 @@ class ModelValidator:
     ) -> list[ValidationWarning]:
         """Non-blocking issues. Simulation proceeds but these are written to the log."""
         warnings: list[ValidationWarning] = []
-        warnings.extend(self._warn_isolated_elements())
-        warnings.extend(self._warn_feedback_delay())
+        warnings.extend(self._warn_isolated_elements(settings))
+        warnings.extend(self._warn_feedback_delay(settings))
         warnings.extend(self._warn_units_mismatch())
         warnings.extend(self._warn_timeseries_too_short(settings))
         warnings.extend(self._warn_nothing_to_show())
@@ -218,7 +218,7 @@ class ModelValidator:
             suggestion=f"{fewer}, or use a longer timestep or fewer outputs in charts",
         )]
 
-    def _check_inputs_and_loops(self) -> list[ValidationError]:
+    def _check_inputs_and_loops(self, settings: SimulationSettings | None) -> list[ValidationError]:
         """
         Every input that is needed must have a link, and no elements may wait for each other.
         Elements without any link are left out of a run, see _warn_isolated_elements().
@@ -260,7 +260,7 @@ class ModelValidator:
                 if name.lacks_a_link and not any({el.id, name.means.id} <= group for group in loops))
 
         # A loop among elements that are left out stops no run
-        errors.extend(self._loop_error(loop) for group, loop in loops.items() if not group <= isolated)
+        errors.extend(self._loop_error(loop, settings) for group, loop in loops.items() if not group <= isolated)
         return errors
 
     def _names_in_formulas(self) -> dict[str, list[_Name]]:
@@ -324,12 +324,13 @@ class ModelValidator:
             el.name for el in self.graph.elements.values()
             if el is not user and el.output_ports and not spelling_problem(el.name)])
 
-    def _loop_error(self, loop: list[str]) -> ValidationError:
+    def _loop_error(self, loop: list[str], settings: SimulationSettings | None) -> ValidationError:
         """One that waits for itself is a loop as well."""
         first, *others = (self.graph.get_element(element_id) for element_id in loop)
         if not others:
             message    = f"'{first.name}': {_formula(first)} uses '{first.name}' itself"
-            suggestion = "For its value in the step before, link it to a Lag and use the Lag in the formula"
+            suggestion = (f"For its value in the step before, link it to a Lag with a delay of {_one_step(settings)} "
+                          "and use the Lag in the formula")
         else:
             shown = [f"'{el.name}'" for el in (first, *others, first)]
             many  = f" of {len(loop):,} elements" if len(loop) > _MOST_SHOWN else ""
@@ -341,7 +342,7 @@ class ModelValidator:
 
     # ── Warning checks ────────────────────────────────────────────────────────
 
-    def _warn_isolated_elements(self) -> list[ValidationWarning]:
+    def _warn_isolated_elements(self, settings: SimulationSettings | None) -> list[ValidationWarning]:
         """
         Warn for every element that has no connections at all.
         These elements exist on the canvas but play no role in the simulation.
@@ -359,7 +360,7 @@ class ModelValidator:
             its_names = names.get(el.id, [])
             errors    = el.validate() + self._wrong_names(its_names)
             if any(name.lacks_a_link and name.means is el for name in its_names):
-                errors.append(self._loop_error([el.id]))
+                errors.append(self._loop_error([el.id], settings))
             if not errors and el.id in needed:
                 continue
             message = f"'{el.name}' is not linked and is left out"
@@ -412,26 +413,30 @@ class ModelValidator:
                 warnings.append(ValidationWarning(WARN_NAME, first.id, message, "Give it another name"))
         return warnings
 
-    def _warn_feedback_delay(self) -> list[ValidationWarning]:
+    def _warn_feedback_delay(self, settings: SimulationSettings | None) -> list[ValidationWarning]:
         """
-        Warn for each stock flow that a loop forces to arrive one step late. With a Lag in the same
-        place the results are the same, but the user has said that it is right.
+        Warn for each stock flow that a loop forces to arrive one step late. With the Lag of the
+        advice in the same place the results are the same, but the user has said that it is right.
         """
         # Two links from the same output to the same element are told once
         flows = dict.fromkeys((conn.from_element_id, conn.from_port_name, conn.to_element_id)
                               for conn in self.graph.get_feedback_connections())
-        return [
-            ValidationWarning(
+        warnings: list[ValidationWarning] = []
+        for from_id, output, to_id in flows:
+            source, receiver = self.graph.get_element(from_id), self.graph.get_element(to_id)
+            start = _starting_flow(source)
+            lag   = f"a delay of {_one_step(settings)}" + (f" and a starting value of {start}" if start else "")
+            if receiver.formulas():     # with the Lag beside it, the flow itself would still arrive late
+                lag += f"{',' if start else ''} and use it in the formula"
+            warnings.append(ValidationWarning(
                 code=WARN_FEEDBACK_DELAY,
                 element_id=to_id,
-                message=(
-                    f"'{self.graph.get_element(from_id).name}.{output}' → '{self.graph.get_element(to_id).name}' is "
-                    f"part of a loop, so it arrives one timestep late"
-                ),
-                suggestion="Put a Lag there if the delay is right, or use a shorter timestep to make it smaller",
-            )
-            for from_id, output, to_id in flows
-        ]
+                message=(f"'{source.name}.{output}' → '{receiver.name}' is part of a loop, "
+                         "so it arrives one timestep late"),
+                suggestion=(f"If the delay is right, put a Lag there with {lag}. "
+                            "If not, use a shorter timestep to make it smaller"),
+            ))
+        return warnings
 
     def _warn_units_mismatch(self) -> list[ValidationWarning]:
         """
@@ -541,6 +546,24 @@ def _last_row_needed(times: list[float], last_step: float) -> float | None:
 
 def _formula(element: ElementBase) -> str:
     return "The formula" if len(element.formulas()) == 1 else "A formula"
+
+
+def _one_step(settings: SimulationSettings | None) -> str:
+    """
+    The delay of a Lag that gives a value one timestep late, to type in its dialog: "0.25 days".
+    A new Lag has a delay of a day. The number is the one that the window shows for the timestep.
+    """
+    if settings is None:
+        return "one timestep"
+    # Of a shorter one, which only a file can have, six decimals can be two timesteps
+    return step_text(settings.dt) if settings.dt >= 1e-6 else days_text(settings.dt)
+
+
+def _starting_flow(source: ElementBase) -> str:
+    """What a flow of this element is before the first step, with all its digits, or "" for 0, as in a new Lag."""
+    from hydrosim.model.elements.routing import Routing
+    flow = source.starting_flow if isinstance(source, Routing) else 0
+    return str(flow).removesuffix(".0") if is_finite(flow) and flow else ""
 
 
 def _is_called(name: str, formulas: list[str]) -> bool:
