@@ -219,13 +219,15 @@ def test_the_shortcuts_are_those_of_the_commands(window, qtbot):
     given = {PATH.fullmatch(button)[1]: codes(keys) for keys, button in rows}
     assert len(given) == len(rows)
 
-    # The canvas takes the keys of Delete itself
-    delete = given.pop("Home > Delete")
-    assert delete[0] == window._act_delete._key
-    for key in delete:
+    def deletes(key):
         constant = add_by_click(window, "Constant")
         press(window, qtbot, QKeySequence(key)[0].key())
-        assert constant.id not in window._graph.elements, key
+        return constant.id not in window._graph.elements
+
+    # The canvas takes the keys of Delete itself, so they have to be tried
+    delete = given.pop("Home > Delete")
+    assert delete[0] == window._act_delete._key
+    assert delete == [key for key in dict.fromkeys((*delete, "Del", "Backspace")) if deletes(key)]
 
     keys = {f"{tab} > {word}": [key.toString() for key in action.shortcuts()]
             for tab, buttons in commands(window).items() for word, action in buttons.items()}

@@ -177,9 +177,9 @@ Double-clicking an element opens the panel at its first field. For a time series
 
 The bottom line shows the model name, problems, the state of the run, the time step with the number of steps, and the zoom.
 
-**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects the element and brings it into view. The list is a panel over the lower left corner of the canvas. It stays open while the user works, until its cross, Escape or a second click on the number closes it.
+**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects its element and brings it into view. Lines of the last run only name the element. The list is a panel over the lower left corner of the canvas. It stays open while the user works, until its cross, Escape or a second click on the number closes it.
 
-- Red, stops the run: everything `validate_all` reports.
+- Red, stops the run: everything `validate_all` reports, and run settings that give no timestep.
 - Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step, a name that two elements have or that a formula cannot use.
 - Grey, in the list only: an element with no links or without a description, no output linked to a chart, and more than one run asked for when nothing is random, so that only one is made. These are not counted and put no mark on the canvas, because every new element starts that way, or because nothing is wrong.
 - What the last run said, such as a division by 0, stands under a heading of its own, "In the last run". It counts as amber as long as the results are current. After that it stays in the list without being counted. The reason why a run failed stands there in red.
@@ -198,7 +198,7 @@ The log never opens by itself, except when Debug is switched on, which writes to
 
 **Icons.** Outline icons drawn for HydroSim, one for each command and each element, all in one style. They are not from the Lucide set that EasyFOAM uses, so no licence text comes with them. EasyFOAM's code is not copied: it is under the GPL and HydroSim is under the MIT licence. Its ideas are followed in newly written code. Drawn icons are kept in memory; before stage 2 the file was read again on every repaint.
 
-**Colours.** Inputs green, stores blue, formulas violet, charts orange. Formulas change from teal to violet because teal and green lines are hard to tell apart. All colours come from `theme.py`; about 120 lines elsewhere have their own today.
+**Colours.** Inputs green, stores blue, formulas violet, charts orange. Formulas change from teal to violet because teal and green lines are hard to tell apart. All colours come from `theme.py`; before stage 2 about 120 lines elsewhere had their own.
 
 **Text.** Segoe UI, at least 11 px. Before stage 2 the code asked for the font Inter, which was not included, so Windows showed Tahoma instead.
 
@@ -237,7 +237,7 @@ Small points that were left for the stages below. None gives a wrong result or l
 - `hydrosim/engine` is not changed, except for problem 8. `hydrosim/model` stays free of Qt.
 - File format unchanged. Theme, panel width and similar choices go in the existing `~/.hydrosim/preferences.json`.
 - Saved positions are kept as they are.
-- Smallest supported window: 1024 px wide (today 1280).
+- Smallest supported window: 1024 px wide (1280 before stage 2).
 
 ## How we know it works
 

@@ -30,26 +30,28 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
-- **Add an element.** Click it in the **Build** tab, and it takes a free place on the canvas. Or drag it to the place where you want it. Its settings open at once, and later with a double click on its card.
+- **Add an element.** Click it in the **Build** tab, and it takes a free place on the canvas. Or drag it to the place where you want it. If the window is too narrow for all buttons, as it is at first, a group such as *Formulas and logic* becomes one button with a menu. An element in a menu can only be clicked. The settings of a new element open at once, and later with a double click on its card.
 - **Link two elements.** Draw from a dot on the right side of one card to a dot on the left side of another. See [Links and names in formulas](#links-and-names-in-formulas).
 - **Delete.** Click a card or a link and press Del.
 - **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements and for changed settings too.
 
-**The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change a number, a formula or a link after a run, it says *Results out of date*, and *Run* stands beside it.
+**The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 
-**The list of problems** opens with a click on their number, or with **Run > Check**. HydroSim looks through the model after every change, so the number is always that of the model as it is now. There are three kinds:
+**The list of problems** opens with a click on their number, or with **Run > Check**. It opens by itself if a run fails or cannot begin. HydroSim looks through the model after every change, so the number is always that of the model as it is now. There are three kinds:
 
 - An **error** has to be put right before the model can run.
 - A **warning** does not stop a run, but look at it before you trust the results.
 - A **note** is not counted. An element without a description gets one.
 
-Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date. A click on an error, a warning or a note about an element shows that element on the canvas. The list stays open while you work, until you close it.
+Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date.
+
+A click on an error, a warning or a note shows the element on the canvas. The lines under *In the last run* only name it. The list stays open while you work. Its cross closes it, and so does Escape or a second click on the number.
 
 ![A model with an error, a warning and a note in the list of problems](guide_problems.png)
 
 Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML.
 
-The **log** has all messages with their time. It is closed until you open it with **View > Log**, or switch on **Run > Debug**, which writes the values of all elements to it at intervals during a run.
+The **log** keeps a record of each run: when it began, what it warned about and how it ended. It is closed until you open it with **View > Log**, or switch on **Run > Debug**, which writes the values of all elements to it at intervals during a run.
 
 ## The basics
 

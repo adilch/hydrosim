@@ -17,7 +17,7 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
-- **List of problems** — the model is checked after every change; a click on a problem shows the element
+- **List of problems** — the model is checked after every change; a click on a problem of the model shows the element
 - **Results window** — chart with zoom and pan, data table, statistics and CSV export
 - **Undo and redo** — for every change of the model and of its settings
 - **Save/load** — `.hydrosim` JSON files with full model state
@@ -61,7 +61,7 @@ Open it with **Home > Open**, then press F5 to run it.
 ## Quick Start
 
 1. Choose **Home > New**, or an example in **Home > Examples**
-2. Click an element in the **Build** tab, or drag it onto the canvas. Its settings open at once, and later with a double click on its card
+2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. The settings of a new element open at once, and later with a double click on its card
 3. Draw a link from a dot on the right side of a card (output) to a dot on the left side of another (input)
 4. Look at the number of problems in the bottom line. A click on it opens the list
 5. Press F5, or the green *Run* button at the top right
@@ -93,6 +93,8 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+0` | **View > 100 %** |
 | `Ctrl+L` | **View > Log** |
 
+After you opened the list of problems or clicked in it, Escape closes the list and a run goes on, and Del deletes nothing until you click a card.
+
 On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view.
 
 ---
@@ -118,7 +120,8 @@ For those who know the earlier window with menus:
 | View > Reset Zoom | **View > 100 %** |
 | View > Show Simulation Log | **View > Log** |
 | Help > About HydroSim | **Home > About** |
-| The list of elements on the left | The **Build** tab |
+| The list of elements on the left | The **Build** tab. The search field is gone |
+| The number of elements in the bottom line | Gone |
 | The button Results | **Results > Charts** |
 | The menus of the results window | They are still there. **Results > Export chart** and **Results > Export all** do the same as two of their entries |
 | Warnings in the log | The list of problems: click the number of problems in the bottom line, or **Run > Check** |
@@ -200,7 +203,7 @@ black hydrosim/ tests/
 ruff check hydrosim/
 ```
 
-The tests also read the [guide](docs/elements.md): they fail if an element is missing there, or if a number in an example is not what the element gives. In both files they look for every button that the text names, and in the table of shortcuts for every key.
+The tests also read the [guide](docs/elements.md): they fail if an element is missing there, or if a number in an example is not what the element gives. In both files they look up every path in bold, such as **Run > Settings**, in the window, and they compare the table of shortcuts with its commands.
 
 ---
 
