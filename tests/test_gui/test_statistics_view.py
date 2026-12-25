@@ -565,7 +565,79 @@ def test_all_steps_are_there_until_a_range_is_typed(tab_of, begin):
     tab._x_hi.setValue(begin + 2.1)
     button(tab, TABLE).click()
     assert tab._table._model.rowCount() == 3        # the first one is still among them
-    assert tab._table._model.data(tab._table._model.index(0, 1)) == "5.0000"
+    assert tab._table._model.data(tab._table._model.index(0, 1)) == "5"
+
+
+def test_a_step_that_is_far_beyond_the_range_is_not_in_it(tab_of):
+    """A thousandth of a long step is more than the one decimal of the boxes."""
+    tab = tab_of({"Rain": range(5)}, dt=365.0)
+    button(tab, TABLE).click()
+    set_range(tab, 365.3, 1459.8)       # the steps are on day 365 and 1460
+    assert tab._table._model.rowCount() == 2
+    set_range(tab, 365.0, 1460.0)
+    assert tab._table._model.rowCount() == 4
+
+
+# ── What the chart draws ──────────────────────────────────────────────────────
+
+def test_zoom_to_fit_all_shows_both_axes(window, qtbot):
+    start(window, graph=random_series(2))
+    run(window, qtbot)
+    dashboard = results_window(window)
+    series_row(dashboard._current_tab(), "Rain1")._axis_combo.setCurrentIndex(1)
+    axes = dashboard._current_tab()._plot.ax1, dashboard._current_tab()._plot.ax2
+    before = [(axis.get_xlim(), axis.get_ylim()) for axis in axes]
+    for axis in axes:
+        axis.set_xlim(1, 2)
+        axis.set_ylim(100, 101)
+    (fit,) = [action for menu in dashboard.menuBar().actions() for action in menu.menu().actions()
+              if action.text() == "Zoom to Fit All"]
+    fit.trigger()
+    assert [(axis.get_xlim(), axis.get_ylim()) for axis in axes] == before
+
+
+def test_the_grid_is_drawn_if_it_is_on(tab_of):
+    tab = tab_of({"Rain": range(5), "Flow": range(5)})
+    series_row(tab, "Flow")._axis_combo.setCurrentIndex(1)
+
+    def has_grid():
+        draw(tab)
+        shown = {line.get_visible() for axis in (tab._plot.ax1, tab._plot.ax2)
+                 for line in (*axis.get_xgridlines(), *axis.get_ygridlines())}
+        assert len(shown) == 1
+        return shown.pop()
+
+    chart = tab._result_element
+    assert chart.show_grid and has_grid()
+    for on in (False, True):
+        chart.show_grid = on
+        tab.rebind(chart)       # as after OK in the window of the chart
+        assert has_grid() == on
+
+
+# ── Small and large values ────────────────────────────────────────────────────
+
+SMALL = [1e-7, 0.0, 1234.56789012345, 2 / 3]
+
+
+def test_small_values_are_exported(tab_of, tmp_path):
+    """A flow in m3/s can be below a millionth. The time can be read again as it was: see the guide."""
+    tab = tab_of({"Flow": SMALL}, dt=1 / 24, begin=36500.0)
+    tab.write_csv(tmp_path / "flow.csv")
+    assert (tmp_path / "flow.csv").read_text().splitlines() == [
+        "time_days,Flow.value", "36500.000000,1e-07", "36500.041667,0", "36500.083333,1234.56789012", "36500.125000,0.666666666667"]
+
+
+def test_the_table_shows_numbers_as_the_statistics_do(tab_of):
+    tab = tab_of({"Flow": [*SMALL, -1e-9, 2e16, NAN]}, dt=1 / 24)
+    button(tab, TABLE).click()
+    model = tab._table._model
+    assert [model.data(model.index(row, 1)) for row in range(model.rowCount())] == [
+        "1e-07", "0", "1,234.57", "0.666667", "-1e-09", "2e+16", "no number"]
+    tab._table._copy_to_clipboard()
+    assert QApplication.clipboard().text().split("\n") == [
+        "Time (days)\tFlow.value", "0.000000\t1e-07", "0.041667\t0", "0.083333\t1234.56789012",
+        "0.125000\t0.666666666667", "0.166667\t-1e-09", "0.208333\t2e+16", "0.250000\tnan"]
 
 
 # ── How they read ─────────────────────────────────────────────────────────────
@@ -575,7 +647,10 @@ def test_all_steps_are_there_until_a_range_is_typed(tab_of, begin):
     ([0.00012], 6, ["0.00012"]), ([12_345_678.0], 6, ["12,345,678"]), ([12_345_678.4], 6, ["12,345,678"]),
     ([1234.5678], 6, ["1,234.57"]), ([0.1 + 0.2], 6, ["0.3"]), ([0.0], 6, ["0"]), ([-0.0], 6, ["0"]),
     ([-0.004, 0.0, 100.0], 4, ["-0.004", "0", "100"]), ([999.96], 4, ["1,000"]), ([-1234.5], 6, ["-1,234.5"]),
-    ([0.25, 0.0, 1000.0], 4, ["0.25", "0", "1,000"]), ([1 / 3, 2 / 3, 1000.0], 4, ["0.33", "1", "1,000"]),
+    ([0.25, 0.0, 1000.0], 4, ["0.25", "0", "1,000"]), ([1 / 3, 2 / 3, 1000.0], 4, ["0.33", "0.67", "1,000"]),
+    ([0.4, 0.6, 1000.0], 4, ["0.4", "0.6", "1,000"]), ([-0.6, 0.06, 100.0], 4, ["-0.6", "0.06", "100.0"]),
+    ([0.066, 1.0, 250.0], 4, ["0.066", "1.0", "250.0"]), ([0.996, 0.5, 1000.0], 4, ["1", "0.5", "1,000"]),
+    ([0.66, 1.5, 1000.0], 4, ["0.66", "2", "1,000"]),
     ([0.0, 0.0, 1000.0], 4, ["0", "0", "1,000"]), ([-0.0, 0.0, 1000.0], 4, ["0", "0", "1,000"]),
     ([0.0004, 0.0, 1.5], 4, ["0.0004", "0.0", "1.5"]), ([3.725e-9, 0.0, 2e7], 4, ["3.7e-09", "0", "20,000,000"]),
     ([0.5, 1e-300, 1e14], 4, ["0.5", "1e-300", "100,000,000,000,000"]), ([0.25, -INF, INF], 4, ["0.25", "-infinite", "infinite"]),

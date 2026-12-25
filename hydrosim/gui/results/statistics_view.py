@@ -31,7 +31,7 @@ _HELP = {
 }
 
 # A cell shows so many digits, or more where the runs would look the same with these
-_DIGITS_OF_ONE   = 6
+DIGITS_OF_ONE    = 6
 _DIGITS_OF_MANY  = 4
 # and so many of a number that is too small for the decimals of the others
 _DIGITS_OF_SMALL = 2
@@ -73,13 +73,14 @@ def number_texts(values: list[float], digits: int) -> list[str]:
     """
     Numbers that belong together, all with the same decimals: enough for `digits` digits of the
     largest, and to tell the lowest from the highest. Zeros that all have at the end are left out.
-    Only 0 reads as 0. What would be rounded to it has decimals of its own: 0.25 beside 1,000.
+    A number below 1 has decimals of its own if these are too few for it: 0.25 beside 1,000.
+    So only 0 reads as 0.
     """
     finite   = [value for value in values if math.isfinite(value)]
     size     = max(map(abs, finite), default=0.0)
     distance = max(finite, default=0.0) - min(finite, default=0.0)
     if size and not 1e-6 <= size < 1e15:
-        texts = [f"{value:.{digits}g}" for value in values]
+        texts, decimals = [f"{value:.{digits}g}" for value in values], math.inf
     else:
         decimals = digits - 1 - _power(size) if size else 0
         if distance > 1e-9 * size:      # else they differ by rounding only
@@ -94,8 +95,10 @@ def number_texts(values: list[float], digits: int) -> list[str]:
             texts[n] = "no number"
         elif math.isinf(value):
             texts[n] = "infinite" if value > 0 else "-infinite"
-        elif not texts[n].strip("-0.,"):    # it reads as 0
-            texts[n] = number_texts([value], _DIGITS_OF_SMALL)[0] if value else texts[n].lstrip("-")
+        elif value == 0:
+            texts[n] = texts[n].lstrip("-")
+        elif abs(value) < 1 and decimals < _DIGITS_OF_SMALL - 1 - _power(abs(value)):
+            texts[n] = number_texts([value], _DIGITS_OF_SMALL)[0]
     return texts
 
 
@@ -181,7 +184,7 @@ class _StatisticsModel(QAbstractTableModel):
 
     @staticmethod
     def _text(values: list[float]) -> str:
-        texts = number_texts(values, _DIGITS_OF_ONE if len(values) == 1 else _DIGITS_OF_MANY)
+        texts = number_texts(values, DIGITS_OF_ONE if len(values) == 1 else _DIGITS_OF_MANY)
         if len(texts) < 3 or all(map(math.isnan, values)):
             return texts[0] if texts else ""
         return "{}\n({} to {})".format(*texts)      # in two lines, so that all columns are in sight

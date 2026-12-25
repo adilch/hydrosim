@@ -501,7 +501,7 @@ def test_export_of_many_runs(window, qtbot, tmp_path, monkeypatch):
     store = window._results_store
     low, high = store.get_band("lake", "storage")
     assert [row[4:] for row in rows] == [
-        [f"{value:.6f}" for value in values] for values in zip(store.get_series("lake", "storage"), low, high)]
+        [f"{value:.12g}" for value in values] for values in zip(store.get_series("lake", "storage"), low, high)]
 
 
 def export_current(window, monkeypatch, path):
@@ -538,7 +538,7 @@ def test_each_export_has_the_series_of_its_chart(window, qtbot, boxes, folder, m
         "Level": ["time_days", "Lake.storage"], "Empty": ["time_days"]}
     for name, rows in files.items():
         columns = [store.timesteps, *(store.get_series(*key) for key in dict.fromkeys(charts[name]))]
-        assert rows[1:] == [[f"{value:.6f}" for value in values] for values in zip(*columns)]
+        assert rows[1:] == [[f"{time:.6f}", *(f"{value:.12g}" for value in values)] for time, *values in zip(*columns)]
         dashboard._select_tab(name)
         assert export_current(window, monkeypatch, folder / "one.csv") == rows
 
@@ -585,7 +585,9 @@ def run_with_titles(window, qtbot, titles):
         editing.link(graph, "lake", "storage", chart.id, "series_1")
     start(window, graph=graph)
     run(window, qtbot)
-    return window._results_store.export_dataframe().to_csv(index=False, float_format="%.6f").splitlines()
+    store = window._results_store
+    return ["time_days,Lake.storage", *(
+        f"{time:.6f},{value:.12g}" for time, value in zip(store.timesteps, store.get_series("lake", "storage")))]
 
 
 @pytest.fixture

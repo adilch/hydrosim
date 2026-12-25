@@ -40,7 +40,9 @@ from PyQt6.QtWidgets import (
 from hydrosim.engine.statistics import summarise
 from hydrosim.gui.results.file_names import file_names
 from hydrosim.gui.results.range_band import RangeBand
-from hydrosim.gui.results.statistics_view import SeriesStatistics, Statistics, StatisticsWidget
+from hydrosim.gui.results.statistics_view import (
+    DIGITS_OF_ONE, SeriesStatistics, Statistics, StatisticsWidget, number_texts,
+)
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI,
     PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
@@ -400,8 +402,8 @@ class PlotCanvas(QWidget):
             # "none" or no series — restore normal margins
             self.fig.subplots_adjust(left=0.09, right=0.91, top=0.93, bottom=0.10)
 
-        # Grid on primary axis only
-        self.ax1.grid(True, which="major", color="#EEEEEE", linewidth=0.8, zorder=0)
+        for ax in (self.ax1, self.ax2):     # after cla() both have one, see rcParams
+            ax.grid(bool(result_element.show_grid))
         self.ax1.set_axisbelow(True)
 
         # Spine styling
@@ -446,6 +448,12 @@ class PlotCanvas(QWidget):
 
 
 # ── Virtual table model ───────────────────────────────────────────────────────
+
+# In a file, and in what is copied. A time that is read again needs the six decimals, on day
+# 36,500 too: see the guide, "Times and dates"
+_EXPORTED_TIME  = ".6f"
+_EXPORTED_VALUE = ".12g"
+
 
 class _ResultTableModel(QAbstractTableModel):
     """
@@ -498,7 +506,7 @@ class _ResultTableModel(QAbstractTableModel):
                 return f"{self._time_arr[src_idx]:.2f}"
             arr = self._series[col - 1][1]
             if src_idx < len(arr):
-                return f"{arr[src_idx]:.4f}"
+                return number_texts([arr[src_idx]], DIGITS_OF_ONE)[0]
             return ""
 
         if role == Qt.ItemDataRole.TextAlignmentRole:
@@ -509,6 +517,15 @@ class _ResultTableModel(QAbstractTableModel):
             return self._FG
 
         return None
+
+    def copied(self) -> str:
+        """The whole table for a spreadsheet, with the numbers as in an exported file."""
+        lines = ["\t".join(self.headerData(c, Qt.Orientation.Horizontal) for c in range(self.columnCount()))]
+        for n in self._indices:
+            lines.append("\t".join((
+                format(self._time_arr[n], _EXPORTED_TIME),
+                *(format(arr[n], _EXPORTED_VALUE) if n < len(arr) else "" for _, arr in self._series))))
+        return "\n".join(lines)
 
 
 # ── DataTableWidget ───────────────────────────────────────────────────────────
@@ -639,21 +656,7 @@ class DataTableWidget(QWidget):
         if self._model is None:
             return
         from PyQt6.QtWidgets import QApplication
-        lines = []
-        # Header
-        headers = [
-            self._model.headerData(c, Qt.Orientation.Horizontal)
-            for c in range(self._model.columnCount())
-        ]
-        lines.append("\t".join(str(h or "") for h in headers))
-        # Rows
-        for r in range(self._model.rowCount()):
-            row_vals = [
-                str(self._model.data(self._model.index(r, c)) or "")
-                for c in range(self._model.columnCount())
-            ]
-            lines.append("\t".join(row_vals))
-        QApplication.clipboard().setText("\n".join(lines))
+        QApplication.clipboard().setText(self._model.copied())
 
 
 # ── Boxes for the Y axis ──────────────────────────────────────────────────────
@@ -961,11 +964,12 @@ class ResultTab(QWidget):
     def _steps_in_range(self) -> slice:
         """
         Both ends are included. A step is on one if it is less than a thousandth of a step away:
-        with steps of 0.1 day the one at day 0.3 is at 0.30000000000000004.
+        with steps of 0.1 day the one at day 0.3 is at 0.30000000000000004. Of long steps that
+        would be more than the one decimal of the boxes can mean.
         """
         times = self._results_store.get_completed_timesteps()
         low, high = self._x_range()
-        near  = self._results_store.dt / 1000
+        near  = min(self._results_store.dt / 1000, 0.05)
         first = int(np.searchsorted(times, low - near))
         return slice(first, max(first, int(np.searchsorted(times, high + near, side="right"))))
 
@@ -1076,7 +1080,7 @@ class ResultTab(QWidget):
         """What the drawing takes from the chart's settings."""
         chart = self._result_element
         return (self.title, chart.y_axis_label, chart.y_axis_units,
-                chart.y_min, chart.y_max)
+                chart.y_min, chart.y_max, chart.show_grid)
 
     def rebind(self, result_element: "TimeHistoryResult") -> None:
         """
@@ -1113,7 +1117,8 @@ class ResultTab(QWidget):
         store  = self._results_store
         series = dict.fromkeys((cfg.element_id, cfg.port_name) for cfg in self._configs)
         df = store.export_dataframe([key for key in series if key in store.tracked_ports])
-        df.to_csv(filepath, index=False, float_format="%.6f")
+        df["time_days"] = [format(t, _EXPORTED_TIME) for t in df["time_days"]]
+        df.to_csv(filepath, index=False, float_format=f"%{_EXPORTED_VALUE}")
 
     def export_csv(self, filepath: str) -> None:
         try:
@@ -1401,7 +1406,7 @@ class ResultsDashboard(QMainWindow):
     def _zoom_fit_all(self) -> None:
         tab = self._current_tab()
         if tab:
-            tab._plot.ax1.autoscale()
+            tab._plot.show_all()
             tab._plot.canvas.draw_idle()
 
 

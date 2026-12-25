@@ -1087,7 +1087,7 @@ The settings change how the chart looks, and not what is calculated:
 - *Chart Title* is also the name of the tab. If it is empty, the name of the element stands there.
 - *Y-axis Label* and *Y-axis Units* are written beside the left axis. No number is converted.
 - *Y-axis Range* has a *Minimum* and a *Maximum* for the left axis. With *Auto* the chart finds its own. *Reset* in the window with the results shows all values, also those outside this range.
-- *Show grid lines* is stored with the model, but the chart always has them.
+- *Show grid lines* draws a grid behind the lines.
 
 The boxes beside *X Axis* choose a part of the run: press *Apply*. The statistics are then of this part only. The File menu of this window saves the data of a chart as CSV.
 
