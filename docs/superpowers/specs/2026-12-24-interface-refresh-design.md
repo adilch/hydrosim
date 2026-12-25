@@ -1,6 +1,6 @@
 # HydroSim interface refresh: design
 
-Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24.
+Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24, stage 2 on 2026-12-25. Where stage 2 was built otherwise than planned, the text below says what was built.
 
 ![The Hawkesbury model in the proposed layout](2026-12-24-interface-refresh.png)
 
@@ -50,7 +50,7 @@ More were found by reading the code:
 - New modelling features: catchments, calendar months, evaporation on reservoirs, scenarios, water balance table, Excel paste, unit conversion. They get their own designs. This one leaves room for them.
 - A **Data** tab. The earlier mockup had one, but everything in it except CSV import belongs to those later features. It arrives with them.
 - Link thickness showing flow. It needs flows in comparable units, and today a link can carry mm/day, m³/day or a plain number. It belongs with the water balance table.
-- Rebuilding the results window. It keeps its own window and layout, and only takes the new colours and icons.
+- Rebuilding the results window. It keeps its own window and layout, and in stage 2 also its own small menu bar. It only takes the new colours. Its two commands for CSV files stand in the Results tab as well.
 - Routing links around elements.
 
 ## What would make this a failure
@@ -107,19 +107,19 @@ B is my choice, not something the user picked. The calculation engine is separat
 
 ### 2. Tabs
 
-A 32 px row holds the logo, the five tabs and, on the right, buttons that are always visible: search, save, undo, redo as icons with tooltips, and Run. Under it a 56 px row shows the chosen tab's buttons: a 20 px icon above an 11 px word. Together they are 88 px high; the menu bar and toolbar they replace are 80 px. Double-clicking a tab hides or shows the button row.
+A 32 px row holds the logo, the five tabs and, on the right, buttons that are always visible: save, undo, redo as icons with tooltips, and Run. Search joins them in stage 5. Under it a 56 px row shows the chosen tab's buttons: a 20 px icon above an 11 px word. Together they are 88 px high; the menu bar and toolbar they replace are 80 px. Double-clicking a tab hides or shows the button row.
 
 | Tab | Buttons |
 |---|---|
-| Home | New, Open, Recent, Save, Save as · Undo, Redo, Copy, Paste, Delete, Find · Examples, About, Exit |
-| Build | The five groups of the catalogue: Inputs · Stores · Flows · Formulas and logic · Results · Tidy up |
-| Run | Settings, Check · Run, Stop, Clear results · Debug, with its four levels of detail in a menu |
+| Home | New, Open, Recent, Examples, Save, Save as · Undo, Redo, Delete · About, Exit. Copy and Paste come with stage 3, Find with stage 5 |
+| Build | The five groups of the catalogue: Inputs · Stores · Flows · Formulas and logic · Results. Tidy up comes with stage 3 |
+| Run | Settings · Check, Run, Stop, Clear results · Debug, with its four levels of detail in a menu |
 | Results | Charts, Export chart, Export all |
-| View | Fit, Zoom in, Zoom out, 100 % · Details, Log · Theme |
+| View | Fit, Zoom in, Zoom out, 100 % · Log. Details comes with stage 4, Theme with stage 6 |
 
 - The Build tab was drawn when there were six elements. There are twenty now. Each group shows its elements as buttons, and a group that does not fit becomes one button with a menu.
 - The old menus go. Every current shortcut stays. The commands must be attached to the window itself, because shortcuts stop working when the menu holding them is removed.
-- While a run is going, Run turns into Stop with a progress line. A command that cannot be used is greyed out, and its tooltip says why.
+- While a run is going, Run turns into Stop with a progress line. A command that cannot be used is greyed out, and its tooltip says why. Save is always on, also without changes: the file can be gone without the window knowing.
 - The Help menu's "Documentation" entry does nothing today and is dropped until there is something to open.
 - If the window is too narrow for a tab, the last buttons move into a "more" menu.
 
@@ -177,17 +177,18 @@ Double-clicking an element opens the panel at its first field. For a time series
 
 The bottom line shows the model name, problems, the state of the run, the time step with the number of steps, and the zoom.
 
-**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects the element.
+**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects the element and brings it into view. The list is a panel over the lower left corner of the canvas. It stays open while the user works, until its cross, Escape or a second click on the number closes it.
 
 - Red, stops the run: everything `validate_all` reports.
-- Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step.
-- Grey, in the list only: an element with no links, or without a description. These are not counted and put no mark on the canvas, because every new element starts that way.
+- Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step, a name that two elements have or that a formula cannot use.
+- Grey, in the list only: an element with no links or without a description, no output linked to a chart, and more than one run asked for when nothing is random, so that only one is made. These are not counted and put no mark on the canvas, because every new element starts that way, or because nothing is wrong.
+- What the last run said, such as a division by 0, stands under a heading of its own, "In the last run". It counts as amber as long as the results are current. After that it stays in the list without being counted. The reason why a run failed stands there in red.
 
 The "too short" check is corrected to look at the start of the last step. With *Step*, the last row also holds as long as the longest distance between the last five rows: it warns if the last step begins later than the end of the data + that distance − 0.0001 day, so that daily data with steps of an hour, or monthly data with steps of a day, are not called too short. *Linear* and a series with one row have no such time. With that, all three example models show "No problems".
 
 **After a run** the bottom line says "Finished, 365 steps" and the Charts button becomes available. Charts do not open by themselves. When results are out of date, the bottom line says "Results out of date" with a Run button next to it, replacing today's yellow banner. Old charts can still be opened, and carry the same note.
 
-The log never opens by itself. If a run fails, the problem list opens instead.
+The log never opens by itself, except when Debug is switched on, which writes to it. If a run fails, or cannot begin because of an error, the problem list opens instead.
 
 ### 6. Start page, search, look
 
@@ -195,11 +196,11 @@ The log never opens by itself. If a run fails, the problem list opens instead.
 
 **Search** (Ctrl+K) finds elements by name and commands by word. Choosing an element selects and centres it.
 
-**Icons.** Outline icons from the Lucide set that EasyFOAM uses, with their licence text, next to HydroSim's own six. EasyFOAM's code is not copied: it is under the GPL and HydroSim is under the MIT licence. Its ideas are followed in newly written code. Drawn icons are kept in memory; today the file is read again on every repaint.
+**Icons.** Outline icons drawn for HydroSim, one for each command and each element, all in one style. They are not from the Lucide set that EasyFOAM uses, so no licence text comes with them. EasyFOAM's code is not copied: it is under the GPL and HydroSim is under the MIT licence. Its ideas are followed in newly written code. Drawn icons are kept in memory; before stage 2 the file was read again on every repaint.
 
 **Colours.** Inputs green, stores blue, formulas violet, charts orange. Formulas change from teal to violet because teal and green lines are hard to tell apart. All colours come from `theme.py`; about 120 lines elsewhere have their own today.
 
-**Text.** Segoe UI, at least 11 px. The code asks for the font Inter, which is not included, so Windows shows Tahoma instead.
+**Text.** Segoe UI, at least 11 px. Before stage 2 the code asked for the font Inter, which was not included, so Windows showed Tahoma instead.
 
 **Dark theme.** Light, dark or "same as Windows", light by default. This comes last and can be dropped without affecting the rest.
 
@@ -221,13 +222,13 @@ Stage 1 builds on the timing fix in this folder (branch `fix/store-timing`), whi
 Small points that were left for the stages below. None gives a wrong result or loses work.
 
 - **Results window:** colours, hidden series, axes and zoom start afresh with each run; "Right axis" stands over the left numbers; boxes overlap at 760 × 520; a typed range is dropped when a series, colour or legend changes; the status line keeps "Tab 2 of 2". `hydrograph_widget.py` has over 1,400 lines and should be split before its layout changes.
-- **Messages of a run** (what failed, in how many steps) stand only in the log. They belong beside the results as well.
-- **Canvas:** each icon is drawn again at every paint, and all dots of the grid are drawn when zoomed out; with 100 cards that is about 0.1 s. Keep the drawn icons before there are more of them. The units of a Constant hang below its card. Opening a model does not zoom to fit.
+- **Messages of a run** (what failed, in how many steps) stood only in the log. Since stage 2 they stand in the list of problems too. They belong beside the results as well.
+- **Canvas:** all dots of the grid are drawn when zoomed out. The units of a Constant hang below its card. Opening a model does not zoom to fit.
 - **Old dialogs** (Water Store, Reservoir, Time Series, Expression, Constant, Time History) set values directly and have a layout of their own. The common form of the new elements (`FieldForm`) can replace them, also in the details panel. The dialog of Random Value with Pearson III is 904 px high. "Data Type" of a Time Series has no effect. Two notes in the simulation settings may be cut off.
 - **Models:** a disabled start box can show 3 while 10 is stored, in calendar mode. Troubles are counted by the name of the element, so two with the same name share a line. An Allocator can call a rounding remainder a supply below 0, with flows of 100,000,000 beside a demand of 0.001. A value of 200,000 characters in a damaged file is quoted in full.
 - **Rare cases, kept as they are:** a chart title like a Windows short name can share a file with another; a second fault at the same line of the program is not logged; up to 0.00000000000002 of the upper limit can stay in a Pool for a step; a formula with an outlet name that would make it longer than 10,000 characters keeps the old name.
-- **Dragging** from the list and by a double-click was tested with simulated events only, not with a real mouse.
-- **Other files:** `docs/screenshot.png` shows the old window. The code font Fira Code is not in the repository.
+- **Dragging** from the list on the left, now the Build tab, and by a double-click was tested with simulated events only, not with a real mouse.
+- **Other files:** `docs/screenshot.png` shows the window of stage 2. The script that downloaded the fonts Inter and Fira Code is gone, because nothing used them.
 - **Reasons of failed formulas:** a harmless power inside `abs()` can be named in place of the one that failed, and an exponent just beside 3 is shown as 3.
 
 ## Constraints
@@ -249,7 +250,7 @@ Small points that were left for the stages below. None gives a wrong result or l
 
 ## Left to the builder
 
-How files and classes are divided beyond `editing.py`, animation, exact spacing, wording of tooltips and messages, which Lucide icon goes with which command, the order of buttons within a group, and how the clipboard content is stored.
+How files and classes are divided beyond `editing.py`, animation, exact spacing, wording of tooltips and messages, what the icon of each command shows, the order of buttons within a group, and how the clipboard content is stored.
 
 ## My choices to check
 

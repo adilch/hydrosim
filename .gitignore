@@ -41,6 +41,3 @@ dist/
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# Fonts (downloaded at setup, not committed)
-hydrosim/resources/fonts/*.ttf

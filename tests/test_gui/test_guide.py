@@ -2,6 +2,7 @@
 docs/elements.md says what HydroSim does: every element, input, output, setting and word for a
 formula is in it, and the numbers in its tables are what the elements give. They are read from
 there. The numbers in its sentences are not checked: who changes the program has to read those too.
+The buttons that it and README.md name are looked for in the window, and the shortcuts too.
 """
 import ast
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QCheckBox, QLabel
 
 from hydrosim.engine.parser import _RESERVED, SAFE_AST_NODES, SAFE_FUNCTIONS, ExpressionParser
@@ -27,9 +29,11 @@ from hydrosim.model.elements import (
     Switch, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
+from hydrosim.model.fields import sentences
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import run_element, run_graph, run_settings
+from tests.test_gui.conftest import add_by_click, open_example, press
 
 ROOT   = Path(__file__).resolve().parents[2]
 GUIDE  = ROOT / "docs" / "elements.md"
@@ -134,6 +138,100 @@ def agrees(cell, value):
     """If a value is the one in the guide, as far as the guide has digits for it."""
     digits = len(plain(cell).split()[0].partition(".")[2])
     return abs(number(cell) - value) <= 0.5 * 10.0 ** -digits * (1 + 1e-9)
+
+
+# ── The window ────────────────────────────────────────────────────────────────
+
+# Where the text sends the reader, such as **Run > Settings**. One in the menus of the results
+# window has the name of that window after it
+PATH = re.compile(r"\*\*(?=\S)([^*\n]*[>→][^*\n]*)(?<=\S)\*\*( (?:of|in) the results window)?")
+
+
+def words(text):
+    return " ".join(text.split())
+
+
+def entries(menu):
+    """What can be chosen in a menu, by its words."""
+    return {words(action.text()): action for action in menu.actions() if not action.isSeparator()}
+
+
+def commands(window):
+    """The commands and elements on each tab, by the tab and the word on the button."""
+    return {tab: {words(item.action.text()): item.action for items, _ in row._groups for item in items}
+            for tab, row in window._ribbon._rows.items()}
+
+
+def leads_nowhere(path, first):
+    """What is wrong with a path, or "". `first` has the buttons of each tab, or the entries of each menu."""
+    if "→" in path:
+        return f"{path}: the parts are divided by >"
+    tab, *rest = map(words, path.split(">"))
+    there = first.get(tab)
+    for word in rest:
+        if there is None or word not in there:
+            return f"{path}: there is no '{word if there is not None else tab}'"
+        menu  = there[word].menu()
+        there = entries(menu) if menu is not None else {}
+    return ""
+
+
+def menus_of_results(window):
+    """The menus of the results window. The run before has to have a chart."""
+    bar = window._result_mgr._dashboard.menuBar()
+    return {words(menu.text()): entries(menu.menu()) for menu in bar.actions()}
+
+
+@pytest.fixture
+def after_a_run(window, qtbot):
+    open_example(window, "simple_water_balance")
+    window._on_run()
+    qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
+    return window
+
+
+@pytest.mark.parametrize("path", [GUIDE, README], ids=lambda path: path.name)
+def test_every_path_leads_to_a_button(after_a_run, path):
+    found = PATH.findall(path.read_text(encoding="utf-8"))
+    assert found, f"{path.name} names no button"
+    buttons, menus = commands(after_a_run), menus_of_results(after_a_run)
+    wrong = [leads_nowhere(steps, menus if in_results else buttons) for steps, in_results in found]
+    assert not list(filter(None, wrong))
+
+
+def test_a_path_that_leads_nowhere_is_found(after_a_run):
+    buttons, menus = commands(after_a_run), menus_of_results(after_a_run)
+    for path in ("Run > Settings", "Home > Examples > Water supply system", "Build > Time Series",
+                 "View > 100 %", "Run > Debug > Every 10% (summary)"):
+        assert not leads_nowhere(path, buttons)
+    for path in ("Simulation > Settings", "Run > Options", "Run > Settings > Runs", "Home > Examples > Desert",
+                 "Build > Inputs", "Run → Settings", "File > Close"):
+        assert leads_nowhere(path, buttons)
+    assert not leads_nowhere("File > Close", menus)
+    assert leads_nowhere("File > Open", menus) and leads_nowhere("Run > Settings", menus)
+    assert PATH.findall("**File > Close** in the results window, or **Run > Stop**. **Not** this > **one**.") == [
+        ("File > Close", " in the results window"), ("Run > Stop", "")]
+
+
+def test_the_shortcuts_are_those_of_the_commands(window, qtbot):
+    rows  = only([rows[1:] for rows in tables(section("Shortcuts", README)) if rows[0] == ["Keys", "Button"]],
+                 "README, a table of shortcuts")
+    given = {PATH.fullmatch(button)[1]: codes(keys) for keys, button in rows}
+    assert len(given) == len(rows)
+
+    # The canvas takes the keys of Delete itself
+    delete = given.pop("Home > Delete")
+    assert delete[0] == window._act_delete._key
+    for key in delete:
+        constant = add_by_click(window, "Constant")
+        press(window, qtbot, QKeySequence(key)[0].key())
+        assert constant.id not in window._graph.elements, key
+
+    keys = {f"{tab} > {word}": [key.toString() for key in action.shortcuts()]
+            for tab, buttons in commands(window).items() for word, action in buttons.items()}
+    assert not keys.pop("Home > Delete")
+    # The window calls this key by its short name
+    assert given == {path: ["Escape" if key == "Esc" else key for key in its] for path, its in keys.items() if its}
 
 
 # ── The elements ──────────────────────────────────────────────────────────────
@@ -445,8 +543,8 @@ def test_division_by_0():
         assert agrees(gives, value), f"{formula} is {gives} in the guide, and gives {value:.6g}"
 
 
-def test_the_line_in_the_log_about_a_division_by_0():
-    line = only(re.findall(r"^> (.+)$", section("Division by 0"), re.M), "Division by 0, a line of the log")
+def test_the_line_about_a_division_by_0():
+    line = only(re.findall(r"^> (.+)$", section("Division by 0"), re.M), "Division by 0, a line of the run")
     graph, area = ModelGraph(), Schedule("Area", amount=0, other=1, lasts=12)
     runoff = Expression("Runoff", "1 / Area")
     for element in (area, runoff):
@@ -454,8 +552,8 @@ def test_the_line_in_the_log_about_a_division_by_0():
     assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
 
 
-def test_the_line_in_the_log_about_a_pool_below_0():
-    line = only(re.findall(r"^> (.+)$", section("Pool"), re.M), "Pool, a line of the log")
+def test_the_line_about_a_pool_below_0():
+    line = only(re.findall(r"^> (.+)$", section("Pool"), re.M), "Pool, a line of the run")
     graph, dam = ModelGraph(), Pool("Dam")
     river = Schedule("River", amount=-12, other=1, lasts=1)     # paid back after 12 more days
     for element in (dam, river):
@@ -464,8 +562,8 @@ def test_the_line_in_the_log_about_a_pool_below_0():
     assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
 
 
-def test_the_line_in_the_log_about_a_supply_below_0():
-    line = only(re.findall(r"^> (.+)$", section("Allocator"), re.M), "Allocator, a line of the log")
+def test_the_line_about_a_supply_below_0():
+    line = only(re.findall(r"^> (.+)$", section("Allocator"), re.M), "Allocator, a line of the run")
     graph, weir = ModelGraph(), Allocator("Weir", demands=[["Town", 1, 2]])
     river = Schedule("River", amount=-1, other=1, lasts=12)
     for element in (weir, river):
@@ -605,6 +703,12 @@ def test_the_numbers_of_the_walk():
     for name, *cells in rows:
         for cell, given in zip(cells, said, strict=True):
             assert agrees(cell, given[name][0]), f"{name}: {cell} in the guide, and it is {given[name][0]:.6g}"
+
+
+def test_the_line_about_the_dam_that_overflows():
+    line = only(re.findall(r"^> (.+)$", section(WALK), re.M), "the walk, a line of the run")
+    graph, settings, _ = ModelSerialiser.load(EXAMPLES["Water supply system"])
+    assert [sentences(said) for said in SimulationRunner(graph, settings).run().warnings] == [line]
 
 
 def test_other_seeds_give_other_numbers_of_dry_years():

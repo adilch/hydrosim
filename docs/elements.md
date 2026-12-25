@@ -4,6 +4,7 @@ A HydroSim model is made of elements and of links between them. This guide says 
 
 The guide is written for people who know water. You need no programming. If you know GoldSim, each section names the element that does the same there.
 
+- [The window](#the-window): tabs, bottom line, list of problems
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
 - [Inputs](#inputs): [Constant](#constant), [Time Series](#time-series), [Lookup Table](#lookup-table), [Schedule](#schedule), [Random Value](#random-value), [Rain Generator](#rain-generator)
 - [Stores](#stores): [Water Store](#water-store), [Reservoir](#reservoir), [Running Total](#running-total), [Pool](#pool)
@@ -15,11 +16,46 @@ The guide is written for people who know water. You need no programming. If you 
 - [What GoldSim has and HydroSim does not](#what-goldsim-has-and-hydrosim-does-not)
 - [A walk through "Water supply system"](#a-walk-through-water-supply-system)
 
+## The window
+
+The model lies on the canvas: a card for each element and a line for each link. The buttons above it stand on five tabs.
+
+| Tab | What you find there |
+|---|---|
+| **Home** | New, open and save, the examples, undo, redo and delete |
+| **Build** | The elements |
+| **Run** | The settings of a run, check, run and stop |
+| **Results** | The charts, and their values as CSV files |
+| **View** | Zoom, and the log |
+
+*Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
+
+- **Add an element.** Click it in the **Build** tab, and it takes a free place on the canvas. Or drag it to the place where you want it. Its settings open at once, and later with a double click on its card.
+- **Link two elements.** Draw from a dot on the right side of one card to a dot on the left side of another. See [Links and names in formulas](#links-and-names-in-formulas).
+- **Delete.** Click a card or a link and press Del.
+- **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements and for changed settings too.
+
+**The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change a number, a formula or a link after a run, it says *Results out of date*, and *Run* stands beside it.
+
+**The list of problems** opens with a click on their number, or with **Run > Check**. HydroSim looks through the model after every change, so the number is always that of the model as it is now. There are three kinds:
+
+- An **error** has to be put right before the model can run.
+- A **warning** does not stop a run, but look at it before you trust the results.
+- A **note** is not counted. An element without a description gets one.
+
+Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date. A click on an error, a warning or a note about an element shows that element on the canvas. The list stays open while you work, until you close it.
+
+![A model with an error, a warning and a note in the list of problems](guide_problems.png)
+
+Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML.
+
+The **log** has all messages with their time. It is closed until you open it with **View > Log**, or switch on **Run > Debug**, which writes the values of all elements to it at intervals during a run.
+
 ## The basics
 
 ### How a time step works
 
-A run goes from the start time to the end time in steps of the same length. You set all three in **Simulation > Simulation Settings…**. Steps are never made shorter during a run, also not at the moment when a store runs empty.
+A run goes from the start time to the end time in steps of the same length. You set all three in **Run > Settings**. Steps are never made shorter during a run, also not at the moment when a store runs empty.
 
 In each step HydroSim does this:
 
@@ -93,7 +129,7 @@ HydroSim does not convert units. It shows what you type and calculates with the 
 
 - Flows have to be **per day** wherever they go into a store, because the volume of a step is flow × days. A flow in m3/s into a store in m3 gives a wrong volume. Multiply it by 86,400 first: 1 m3/s is 86,400 m3/day or 86.4 ML/day.
 - 1 mm of rain on 1 km2 is 1 ML, or 1,000 m3.
-- If a link joins two different units, the log warns: "Units do not match". (**View > Show Simulation Log** shows the log.) The run goes on, and nothing is converted. Check the numbers and the labels. The warning compares the text only, so "ML/d" and "ML/day" are different for it.
+- If a link joins two different units, there is a warning in the [list of problems](#the-window): "Units do not match". The model still runs, and nothing is converted. Check the numbers and the labels. The warning compares the text only, so "ML/d" and "ML/day" are different for it.
 - "-" means no units. A link from or to it is never warned about, also if the numbers do not fit.
 
 No warning is therefore no proof that the units are right.
@@ -104,7 +140,7 @@ In the tables of this guide, *Units* stands for the units that you type for the 
 
 Draw a link from an output (right side) to an input (left side). An output can have many links. An input takes one. To bring several flows together, use a [Sum](#sum) or a [Pool](#pool).
 
-An input has to be linked, unless its table says that it may stay open. An element with no links at all is left out of the run, and the log says so, also if something in it still needs attention. It never stops a run.
+An input has to be linked, unless its table says that it may stay open. An element with no links at all is left out of the run. A note in the [list of problems](#the-window) says so, and what else in it needs attention. It never stops a run.
 
 In a formula, type the name of an element. The link is then made by itself.
 
@@ -120,7 +156,7 @@ Sometimes A needs B and B needs A in the same step. Neither can be worked out fi
 
 - A loop through a **level** is no problem, because the level is known at the start of the step. The pump and the tank above are one.
 - Put a [Lag](#lag) between two formulas to break any other loop. One of them then gets the value of an earlier step.
-- If a **flow** of a store, such as `overflow`, comes back to that store through other elements, it arrives one step late. The log says so.
+- If a **flow** of a store, such as `overflow`, comes back to that store through other elements, it arrives one step late. A warning in the list of problems says so.
 
 ## Inputs
 
@@ -158,7 +194,7 @@ In GoldSim: Time Series.
 |---|---|---|---|
 | out | `value` | Units | the number that holds at the start of the step |
 
-**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end too early for the run. With *Linear*, the rows have to reach the start of the last step. With *Step*, the last row holds as long as the longest distance between the last five rows: daily data are complete with the row of the last day, and monthly data with the row of the last month.
+**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. A warning in the list of problems says if the data end too early for the run. With *Linear*, the rows have to reach the start of the last step. With *Step*, the last row holds as long as the longest distance between the last five rows: daily data are complete with the row of the last day, and monthly data with the row of the last month.
 
 **What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
@@ -595,7 +631,7 @@ The run begins with the *Initial storage*. What goes in is always what comes out
 - An Expression for each loss does not work. Each of them would take the last water once more, and the storage would fall below 0 all the same.
 - The `max(0, …)` is for a store that something else has taken below 0. Without it, the loss would bring water in.
 
-After a run in which a Pool was below 0, the log says so:
+After a run in which a Pool was below 0, the list of problems says so:
 
 > 'Dam' was below 0 in 12 of 365 steps, since losses took more than there was.
 
@@ -762,7 +798,7 @@ In GoldSim: Allocator.
 - *Equal amounts*: all get the same, but nobody more than they asked for. What one does not need goes to the others.
 - *In proportion to demand*: all get the same part of what they asked for.
 
-A supply or a demand below 0 counts as 0. If the supply is, the water that is missing upstream is not taken from anybody. So the log says after the run how often that was:
+A supply or a demand below 0 counts as 0. If the supply is, the water that is missing upstream is not taken from anybody. So the list of problems says after the run how often that was:
 
 > 'Weir': the supply was below 0 in 12 of 365 steps, and was taken as 0 there.
 
@@ -946,8 +982,8 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 
 **What to know.**
 
-- If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the log says in how many steps. See [Division by 0](#division-by-0) for what to do.
-- Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the log says in how many steps, and why it was not possible the first time.
+- If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the list of problems says in how many steps. See [Division by 0](#division-by-0) for what to do.
+- Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the list of problems says in how many steps, and why it was not possible the first time.
 - *Test at t=0* puts in 0 for every element. It shows if the formula can be read, not what the model gives.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
@@ -976,7 +1012,7 @@ In GoldSim: Selector.
 
 **Rule.** The *Cases* have an *If* and a *Then* in each row. From the top, the first row whose condition is true gives the value. If none is true, *Otherwise* does. Both columns take formulas. Only the chosen one is worked out.
 
-**What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true, and the log names its row. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
+**What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true, and after the run the list of problems names its row. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
 
 **Example.** The supply of a farm, by the water in the dam.
 
@@ -1068,7 +1104,7 @@ In GoldSim: Extrema.
 
 ### Time History
 
-The chart of a run. Double-click it after a run to open the results.
+The chart of a run. Double-click it after a run to open the results window. **Results > Charts** opens it too. To change the settings of the chart after that, choose **Run > Clear results** first.
 
 In GoldSim: Time History result. What Distribution and Final Value results show there is in the view *Statistics* here.
 
@@ -1076,7 +1112,7 @@ In GoldSim: Time History result. What Distribution and Final Value results show 
 |---|---|---|---|
 | in | `series_1` to `series_8` | any | the lines of the chart. There is always a free one |
 
-**Rule.** HydroSim keeps **only** outputs that are linked to a Time History. Link everything that you want to see before the run. The window with the results has a tab for each Time History, and three views in it:
+**Rule.** HydroSim keeps **only** outputs that are linked to a Time History. Link everything that you want to see before the run. The results window has a tab for each Time History, and three views in it:
 
 - *Chart*: the lines.
 - *Data Table*: the values of all steps.
@@ -1086,10 +1122,10 @@ The settings change how the chart looks, and not what is calculated:
 
 - *Chart Title* is also the name of the tab. If it is empty, the name of the element stands there.
 - *Y-axis Label* and *Y-axis Units* are written beside the left axis. No number is converted.
-- *Y-axis Range* has a *Minimum* and a *Maximum* for the left axis. With *Auto* the chart finds its own. *Reset* in the window with the results shows all values, also those outside this range.
+- *Y-axis Range* has a *Minimum* and a *Maximum* for the left axis. With *Auto* the chart finds its own. *Reset* in the results window shows all values, also those outside this range.
 - *Show grid lines* draws a grid behind the lines.
 
-The boxes beside *X Axis* choose a part of the run: press *Apply*. The statistics are then of this part only. The File menu of this window saves the data of a chart as CSV.
+The boxes beside *X Axis* choose a part of the run: press *Apply*. The statistics are then of this part only. **File > Export Current Tab CSV…** in the results window saves the values of the chart in front as a CSV file. **Results > Export chart** does the same from the main window, and **Results > Export all** saves every chart, each in a file of its own.
 
 **What to know.** *Total* is value × days, and is only shown for units that end in "/day" or "/d". For a [Peak](#peak) it is not shown whatever the units are, because the highest values so far, added up day by day, mean nothing. *Days above 0* is a time, not a number of events: two floods of three days are 6 days.
 
@@ -1162,7 +1198,7 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 
 ### Division by 0
 
-If anything in a formula is divided by 0, the **whole formula** gives 0 in that step. Not only the division is lost, but all that is added to it. After the run the log says how often that was:
+If anything in a formula is divided by 0, the **whole formula** gives 0 in that step. Not only the division is lost, but all that is added to it. After the run the list of problems says how often that was:
 
 > Expression 'Runoff': a division by 0 in 12 of 365 steps. The whole formula was taken as 0 there.
 
@@ -1180,7 +1216,7 @@ With many runs, it says in how many runs it was. If there is no such line, nothi
 | `Use + (Loss / Area if Area > 0 else 0)` | 5 |
 | `Use + if_(Area > 0, Loss / Area, 0)` | 5 |
 
-- If something that you divide by can be 0, say what holds then, with `if` and `else` as in the second formula or with `if_` as in the third. Only the value that is chosen is worked out, so nothing is divided by 0 and the log has no line about it.
+- If something that you divide by can be 0, say what holds then, with `if` and `else` as in the second formula or with `if_` as in the third. Only the value that is chosen is worked out, so nothing is divided by 0 and the list of problems has no line about it.
 - The brackets in the second formula are needed: without them, the `if` is about the whole formula, and it gives 0 again.
 - `%` with 0 after it, 0 to the power of a negative number, and a logarithm to base 1 are divisions by 0 too.
 - In a [Selector](#selector), each *If*, each *Then* and *Otherwise* is a formula of its own. An *If* that gives 0 counts as not true, so its row is passed over: `10 / Dam > 1` is not true when `Dam` is 0.
@@ -1191,7 +1227,7 @@ One run shows one possible future. With a [Random Value](#random-value) or a [Ra
 
 ### How to set them
 
-In **Simulation > Simulation Settings…**:
+In **Run > Settings**:
 
 - *Number of runs*, from 1 to 1,000. Without a random element all runs would be the same, so the model is then run once, and a note in the list of problems says so.
 - *Random seed*, any whole number. The same seed gives the same numbers each time. Another seed gives other ones.
@@ -1269,7 +1305,7 @@ By hand it is mean + K × standard deviation, with K from the table of frequency
 - **Values that go together.** Each random element is drawn on its own. There is no setting for a correlation.
 - **Real years.** HydroSim cannot draw whole years from a record. A [Time Series](#time-series) is the same in every run.
 - **Starting levels.** What is in a store at the start is a fixed number and cannot be drawn. The same holds for limits, delays and tables.
-- **Single runs.** The window shows the median and the range, not one run out of many. It does not count the runs in which something happened. The log does that for some things: a store that overflowed or a Pool that was below 0, a formula that could not be worked out, and a supply below 0. To look at the first run alone, set the number of runs to 1.
+- **Single runs.** The results window shows the median and the range, not one run out of many. It does not count the runs in which something happened. The list of problems does that for some things: a store that overflowed or a Pool that was below 0, a formula that could not be worked out, and a supply below 0. To look at the first run alone, set the number of runs to 1. An overflow is then no longer in the list, only in the log if *Debug* is on. Link `overflow` to a chart to see it.
 - **Other percentiles.** The range is always 5% to 95%.
 
 ## What GoldSim has and HydroSim does not
@@ -1285,11 +1321,17 @@ By hand it is mean + K × standard deviation, with K from the table of frequency
 
 ## A walk through "Water supply system"
 
-Open it with **File > Open Example > Water supply system**, and press F5. It is a made-up system, but its sizes are possible ones.
+Open it with **Home > Examples > Water supply system**, and press F5. It is a made-up system, but its sizes are possible ones.
 
-![The example on the canvas](guide_canvas.png)
+![The example after a run](guide_canvas.png)
 
 Rain falls on a catchment, and the runoff reaches a small dam through a creek. A spring helps a little. The dam serves a town first, then the river, then a farm. When the dam gets low, the farm is cut first, and then a borehole starts. The run goes over one year from 1 July, 100 times, each time with other rain. The description of each element says why its numbers are as they are: double-click a card to read it.
+
+After the run the bottom line has *1 problem*. A click on it shows which:
+
+> 'Dam' overflowed in 61 of 100 runs.
+
+This is no mistake in the model: in 61 of the 100 years the dam fills up, and the rest runs over. The line is there because nobody looks at 100 runs one by one.
 
 **What to look at.** Double-click `Storage_chart`.
 
@@ -1320,7 +1362,7 @@ The median of the shortage is 0: in most years nobody runs short. The upper end 
 
 2. *Take the borehole away.* Open the example again, so that the losses are gone, and change the formula of `Borehole` to `Pump * 0`.
 
-HydroSim does not count runs for you. For this guide they were counted outside of it:
+HydroSim does not count runs like these for you. For this guide they were counted outside of it:
 
 | Counted over the 100 runs | As it is | With losses | Without the borehole |
 |---|---|---|---|

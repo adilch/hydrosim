@@ -2,9 +2,9 @@
 
 **Open-source probabilistic hydrological simulation platform** — purpose-built for hydrologists.
 
-Build water balance models visually by dragging and connecting elements on a canvas, run time-stepping simulations, and view interactive hydrograph results.
+Build a water balance model by putting elements on a canvas and linking them, run it step by step through time, and look at the results as charts, tables and statistics.
 
-![HydroSim canvas showing the Hawkesbury Water Balance model](docs/screenshot.png)
+![The HydroSim window with the example "Water supply system" after 100 runs](docs/screenshot.png)
 
 **[Guide to the elements](docs/elements.md)** — what each element does, with small examples to follow by hand
 
@@ -12,14 +12,17 @@ Build water balance models visually by dragging and connecting elements on a can
 
 ## Features
 
-- **Drag-and-drop canvas** — place and connect elements visually; bezier arrows show data flow
+- **Canvas** — put elements on it with a click or by dragging, and draw links between them; arrows show where each value goes
+- **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
+- **List of problems** — the model is checked after every change; a click on a problem shows the element
 - **Results window** — chart with zoom and pan, data table, statistics and CSV export
+- **Undo and redo** — for every change of the model and of its settings
 - **Save/load** — `.hydrosim` JSON files with full model state
-- **Debug mode** — per-step element values, validation warnings, water balance diagnostics in the log panel
-- **Isolated element handling** — unused elements on canvas are silently skipped with a log notice
+- **Log** — opens on request; with *Debug* on, it also has the values of all elements and, for a single run, the water balance of each store
+- **Elements without links** — are left out of a run, and a note in the list of problems says so
 
 ---
 
@@ -31,11 +34,6 @@ Build water balance models visually by dragging and connecting elements on a can
 git clone https://github.com/adilch/hydrosim.git
 cd hydrosim
 pip install -e .
-```
-
-**Optional — download bundled fonts (Inter + Fira Code):**
-```bash
-python download_fonts.py
 ```
 
 ---
@@ -50,25 +48,81 @@ python -m hydrosim
 hydrosim
 ```
 
-On first launch, HydroSim will offer to open a small example model. The examples are always in **File → Open Example**. Each opens as a new model, so save it under a name of your own to keep your changes.
+At the first start, HydroSim offers to open a small example. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
 A more detailed example is also included:
 ```
 Hawkesbury_Water_Balance_2020.hydrosim   — dual-store daily water balance, 365 days
 ```
-Open it via **File → Open Model…**, then press **F5** to run.
+Open it with **Home > Open**, then press F5 to run it.
 
 ---
 
 ## Quick Start
 
-1. **File → New Model** (or **File → Open Example**)
-2. Drag elements from the list on the left onto the canvas, and double-click them to set their values
-3. Draw connections by dragging from an output port (right edge) to an input port (left edge)
-4. Press **F5** (or the green **Run** button) to simulate
-5. Double-click a **Time History** element to see its chart. Only outputs that are linked to one are kept
+1. Choose **Home > New**, or an example in **Home > Examples**
+2. Click an element in the **Build** tab, or drag it onto the canvas. Its settings open at once, and later with a double click on its card
+3. Draw a link from a dot on the right side of a card (output) to a dot on the left side of another (input)
+4. Look at the number of problems in the bottom line. A click on it opens the list
+5. Press F5, or the green *Run* button at the top right
+6. Double-click a [Time History](docs/elements.md#time-history) to see its chart. Only outputs that are linked to one are kept
 
-The guide has [a walk through an example](docs/elements.md#a-walk-through-water-supply-system).
+The guide explains [the window](docs/elements.md#the-window) and has [a walk through an example](docs/elements.md#a-walk-through-water-supply-system).
+
+---
+
+## Shortcuts
+
+| Keys | Button |
+|---|---|
+| `Ctrl+N` | **Home > New** |
+| `Ctrl+O` | **Home > Open** |
+| `Ctrl+S` | **Home > Save** |
+| `Ctrl+Shift+S` | **Home > Save as** |
+| `Ctrl+Z` | **Home > Undo** |
+| `Ctrl+Y` or `Ctrl+Shift+Z` | **Home > Redo** |
+| `Del` or `Backspace` | **Home > Delete** |
+| `Ctrl+Q` | **Home > Exit** |
+| `Ctrl+T` | **Run > Settings** |
+| `F5` | **Run > Run** |
+| `Escape` | **Run > Stop** |
+| `Ctrl+D` | **Run > Debug** |
+| `Ctrl+Shift+F` | **View > Fit** |
+| `Ctrl+=` | **View > Zoom in** |
+| `Ctrl+-` | **View > Zoom out** |
+| `Ctrl+0` | **View > 100 %** |
+| `Ctrl+L` | **View > Log** |
+
+On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view.
+
+---
+
+## Where Things Are Now
+
+For those who know the earlier window with menus:
+
+| Before | Now |
+|---|---|
+| File > New Model, Open Model…, Save Model, Save Model As… | **Home > New**, **Home > Open**, **Home > Save**, **Home > Save as** |
+| File > Recent Models | **Home > Recent** |
+| File > Open Example | **Home > Examples** |
+| File > Exit | **Home > Exit** |
+| Edit > Undo, Redo, Delete | **Home > Undo**, **Home > Redo**, **Home > Delete** |
+| Simulation > Simulation Settings… | **Run > Settings** |
+| Simulation > Run Simulation, Stop Simulation | **Run > Run**, **Run > Stop**, or the button at the top right |
+| Simulation > Clear Results | **Run > Clear results** |
+| Simulation > Debug Mode | **Run > Debug** |
+| Simulation > Debug Verbosity | The arrow of **Run > Debug** |
+| View > Zoom In, Zoom Out | **View > Zoom in**, **View > Zoom out**, or - and + in the bottom line |
+| View > Zoom to Fit, and the button Zoom Extent | **View > Fit** |
+| View > Reset Zoom | **View > 100 %** |
+| View > Show Simulation Log | **View > Log** |
+| Help > About HydroSim | **Home > About** |
+| The list of elements on the left | The **Build** tab |
+| The button Results | **Results > Charts** |
+| The menus of the results window | They are still there. **Results > Export chart** and **Results > Export all** do the same as two of their entries |
+| Warnings in the log | The list of problems: click the number of problems in the bottom line, or **Run > Check** |
+| The yellow line about old results | *Results out of date* in the bottom line |
 
 ---
 
@@ -89,7 +143,7 @@ Some models give different results than with earlier versions. If you compare wi
 Three layers. The model and the engine have **zero PyQt6 dependencies**:
 
 ```
-GUI (PyQt6)          — canvas, dialogs, palette, result viewer
+GUI (PyQt6)          — canvas, tabs, bottom line, dialogs, results window
    │
 Model (pure Python)  — elements, graph, validator, serialiser
    │
@@ -146,7 +200,7 @@ black hydrosim/ tests/
 ruff check hydrosim/
 ```
 
-The tests also read the [guide](docs/elements.md): they fail if an element is missing there, or if a number in an example is not what the element gives.
+The tests also read the [guide](docs/elements.md): they fail if an element is missing there, or if a number in an example is not what the element gives. In both files they look for every button that the text names, and in the table of shortcuts for every key.
 
 ---
 
@@ -157,8 +211,8 @@ hydrosim/
 ├── hydrosim/
 │   ├── model/          # Pure Python — elements, graph, validator, serialiser
 │   ├── engine/         # Pure Python — runner, solver, parser, results
-│   ├── gui/            # PyQt6 — canvas, palette, dialogs, result viewer
-│   └── resources/      # SVG icons, fonts, example models
+│   ├── gui/            # PyQt6 — canvas, tabs, bottom line, dialogs, results window
+│   └── resources/      # SVG icons, example models
 ├── docs/elements.md    # Guide to the elements
 ├── tests/              # pytest test suite
 ├── pyproject.toml
