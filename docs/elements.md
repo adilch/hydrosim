@@ -62,9 +62,21 @@ All times are in days. An hour is 1/24 of a day, and a minute is 1/1440.
 - With **Elapsed Days**, a run has no dates. Where an element needs a month, day 0 is 1 January of a year with 365 days.
 - With **Calendar**, day 0 is the start date. Leap years are counted.
 
-Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing.
+Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing. It does not hold in tables and in formulas.
 
-It does not hold inside a formula. There, `t` is the exact time, and a number is what you type:
+**Times in a table: give at least six decimals.** In a [Time Series](#time-series) with *Step*, and in a [Lookup Table](#lookup-table) that is read with *Days since the start* and *Previous value*, a time counts as it is typed or imported. 0.0417 is a little later than 1 hour. So the step that begins at 1 hour still gets the row before it, and no message says so. Here the value of each row is the number of its hour. With four decimals, every third value comes one step late:
+
+| Hour | Four decimals | Value in this step | Six decimals | Value in this step |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 |
+| 1 | 0.0417 | 0 | 0.041667 | 1 |
+| 2 | 0.0833 | 2 | 0.083333 | 2 |
+| 3 | 0.125 | 3 | 0.125 | 3 |
+| 4 | 0.1667 | 3 | 0.166667 | 4 |
+| 5 | 0.2083 | 5 | 0.208333 | 5 |
+| 6 | 0.25 | 6 | 0.25 | 6 |
+
+**Times in a formula.** There, `t` is the exact time, and a number is what you type:
 
 - `t >= 0.3333` is right for 8 hours, because 8 hours are 0.33333… day.
 - `t >= 0.6667` begins one step late for 16 hours, because 16 hours are 0.66666… day. Write `t >= 0.6666` or `t >= 16/24`.
@@ -142,7 +154,7 @@ In GoldSim: Time Series.
 
 **Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end before the run does.
 
-**What to know.** The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
+**What to know.** With *Step*, give times that are parts of a day with at least six decimals, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
 **Example.** *Step*, for daily totals.
 
@@ -203,7 +215,9 @@ In GoldSim: Lookup Table. There it can have two or three inputs. Here it has one
 
 Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. *Outside the points* you choose *Hold the end value* or *Continue the line*.
 
-**What to know.** The year is not closed: there is no line from December to January. For a monthly pattern, give all twelve months and choose *Previous value*. With a straight line, the value still changes only once a month, because the month is a whole number.
+**What to know.** With *Days since the start*, give times that are parts of a day with at least six decimals, or some values come [one step late](#times-and-dates).
+
+The year is not closed: there is no line from December to January. For a monthly pattern, give all twelve months and choose *Previous value*. With a straight line, the value still changes only once a month, because the month is a whole number.
 
 **Example.** A rating curve: flow over a weir by water level.
 
@@ -787,7 +801,7 @@ The travel time is the mean time that the water takes. *Starting flow* is a flow
 | 1 | 0 | 50 | 50 |
 | 2 | 0 | 50 | 0 |
 
-**Example.** *Reservoirs in series* with only one. Of what is in it, a part of 1 − e^(−1/2) = 0.393 leaves in a day.
+**Example.** *Reservoirs in series* with only one. It holds the water for 2 days on average. Of what is in it at the start of a day, a part of 1 − e^(−1/2) = 0.3935 leaves on that day. Of what flows in during the day, less leaves on the same day, because it comes in little by little: 1 − 0.3935 / (1/2) = 0.213. In both, 1/2 is the step divided by the travel time.
 
 | Setting | Value |
 |---|---|
@@ -801,7 +815,31 @@ The travel time is the mean time that the water takes. *Starting flow* is a flow
 | 1 | 0 | 31.0 | 47.7 |
 | 2 | 0 | 18.8 | 28.9 |
 
-On day 0 less leaves, because the water comes in little by little during the day.
+Day 0: 100 × 0.213 = 21.3 leave, and 78.7 stay. Day 1: 78.7 × 0.3935 = 31.0 leave.
+
+**Example.** The same with two reservoirs. Each holds the water for 2 / 2 = 1 day on average. Water runs from the first into the second all day long, and not only at the end of the step. So some of it passes both in one day:
+
+| Setting | Value |
+|---|---|
+| Method | Reservoirs in series |
+| Travel time (days) | 2 |
+| Number of reservoirs | 2 |
+
+| Water that … | … is in the first after the step | … is in the second | … has left |
+|---|---|---|---|
+| flows in during the step | 0.632 | 0.264 | 0.104 |
+| was in the first at the start | 0.368 | 0.368 | 0.264 |
+| was in the second at the start | 0 | 0.368 | 0.632 |
+
+| Day | `inflow` | In the first | In the second | `outflow` |
+|---|---|---|---|---|
+| 0 | 100 | 63.2 | 26.4 | 10.4 |
+| 1 | 0 | 23.3 | 33.0 | 33.4 |
+| 2 | 0 | 8.6 | 20.7 | 27.0 |
+
+Day 0: 100 × 0.104 = 10.4 leave. Day 1: 63.2 × 0.264 + 26.4 × 0.632 = 33.4 leave. The `in_transit` is what is in both together.
+
+For another step or travel time, let r be the step divided by the time in *one* reservoir, here 1, and e^(−r) = 0.368. The first row is then (1 − e^(−r)) / r, (1 − (1 + r) × e^(−r)) / r and the rest. The second row is e^(−r), r × e^(−r) and the rest. The third is 0, e^(−r) and the rest. With more reservoirs, the water runs on from each to the next in the same way.
 
 **Example.** *Muskingum*. With K = 2, X = 0.25 and steps of a day, the outflow is half of the inflow of the day before and half of the outflow of the day before.
 
@@ -854,7 +892,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 
 **What to know.**
 
-- A division by 0 gives 0, without a message. Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step and a line in the log.
+- If anything in a formula is divided by 0, the whole formula gives 0, without a message. See [Division by 0](#division-by-0) for what to do. Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step and a line in the log.
 - *Test at t=0* puts in 0 for every element. It shows if the formula can be read, not what the model gives.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
@@ -883,7 +921,7 @@ In GoldSim: Selector.
 
 **Rule.** The *Cases* have an *If* and a *Then* in each row. From the top, the first row whose condition is true gives the value. If none is true, *Otherwise* does. Both columns take formulas. Only the chosen one is worked out.
 
-**What to know.** The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
+**What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
 
 **Example.** The supply of a farm, by the water in the dam.
 
@@ -1030,11 +1068,13 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 | `%` | the rest of a division, here the day of the week | `t % 7` | 5 |
 | `<` `<=` `>` `>=` | compare: 1 if true, 0 if not | `10 < Rain <= 30` | 1 |
 | `==` `!=` | equal, and not equal. A single `=` does not work | `Rain == 0` | 0 |
-| `and` | 1 if both are true | `Rain > 10 and Dam < 300` | 0 |
-| `or` | 1 if one is true, or both | `Rain > 10 or Dam < 300` | 1 |
+| `and` | between comparisons: 1 if both are true | `Rain > 10 and Dam < 300` | 0 |
+| `and` | between bare numbers: one of the two, not 1 | `Rain and Dam` | 400 |
+| `or` | between comparisons: 1 if one is true, or both | `Rain > 10 or Dam < 300` | 1 |
+| `or` | between bare numbers: one of the two, not 1 | `Rain or Dam` | 30 |
 | `not` | turns true and false around | `not Rain > 10` | 0 |
-| `if` `else` | one value or the other | `6 if Dam > 600 else 3` | 3 |
-| `if_` | the same with brackets: condition, value if true, value if not | `if_(Rain > 10, 1, 0.5)` | 1 |
+| `if` `else` | one value or the other. Only the chosen one is worked out | `6 if Dam > 600 else 3` | 3 |
+| `if_` | condition, value if true, value if not. Both values are always worked out, so it is no help against a [division by 0](#division-by-0) | `if_(Rain > 10, 1, 0.5)` | 1 |
 | `True` `False` | 1 and 0 | `(Dam > 300) == True` | 1 |
 | `min` | the lowest of two values or more | `min(Rain, 25)` | 25 |
 | `max` | the highest of two values or more | `max(0, Rain - 10)` | 20 |
@@ -1052,10 +1092,31 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 | `t` | the time at the start of the step, in days | `t >= 10` | 1 |
 | `dt` | the length of the step, in days | `Rain * dt` | 7.5 |
 
+- A bare number counts as true if it is not 0. Beside `and` and `or`, always write comparisons: `Rain > 0 or Dam.overflow > 0` is 1 or 0. `Rain or Dam.overflow` is the rain itself if there is any, so a count of days with it becomes a sum of millimetres.
 - Decimals have a point: `2.5`. A comma stands between two values.
 - `round` takes a half to the nearest **even** number: `round(2.5)` is 2 and `round(3.5)` is 4.
 - `t` is explained in [Times and dates](#times-and-dates). There is no word for the month. Use a [Lookup Table](#lookup-table) that is read with the month.
 - An element cannot have one of these words as its name. The window of the element says so.
+
+### Division by 0
+
+If anything in a formula is divided by 0, the **whole formula** gives 0 in that step, without a message. Not only the division is lost, but all that is added to it. With these values:
+
+| Name | Value here |
+|---|---|
+| `Use` | 5 |
+| `Loss` | 2 |
+| `Area` | 0 |
+
+| Formula | Gives |
+|---|---|
+| `Use + Loss / Area` | 0 |
+| `Use + (Loss / Area if Area > 0 else 0)` | 5 |
+| `Use + if_(Area > 0, Loss / Area, 0)` | 0 |
+
+- If something that you divide by can be 0, use `if` and `else` as in the second formula. The brackets are needed: without them, the `if` is about the whole formula, and it gives 0 again.
+- `if_` does not help, because it works out both values, also the one that is not chosen.
+- In a [Selector](#selector), each *If*, each *Then* and *Otherwise* is a formula of its own. An *If* that gives 0 counts as not true, so its row is passed over: `10 / Dam > 1` is not true when `Dam` is 0.
 
 ## Many runs
 

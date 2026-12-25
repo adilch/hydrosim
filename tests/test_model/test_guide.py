@@ -21,7 +21,8 @@ from hydrosim.gui.examples import EXAMPLES
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, RandomValue, Switch, TimeHistoryResult, WaterStore,
+    ELEMENT_TYPES, Constant, Expression, LookupTable, RandomValue, Routing, Switch, TimeHistoryResult,
+    TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -44,6 +45,11 @@ LABELS = {
 }
 TABLES = {("Time (days)", "Value"): "data", ("Elevation (m)", "Volume", "Area (m²)"): "bathymetry",
           ("Statistic", "Value"): "statistics"}     # which is no value of a chart, but what it shows
+
+# Two reservoirs in series: where the water of a step goes, and what is in each after a step.
+# See test_two_reservoirs_in_series_with_a_pencil
+SHARES  = ["Water that …", "… is in the first after the step", "… is in the second", "… has left"]
+IN_EACH = ["In the first", "In the second"]
 
 SIGNS = {
     ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "**", ast.Mod: "%",
@@ -108,6 +114,8 @@ def examples(type_name):
     for example in re.split(r"^\*\*Example\b", text, flags=re.MULTILINE)[1:]:
         values, start, steps = {}, None, None
         for header, *rows in tables(example):
+            if header == SHARES:
+                continue
             if header == ["Setting", "Value"]:
                 rows   = {label: cell for label, cell in rows}
                 start  = rows.pop("Start Date", None)
@@ -254,7 +262,7 @@ def test_the_examples_are_what_the_element_gives(type_name, monkeypatch):
     label = entry(type_name).label
     assert list(examples(type_name)), f"{label}: the guide has no worked example"
     for place, (values, start, (header, *rows)) in enumerate(examples(type_name), 1):
-        columns = {plain(name): cells for name, *cells in zip(header, *rows)}
+        columns = {plain(name): cells for name, *cells in zip(header, *rows) if name not in IN_EACH}
         if type_name == "TimeHistoryResult":
             check_statistics(label, columns, values["statistics"])
             continue
@@ -290,7 +298,50 @@ def check_statistics(label, columns, statistics):
         assert agrees(cell, given[name]), f"{label}: '{name}' is {cell} in the guide, and it is {given[name]:.6g}"
 
 
+def test_two_reservoirs_in_series_with_a_pencil():
+    """With the rounded numbers of the guide, each step leads to those that are in the guide."""
+    into, first, second = [[number(cell) for cell in row[1:]] for row in table("Routing", *SHARES)]
+    rows = table("Routing", "Day", "`inflow`", *IN_EACH, "`outflow`")
+    assert len(rows) >= 3
+    (values,) = [values for values, _, (header, *_) in examples("Routing") if IN_EACH[0] in header]
+    inflow = [number(row[1]) for row in rows]
+    both   = run_element(build("Routing", values), {"inflow": inflow})["in_transit"]
+    half   = number(values["Travel time (days)"]) / 2       # the first knows nothing of the second
+    alone  = run_element(Routing("First", method="reservoirs", days=half, count=1), {"inflow": inflow})
+    before = 0.0, 0.0
+    for row, flow, after, all_of_it in zip(rows, inflow, alone["in_transit"], both, strict=True):
+        cells = row[2:]
+        by_hand = [flow * a + before[0] * b + before[1] * c for a, b, c in zip(into, first, second)]
+        for name, cell, value in zip([*IN_EACH, "outflow"], cells, by_hand, strict=True):
+            assert agrees(cell, value), f"day {row[0]}: '{name}' is {cell} in the guide, and by hand {value:.6g}"
+        assert agrees(cells[0], after) and agrees(cells[1], all_of_it - after), f"day {row[0]}"
+        before = number(cells[0]), number(cells[1])
+
+
 # ── What holds for all ────────────────────────────────────────────────────────
+
+def test_rounded_times_in_a_table():
+    rows = table("Times and dates", "Hour", "Four decimals", "Value in this step",
+                 "Six decimals", "Value in this step")
+    assert len(rows) >= 6 and [number(row[0]) for row in rows] == list(range(len(rows)))
+    for typed, shown in (1, 2), (3, 4):
+        points = [[number(row[typed]), number(row[0])] for row in rows]
+        for element in (TimeSeries("Gauge", data=points, interpolation=InterpolationType.STEP),
+                        LookupTable("Gauge", read_with="elapsed", between="previous", points=points)):
+            given = run_element(element, {}, 1 / 24, steps=len(rows))["value"]
+            assert [number(row[shown]) for row in rows] == given, (
+                f"{type(element).__name__}: with these times it gives {given}")
+
+
+def test_division_by_0():
+    heading = "Division by 0"
+    names = {plain(name): number(value) for name, value in table(heading, "Name", "Value here")}
+    rows  = table(heading, "Formula", "Gives")
+    assert 0 in names.values() and len(rows) >= 3
+    for formula, gives in rows:
+        value = ExpressionParser(plain(formula), {}).evaluate(names, 0.0, 1.0)
+        assert agrees(gives, value), f"{formula} is {gives} in the guide, and gives {value:.6g}"
+
 
 def test_the_pump_and_the_tank_follow_each_other_as_the_guide_says():
     rows = table("A level is read as it was at the start of the step", "Day", "Tank in the chart", "Pump")
