@@ -1,6 +1,10 @@
 """Tests for ExpressionParser."""
+import itertools
+import math
+import re
+
 import pytest
-from hydrosim.engine.parser import SAFE_FUNCTIONS, ExpressionParser
+from hydrosim.engine.parser import _VALUES, SAFE_FUNCTIONS, ExpressionParser
 from hydrosim.model import editing
 from hydrosim.model.base import ExpressionEvaluationError, SimulationSettings
 from hydrosim.model.graph import ModelGraph
@@ -415,7 +419,38 @@ def test_a_huge_calculated_number_of_digits():
 def test_a_root_of_a_number_below_0(formula):
     with pytest.raises(ExpressionEvaluationError) as caught:
         value_of(formula, a=-8.0)
-    assert str(caught.value) == "A number below 0 can only be raised to a whole power"
+    assert str(caught.value) == "A number below 0 needs a whole power, and this is (-8) ** 0.5"
+
+
+def test_every_reason_is_in_our_own_words():
+    """Whatever a function or a power refuses. Those of Python differ from version to version."""
+    values = [0.0, -0.0, 0.5, -0.5, 1.0, 2.0, -3.0, 1e308, -1e308, math.inf, -math.inf, math.nan, 0, 1, -2, -(10 ** 400)]
+    formulas = ["a ** b", "sqrt(a ** b)", "min(a ** b, 1)", "a % b", "a / b"] + [
+        f"{name}({', '.join('abc'[:count])})" for name, (fewest, most, _) in _VALUES.items()
+        for count in range(fewest, min(most, 3) + 1)]
+    ours = re.compile(
+        r"The result is (too large|not a number)|round\(\) needs a typed whole number of decimals, as in round\(Rain, 2\)"
+        r"|(sqrt|log|log10|sin|cos|tan)\(\) needs a (number|base) (of 0 or more|above 0|that is not infinite), "
+        r"and got (-?infinite|-?\d[\d.e+]*)"
+        r"|A number below 0 needs a whole power, and this is \(-(infinite|[\d.e+]+)\) \*\* -?[\d.e+]+")
+    refused = set()
+    for formula in formulas:
+        parser = ExpressionParser(formula, {})
+        for a, b, c in itertools.product(values, values, (1.0, -3.0)):
+            try:
+                parser.work_out({"a": a, "b": b, "c": c}, 0.0, 1.0)
+            except ZeroDivisionError:
+                assert formula.startswith(("log(a, b", "a", "sqrt(a **", "min(a **"))
+            except ExpressionEvaluationError as exc:
+                assert ours.fullmatch(str(exc)), (formula, a, b, c, str(exc))
+                refused.add(str(exc).partition("(")[0])
+    assert refused >= {"sqrt", "log", "log10", "sin", "cos", "tan", "round"}
+
+
+@pytest.mark.parametrize("base", ["1", "a / 8"])
+def test_a_logarithm_to_base_1_is_a_division_by_0(base):
+    with pytest.raises(ZeroDivisionError):
+        ExpressionParser(f"log(5, {base})", {}).work_out({"a": 8.0}, 0.0, 1.0)
 
 
 @pytest.mark.parametrize("formula, expected", [

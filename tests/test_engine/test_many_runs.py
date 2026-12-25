@@ -427,7 +427,9 @@ def test_too_many_steps_for_a_single_run(monkeypatch, runs, elements, charts, mo
         settings = SimulationSettings(0.0, end, 1.0, "calendar", date(2020, 1, 1), runs=runs)
         (error,) = ModelValidator(graph).validate_all(settings)
         assert error.message == f"The run settings give too many steps. {with_so_many} most {most:,} are possible"
-        assert error.suggestion == "Enter an earlier end time or a longer timestep"
+        # With one chart that would not help: a run without any keeps as many steps
+        fewer = ", or put fewer outputs in charts" if len(charts) > 1 else ""
+        assert error.suggestion == f"Enter an earlier end time or a longer timestep{fewer}"
         with pytest.raises(SimulationError):
             run(graph, settings)
     if runs == 1:

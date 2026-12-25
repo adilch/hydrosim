@@ -36,8 +36,9 @@ def test_a_formula_that_fails_in_a_single_run(caplog):
     results = run(model(Expression("Root", "sqrt(t - 1000)"), charts=["Root.value"]), run_settings(365))
     assert list(results.get_series(*of(results, "Root.value"))) == [0] * 365
     (line,) = results.warnings
-    assert line.startswith("Expression 'Root' could not be worked out in 365 of 365 steps, and was 0 there: ")
-    assert "-1000" in line and warnings(caplog) == [line]
+    assert line == ("Expression 'Root' could not be worked out in 365 of 365 steps, and was 0 there: "
+                    "sqrt() needs a number of 0 or more, and got -1000")
+    assert warnings(caplog) == [line]
 
 
 def test_the_steps_in_which_a_formula_fails():
@@ -51,14 +52,32 @@ def test_the_steps_in_which_a_formula_fails():
         "Selector 'Pick', Otherwise: a division by 0 in 1 of 5 steps. The whole formula was taken as 0"]
 
 
+ROUND = "round() needs a typed whole number of decimals, as in round(Rain, 2)"
+
+
 @pytest.mark.parametrize("formula, reason", [
     ("x * 1e308 * 10", "The result is too large"), ("exp(x * 10000)", "The result is too large"),
     ("x * 1e308 * 10 - x * 1e308 * 10", "The result is not a number"),
     ("floor(x * 1e308 * 10 - x * 1e308 * 10)", "The result is not a number"),
-    ("round(x, 0.5)", "round() takes a whole number of decimals"),
-    ("(0 - x) ** 0.5", "A number below 0 can only be raised to a whole power"),
+    ("sqrt(x - 1.5)", "sqrt() needs a number of 0 or more, and got -0.5"),
+    ("sqrt(0 - x * 1e308 * 10)", "sqrt() needs a number of 0 or more, and got -infinite"),
+    ("log(x - 1)", "log() needs a number above 0, and got 0"), ("log((x - 1) * -1)", "log() needs a number above 0, and got 0"),
+    ("log(x - 3, 10)", "log() needs a number above 0, and got -2"), ("log(8, x - 3)", "log() needs a base above 0, and got -2"),
+    ("log(x - 1, x - 3)", "log() needs a number above 0, and got 0"),
+    ("log10(x - 3)", "log10() needs a number above 0, and got -2"),
+    ("sin(x * 1e308 * 10)", "sin() needs a number that is not infinite, and got infinite"),
+    ("cos(x * -1e308 * 10)", "cos() needs a number that is not infinite, and got -infinite"),
+    ("tan(x * 1e308 * 10)", "tan() needs a number that is not infinite, and got infinite"),
+    ("round(x, 0.5)", ROUND), ("round(x, x)", ROUND),
+    ("(x - 9) ** 0.5", "A number below 0 needs a whole power, and this is (-8) ** 0.5"),
+    ("sqrt((x - 9) ** (x / 2))", "A number below 0 needs a whole power, and this is (-8) ** 0.5"),
+    # The power does no harm here, since abs() takes what it gives
+    ("abs((x - 9) ** 0.5) + sqrt(0 - x)", "sqrt() needs a number of 0 or more, and got -1"),
+    ("abs((x - 9) ** 0.5) + round(x, 0.5)", ROUND),
+    ("abs((x - 9) ** 0.5) + floor(x * 1e308 * 10 - x * 1e308 * 10)", "The result is not a number"),
 ])
 def test_the_reason_is_in_plain_words(formula, reason):
+    """And the same on every Python: 3.11 says "math domain error" for most of them."""
     graph = model(series("x", [1]), Expression("Loss", formula), charts=["Loss.value"])
     assert run(graph, run_settings(1)).warnings == [
         f"Expression 'Loss' could not be worked out in 1 of 1 step, and was 0 there: {reason}"]

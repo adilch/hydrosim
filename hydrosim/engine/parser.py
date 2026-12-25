@@ -11,6 +11,7 @@ import difflib
 import keyword
 import math
 import re
+import sys
 from collections.abc import Callable
 from types import CodeType
 
@@ -385,6 +386,51 @@ def _reference(node: ast.Name | ast.Attribute) -> str:
 _TOO_LARGE    = "The result is too large"
 _NOT_A_NUMBER = "The result is not a number"
 
+# For each value of a function: when it refuses it, and what the log says then
+_OF_A_ROOT   = (lambda x: x < 0, "{}() needs a number of 0 or more, and got {}")
+_OF_A_LOG    = (lambda x: x <= 0, "{}() needs a number above 0, and got {}")
+_OF_A_BASE   = (lambda x: x <= 0, "{}() needs a base above 0, and got {}")
+_OF_AN_ANGLE = (math.isinf, "{}() needs a number that is not infinite, and got {}")
+_OF_DECIMALS = (lambda x: isinstance(x, float), "{}() needs a typed whole number of decimals, as in round(Rain, 2)")
+_REFUSES: dict[str, tuple[tuple[Callable, str], ...]] = {
+    "sqrt": (_OF_A_ROOT,), "log": (_OF_A_LOG, _OF_A_BASE), "log10": (_OF_A_LOG,),
+    "sin": (_OF_AN_ANGLE,), "cos": (_OF_AN_ANGLE,), "tan": (_OF_AN_ANGLE,),
+    "round": ((lambda _: False, ""), _OF_DECIMALS),
+}
+
+
+def _shown_number(value: float) -> str:
+    """2.0 as "2". A whole number can be too large for a float, and counts as infinite then."""
+    if abs(value) > sys.float_info.max:
+        return "infinite" if value > 0 else "-infinite"
+    return f"{value or 0:.10g}"     # -0.0 as "0"
+
+
+def _telling(name: str) -> Callable:
+    """The function of this name, but it says in our own words what it refuses."""
+    def function(*values):
+        try:
+            return SAFE_FUNCTIONS[name](*values)
+        except (TypeError, ValueError):
+            for value, (is_wrong, words) in zip(values, _REFUSES[name]):
+                if is_wrong(value):
+                    raise ExpressionEvaluationError(words.format(name, _shown_number(value)))
+            raise
+    return function
+
+
+def _telling_power(base: float, exponent: float) -> float:
+    result = _power(base, exponent)
+    if isinstance(result, complex):
+        raise ExpressionEvaluationError(
+            "A number below 0 needs a whole power, "
+            f"and this is ({_shown_number(base)}) ** {_shown_number(exponent)}")
+    return result
+
+
+_TELLING_FUNCTIONS = _RESTRICTED_GLOBALS | {name: _telling(name) for name in _REFUSES}
+_TELLING_POWERS    = _TELLING_FUNCTIONS | {"__power": _telling_power}
+
 
 class ExpressionParser:
     """
@@ -444,15 +490,26 @@ class ExpressionParser:
             raise ExpressionEvaluationError(_TOO_LARGE) from exc
         except NameError as exc:
             raise ExpressionEvaluationError(f"Unknown variable: {exc}") from exc
-        except TypeError as exc:
-            # Only a power can give a complex number, which nothing but abs() takes. And of the
-            # functions only round() has a value that must be whole
-            raise ExpressionEvaluationError(
-                "A number below 0 can only be raised to a whole power" if "complex" in str(exc)
-                else "round() takes a whole number of decimals") from exc
-        except Exception as exc:
-            # floor(), ceil() and round() say in their own words that they got no number
-            raise ExpressionEvaluationError(_NOT_A_NUMBER if "NaN" in str(exc) else str(exc)) from exc
+        except (TypeError, ValueError) as exc:
+            raise ExpressionEvaluationError(self._refusal(local_ns)) from exc
+
+    def _refusal(self, values: dict[str, float]) -> str:
+        """
+        What a function or a power refused, given the values with which the formula failed. The
+        words of Python differ from version to version, so the formula is worked out again with
+        functions that tell. These are slower, and so not used in the first place.
+        """
+        # A power can give a complex number. That is only wrong if nothing else is, since abs() takes it
+        for functions in (_TELLING_FUNCTIONS, _TELLING_POWERS):
+            try:
+                eval(self._code, functions, values)  # noqa: S307
+            except ExpressionEvaluationError as told:
+                return str(told)
+            except TypeError:       # from a complex number
+                pass
+            except ValueError:      # floor(), ceil() or round() of what is not a number
+                break
+        return _NOT_A_NUMBER
 
     # ── Static utilities ──────────────────────────────────────────────────────
 

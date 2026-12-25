@@ -158,7 +158,9 @@ class ModelValidator:
                 message=(
                     f"The run settings give too many steps. {f'With {charts} at' if series else 'At'} "
                     f"most {most_steps:,} are possible"),
-                suggestion="Enter an earlier end time or a longer timestep",
+                # A run without charts keeps as many steps as with a single one
+                suggestion=("Enter an earlier end time or a longer timestep"
+                            + (", or put fewer outputs in charts" if series > 1 else "")),
             )]
         if runs * steps * series <= MOST_VALUES:
             return []

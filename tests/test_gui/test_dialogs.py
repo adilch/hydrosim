@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QTextCursor
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QMessageBox, QScrollArea
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.dialogs import NumberBox
@@ -606,6 +606,22 @@ def test_a_function_with_too_few_values_is_named_by_test_and_by_ok(dialog_of):
     dialog._formula_edit.setPlainText("if_(Dam < 300, 3, if_(Dam < 600, 4, 5))")
     dialog._run_test()
     assert dialog._test_result.text().startswith("= 3") and dialog._ok_btn.isEnabled()
+
+
+@pytest.mark.parametrize("formula, reason", [
+    ("sqrt(t - 1000)", "sqrt() needs a number of 0 or more, and got -1000"),
+    ("(t - 1234.5) ** 0.25", "A number below 0 needs a whole power, and this is (-1234.5) ** 0.25")])
+def test_a_long_reason_does_not_push_the_form_sideways(dialog_of, qapp, formula, reason):
+    dialog = dialog_of(Expression("Loss", formula))
+    qapp.processEvents()
+    form = dialog.findChild(QScrollArea).widget()
+    width = form.width()
+    dialog._run_test()
+    for _ in range(3):      # a change of the layout can bring another one
+        qapp.processEvents()
+    result = dialog._test_result
+    assert result.text() == f"Error: {reason}" and form.width() <= width
+    assert result.height() >= result.heightForWidth(result.width()) > 0      # all of its lines are there
 
 
 def test_an_unknown_output_in_an_old_formula_is_only_shown(dialog_of):

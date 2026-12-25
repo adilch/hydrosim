@@ -128,6 +128,7 @@ class ExpressionDialog(BaseElementDialog):
         test_row.addWidget(self._test_btn)
         self._test_result = QLabel()
         self._test_result.setFont(QFont(FONT_MONO, 11))
+        self._test_result.setWordWrap(True)     # a long reason would push the form sideways
         test_row.addWidget(self._test_result)
         test_row.addStretch()
         lay.addLayout(test_row)
