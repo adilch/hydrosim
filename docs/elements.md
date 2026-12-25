@@ -62,19 +62,24 @@ All times are in days. An hour is 1/24 of a day, and a minute is 1/1440.
 - With **Elapsed Days**, a run has no dates. Where an element needs a month, day 0 is 1 January of a year with 365 days.
 - With **Calendar**, day 0 is the start date. Leap years are counted.
 
-Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing. It does not hold in tables and in formulas.
+Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing. It also holds for the times in a table that is read step by step: a [Time Series](#time-series) with *Step*, and a [Lookup Table](#lookup-table) that is read with *Days since the start* and *Previous value*. It does not hold in formulas.
 
-**Times in a table: give at least six decimals.** In a [Time Series](#time-series) with *Step*, and in a [Lookup Table](#lookup-table) that is read with *Days since the start* and *Previous value*, a time counts as it is typed or imported. 0.0417 is a little later than 1 hour. So the step that begins at 1 hour still gets the row before it, and no message says so. Here the value of each row is the number of its hour. With four decimals, every third value comes one step late:
+- **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for one part of a day that is cut into up to 24 equal parts: 0.1429 is 1/7. And they are enough in a table whose rows are a whole number of steps after a start that is typed in the same way: 0.0556, 1.0556, 2.0556.
+- **All other times need six decimals**, such as quarter hours and minutes. A time with six decimals stays as it is typed.
 
-| Hour | Four decimals | Value in this step | Six decimals | Value in this step |
+A quarter hour with four decimals can be a little too late. Then the step that begins there still gets the row before it, and no message says so. Here the value of each row is the number of its quarter hour:
+
+| Time | Four decimals | Value in this step | Six decimals | Value in this step |
 |---|---|---|---|---|
-| 0 | 0 | 0 | 0 | 0 |
-| 1 | 0.0417 | 0 | 0.041667 | 1 |
-| 2 | 0.0833 | 2 | 0.083333 | 2 |
-| 3 | 0.125 | 3 | 0.125 | 3 |
-| 4 | 0.1667 | 3 | 0.166667 | 4 |
-| 5 | 0.2083 | 5 | 0.208333 | 5 |
-| 6 | 0.25 | 6 | 0.25 | 6 |
+| 0:00 | 0 | 0 | 0 | 0 |
+| 0:15 | 0.0104 | 1 | 0.010417 | 1 |
+| 0:30 | 0.0208 | 2 | 0.020833 | 2 |
+| 0:45 | 0.0313 | 2 | 0.03125 | 3 |
+| 1:00 | 0.0417 | 4 | 0.041667 | 4 |
+| 1:15 | 0.0521 | 4 | 0.052083 | 5 |
+| 1:30 | 0.0625 | 6 | 0.0625 | 6 |
+
+If two rows of a table stand for the same time, the later one holds.
 
 **Times in a formula.** There, `t` is the exact time, and a number is what you type:
 
@@ -1100,7 +1105,11 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 
 ### Division by 0
 
-If anything in a formula is divided by 0, the **whole formula** gives 0 in that step, without a message. Not only the division is lost, but all that is added to it. With these values:
+If anything in a formula is divided by 0, the **whole formula** gives 0 in that step. Not only the division is lost, but all that is added to it. After the run the log says how often that was:
+
+> Expression 'Runoff': a division by 0 in 12 of 365 steps. The whole formula was taken as 0 there.
+
+With many runs, it says in how many runs it was. If there is no such line, nothing was divided by 0. With these values:
 
 | Name | Value here |
 |---|---|
@@ -1112,10 +1121,11 @@ If anything in a formula is divided by 0, the **whole formula** gives 0 in that 
 |---|---|
 | `Use + Loss / Area` | 0 |
 | `Use + (Loss / Area if Area > 0 else 0)` | 5 |
-| `Use + if_(Area > 0, Loss / Area, 0)` | 0 |
+| `Use + if_(Area > 0, Loss / Area, 0)` | 5 |
 
-- If something that you divide by can be 0, use `if` and `else` as in the second formula. The brackets are needed: without them, the `if` is about the whole formula, and it gives 0 again.
-- `if_` does not help, because it works out both values, also the one that is not chosen.
+- If something that you divide by can be 0, say what holds then, with `if` and `else` as in the second formula or with `if_` as in the third. Only the value that is chosen is worked out, so nothing is divided by 0 and the log has no line about it.
+- The brackets in the second formula are needed: without them, the `if` is about the whole formula, and it gives 0 again.
+- `%` with 0 after it, 0 to the power of a negative number, and a logarithm to base 1 are divisions by 0 too.
 - In a [Selector](#selector), each *If*, each *Then* and *Otherwise* is a formula of its own. An *If* that gives 0 counts as not true, so its row is passed over: `10 / Dam > 1` is not true when `Dam` is 0.
 
 ## Many runs

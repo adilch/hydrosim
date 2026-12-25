@@ -5,6 +5,7 @@ import math
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import replace
+from operator import itemgetter
 
 from hydrosim.model.base import (
     POINT_TOLERANCE,
@@ -87,8 +88,17 @@ class LookupTable(FieldElement):
         return f"{count} {'point' if count == 1 else 'points'}{how.get(str(self.read_with), '')}"
 
     def initialise(self, state: SimState) -> None:
-        ahead = 0.0 if self.between == "line" else POINT_TOLERANCE + state.run.settings.typed_late
-        state.memory[self.id] = _Curve(self.points, self.between == "line", self._continues(), ahead)
+        """
+        The days since the start are times. If they are read step by step, the points are at
+        their exact times. A line has no jump that a rounded time could move to another step.
+        """
+        points, ahead = sorted(self.points, key=itemgetter(0)), 0.0
+        if self.between != "line" and self.read_with == "elapsed":
+            settings = state.run.settings
+            exact  = settings.exact_points([at for at, _ in points])
+            points = [(at, value) for at, (_, value) in zip(exact, points)]
+            ahead  = POINT_TOLERANCE + settings.typed_late
+        state.memory[self.id] = _Curve(points, self.between == "line", self._continues(), ahead)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         curve = state.memory[self.id]
@@ -108,10 +118,9 @@ class LookupTable(FieldElement):
 
 
 class _Curve:
-    """The points in order, as a run needs them."""
+    """The points in order, as a run needs them. Of two at the same place the later one holds."""
 
     def __init__(self, points: Sequence[Sequence[float]], by_line: bool, continues: bool, ahead: float):
-        points = sorted(points)
         self.ahead      = ahead     # how far after a step begins its time is read
         self._at        = [float(at) for at, _ in points]
         self._values    = [float(value) for _, value in points]

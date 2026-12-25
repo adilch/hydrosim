@@ -133,11 +133,16 @@ class SimulationRunner:
                 raise RunFailed(number, runs, exc) from exc
             if runs == 1:
                 results.balances = balances
+                results.warnings = [
+                    f"{place}: a division by 0 in {count:,} of {steps_text(n)}. "
+                    "The whole formula was taken as 0 there."
+                    for place, count in state.divisions_by_0.items()]
             else:
-                troubles.add(state.failures, {
+                troubles.add(state, {
                     self.graph.get_element(eid).name: balance for eid, balance in balances.items()})
 
-        results.warnings = troubles.told(runs)
+        if runs > 1:
+            results.warnings = troubles.told(runs)
         results.work_out_ranges(lambda: self._check_stop(results, n, self.settings.runs_to, runs - 1))
         results.run_duration_s = time.perf_counter() - t_start
         self._log_completion(results)
@@ -229,7 +234,7 @@ class SimulationRunner:
         for i, t in enumerate(self.settings.timesteps):
             self._check_stop(results, i, t, state.run.run)
 
-            state.t    = t
+            state.t    = float(t)       # a plain number: see ExpressionParser.work_out()
             state.step = i
             state.begin_step()
 
@@ -302,9 +307,11 @@ class _Troubles:
         self._runs: dict[str, int] = {}     # in how many
         self._more: dict[str, str] = {}     # and what there is to say after that
 
-    def add(self, failures: dict[str, str], balances: dict[str, "WaterBalance"]) -> None:  # type: ignore
-        """Those of one run: SimState.failures, and the balance of each store by its name."""
-        for place, reason in failures.items():
+    def add(self, state: SimState, balances: dict[str, "WaterBalance"]) -> None:  # type: ignore
+        """Those of one run, from its state at the end, and the balance of each store by its name."""
+        for place in state.divisions_by_0:
+            self._add(f"{place}: a division by 0", ". The whole formula was taken as 0 in those steps.")
+        for place, reason in state.failures.items():
             self._add(f"{place} could not be worked out", f", and was 0 in those steps: {reason}")
         for name, balance in balances.items():
             if balance.steps.get("overflow"):

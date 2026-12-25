@@ -21,7 +21,7 @@ from hydrosim.gui.examples import EXAMPLES
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, LookupTable, RandomValue, Routing, Switch, TimeHistoryResult,
+    ELEMENT_TYPES, Constant, Expression, LookupTable, RandomValue, Routing, Schedule, Switch, TimeHistoryResult,
     TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
@@ -321,14 +321,16 @@ def test_two_reservoirs_in_series_with_a_pencil():
 # ── What holds for all ────────────────────────────────────────────────────────
 
 def test_rounded_times_in_a_table():
-    rows = table("Times and dates", "Hour", "Four decimals", "Value in this step",
+    """By quarter hours: which times are understood, and which come late."""
+    rows = table("Times and dates", "Time", "Four decimals", "Value in this step",
                  "Six decimals", "Value in this step")
-    assert len(rows) >= 6 and [number(row[0]) for row in rows] == list(range(len(rows)))
-    for typed, shown in (1, 2), (3, 4):
-        points = [[number(row[typed]), number(row[0])] for row in rows]
+    assert len(rows) >= 6 and [row[0] for row in rows] == [f"{n // 4}:{n % 4 * 15:02}" for n in range(len(rows))]
+    for typed, shown, near in (1, 2, 5e-5), (3, 4, 5e-7):
+        points = [[number(row[typed]), n] for n, row in enumerate(rows)]
+        assert all(abs(time - n / 96) <= near + 1e-12 for time, n in points)
         for element in (TimeSeries("Gauge", data=points, interpolation=InterpolationType.STEP),
                         LookupTable("Gauge", read_with="elapsed", between="previous", points=points)):
-            given = run_element(element, {}, 1 / 24, steps=len(rows))["value"]
+            given = run_element(element, {}, 1 / 96, steps=len(rows))["value"]
             assert [number(row[shown]) for row in rows] == given, (
                 f"{type(element).__name__}: with these times it gives {given}")
 
@@ -341,6 +343,15 @@ def test_division_by_0():
     for formula, gives in rows:
         value = ExpressionParser(plain(formula), {}).evaluate(names, 0.0, 1.0)
         assert agrees(gives, value), f"{formula} is {gives} in the guide, and gives {value:.6g}"
+
+
+def test_the_line_in_the_log_about_a_division_by_0():
+    (line,) = re.findall(r"^> (.+)$", sections()["Division by 0"], re.M)
+    graph, area = ModelGraph(), Schedule("Area", amount=0, other=1, lasts=12)
+    runoff = Expression("Runoff", "1 / Area")
+    for element in (area, runoff):
+        editing.add(graph, element)
+    assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
 
 
 def test_the_pump_and_the_tank_follow_each_other_as_the_guide_says():

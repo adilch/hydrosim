@@ -284,6 +284,10 @@ def test_a_time_series_must_last_as_long_as_the_run(data_end, end, dt, runs_to):
 @pytest.mark.parametrize("start, end, dt, data_end, runs_to", [
     (0.2083, 3.2083, 0.25, 3.2083, None), (0.2083, 3.2083, 0.25, 3.208333, None),
     (0.2083, 3.2083, 0.25, 3.2, "3.208333333"), (0, 3.6667, 2, 3.666667, None),     # it goes on to day 4
+    # Typed like the start, 1/18, which exact_time() knows only on the first day
+    (0.0556, 3.0556, 1, 3.0556, None), (0.0556, 3.0556, 1, 2.0556, "3.055555556"),
+    # As typed, the first two of these end a hair before the run
+    (0, 1, 0.25, 0.999999, None), (0, 3.083333, 1 / 24, 3.0833, None), (0.1111, 0.2222, 1 / 90, 0.2222, None),
 ])
 def test_a_time_series_that_ends_with_a_rounded_end_time(start, end, dt, data_end, runs_to):
     g = ModelGraph()

@@ -13,6 +13,7 @@ from hydrosim.model.base import (
     POINT_TOLERANCE,
     RunInfo,
     SimState,
+    SimulationSettings,
     TimeSeriesType,
     ValidationError,
 )
@@ -94,11 +95,12 @@ class TimeSeries(ElementBase):
 
         return errors
 
-    def prepare(self, typed_late: float = 0.0) -> None:
+    def prepare(self, settings: SimulationSettings | None = None) -> None:
         """
         Build the SciPy interpolator from self.data.
         Must be called after data is set and before compute().
-        typed_late: see SimulationSettings.
+        With the settings of a run, Step takes the rows at their exact times. A line has no
+        jump that a rounded time could move to another step, and keeps the typed ones.
         """
         if not self.data:
             # Empty — prepare a zero-returning fallback
@@ -106,10 +108,14 @@ class TimeSeries(ElementBase):
             self._prepared = True
             return
 
-        times  = np.array([row[0] for row in self.data], dtype=np.float64)
-        values = np.array([row[1] for row in self.data], dtype=np.float64)
-
-        is_stepped = self.interpolation == InterpolationType.STEP
+        rows = [(row[0], row[1]) for row in self.data]
+        is_stepped, ahead = self.interpolation == InterpolationType.STEP, POINT_TOLERANCE
+        if is_stepped and settings is not None:
+            exact  = settings.exact_points([time for time, _ in rows])
+            rows   = list(dict(zip(exact, (value for _, value in rows))).items())   # the later one holds
+            ahead += settings.typed_late
+        times  = np.array([time for time, _ in rows], dtype=np.float64)
+        values = np.array([value for _, value in rows], dtype=np.float64)
 
         read = interp1d(
             times, values,
@@ -117,11 +123,11 @@ class TimeSeries(ElementBase):
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
-        self._interpolator = (lambda t: read(t + POINT_TOLERANCE + typed_late)) if is_stepped else read
+        self._interpolator = (lambda t: read(t + ahead)) if is_stepped else read
         self._prepared = True
 
     def prepare_run(self, run: RunInfo) -> None:
-        self.prepare(run.settings.typed_late)
+        self.prepare(run.settings)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:

@@ -8,6 +8,7 @@ import math
 import uuid
 import zlib
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from enum import Enum, auto
@@ -142,12 +143,34 @@ class SimulationSettings:
         typed a whole number of steps away from the start stays so, also if exact_time() does
         not know it: with the start at 0.0556, which is 1/18, the time 1.0556 is a day later.
         """
-        if self.exact_start != self.start_time:
+        if self.exact_start != self.start_time and math.isfinite(t):
             days = t - self.start_time
             miss = math.remainder(days, self.dt)
             if abs(miss) < 1e-9:
                 return self.exact_start + (days - miss)
         return exact_time(t)
+
+    def exact_points(self, times: Sequence[float]) -> list[float]:
+        """
+        The exact times of the rows of a table, given from the first to the last. They stay in
+        this order. If two become the same time, the later one holds.
+
+        A row with six decimals or more stays as it was typed. The steps read it on time anyway,
+        see POINT_TOLERANCE, and data by seconds have rows beside each hour that exact_time()
+        would take for it. By chance some of those have fewer decimals: 3602 seconds are 0.04169
+        days. So a whole second stays too. That leaves out nothing: a time that comes late since
+        it was rounded up to four or five decimals is never a whole second.
+        """
+        # The start is looked at once, since a table can have many rows
+        exact_one = exact_time if self.exact_start == self.start_time else self.exact_point
+        exact: list[float] = []
+        after = math.inf
+        for t in reversed(times):
+            if round(t, 5) == t and round(round(t * 86_400) / 86_400, 6) != t:
+                t = exact_one(t)
+            after = min(t, after)
+            exact.append(after)
+        return exact[::-1]
 
     @property
     def n_steps(self) -> int:
@@ -222,6 +245,9 @@ class SimState:
     # In one of several runs: the formulas that failed, by their place, and why each did the
     # first time. The log tells it once for all runs. None in a single run, which logs each step
     failures: dict[str, str] | None = None
+    # The formulas that divided by 0, by their place, and in how many steps of this run. The log
+    # tells it once after the run, so that a result of 0 is not taken for a real one
+    divisions_by_0: dict[str, int] = field(default_factory=dict)
 
     def begin_step(self) -> None:
         """

@@ -66,7 +66,7 @@ SAFE_FUNCTIONS: dict[str, object] = {
     "round": _round,
     "floor": math.floor,
     "ceil":  math.ceil,
-    "if_":   lambda cond, a, b: a if cond else b,
+    "if_":   lambda cond, a, b: a if cond else b,    # but see _rewritten()
 }
 # As they are typed, because Python names them in its messages: "round() takes …"
 for _name in ("round", "if_"):
@@ -272,13 +272,17 @@ def _is_calculation(node: ast.AST) -> bool:
 def _rewritten(node: ast.AST) -> ast.AST:
     """
     "S.overflow" as the one name "S.overflow", so that it is looked up as a whole
-    and never as an attribute of a number; "a ** b" as a call of _power().
+    and never as an attribute of a number; "a ** b" as a call of _power(); "if_(c, a, b)"
+    as "a if c else b", which works out only the side that is chosen. An if_() with another
+    number of values stays a call, which says so when it is worked out.
     """
     if isinstance(node, ast.Attribute):
         new = ast.Name(f"{node.value.id}.{node.attr}", ast.Load())
     elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
         function = ast.copy_location(ast.Name("__power", ast.Load()), node)
         new = ast.Call(function, [node.left, node.right], [])
+    elif isinstance(node, ast.Call) and node.func.id == "if_" and len(node.args) == 3:
+        new = ast.IfExp(*node.args)
     else:
         return node
     return ast.copy_location(new, node)
@@ -379,6 +383,17 @@ class ExpressionParser:
         Returns float result.
         Raises ExpressionEvaluationError on failure (except ZeroDivisionError → 0.0).
         """
+        try:
+            return self.work_out(input_values, t, dt)
+        except ZeroDivisionError:
+            return 0.0
+
+    def work_out(self, input_values: dict[str, float], t: float, dt: float) -> float:
+        """
+        The same, but a division by 0 raises ZeroDivisionError, so that a run can count it.
+        For that the values must be plain numbers: divided by a 0 of NumPy, a number becomes
+        infinite, and min() would hide it.
+        """
         local_ns = {"t": t, "dt": dt, **input_values}
 
         try:
@@ -393,7 +408,7 @@ class ExpressionParser:
         except ExpressionEvaluationError:
             raise
         except ZeroDivisionError:
-            return 0.0
+            raise
         except OverflowError as exc:
             raise ExpressionEvaluationError("The result is too large") from exc
         except NameError as exc:

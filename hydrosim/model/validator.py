@@ -23,7 +23,6 @@ from hydrosim.model.base import (
     SimulationSettings,
     ValidationError,
     ValidationWarning,
-    exact_time,
 )
 from hydrosim.model.fields import number_text, runs_text
 
@@ -329,8 +328,9 @@ class ModelValidator:
             if not isinstance(el, TimeSeries) or not el.data:
                 continue
             data_end = el.data[-1][0]
-            # No step begins after the end time, also if the last one ends after it
-            if exact_time(data_end) < min(settings.exact_end, settings.runs_to):
+            # No step begins after the end time, also if the last one ends after it. Whole
+            # steps after the start can add up to a hair less than the end
+            if settings.exact_point(data_end) < min(settings.exact_end, settings.runs_to) - 1e-9:
                 warnings.append(ValidationWarning(
                     code=WARN_TIMESERIES_SHORT,
                     element_id=el.id,

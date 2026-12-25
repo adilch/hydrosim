@@ -23,10 +23,13 @@ def value_or_zero(
     """
     The result of a formula in this step. If it fails, that is 0, and the log says so with
     the place of the formula, such as "Expression 'Loss'". Of several runs, it does so at the
-    end: see SimState.failures.
+    end: see SimState.failures. Of a division by 0, always: see SimState.divisions_by_0.
     """
     try:
-        return parser.evaluate(inputs, state.t, state.dt)
+        return parser.work_out(inputs, state.t, state.dt)
+    except ZeroDivisionError:
+        state.divisions_by_0[place] = state.divisions_by_0.get(place, 0) + 1
+        return 0.0
     except Exception as exc:
         if state.failures is None:
             logging.warning("%s at t=%.3f: %s — using 0.0", place, state.t, exc)

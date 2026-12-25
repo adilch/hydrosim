@@ -3,7 +3,7 @@ import pytest
 
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
-from hydrosim.model.elements import Pool, Reservoir, Sum, WaterStore
+from hydrosim.model.elements import Expression, Pool, Reservoir, Sum, WaterStore
 from tests.helpers import run_settings
 from tests.test_engine.test_water_balance import EQUAL_STEPS, EVERY_STORE, Tank, dam, make_store, model
 
@@ -129,3 +129,12 @@ def test_the_log_says_how_long_a_step_is(qapp, dt, shown):
 
 def test_the_short_log_has_no_balance(qapp):
     assert balance_lines(run_log(model(dam(), inflow_1=20), run_settings(2), debug=False)) == []
+
+
+@pytest.mark.parametrize("debug", [True, False])
+def test_the_log_names_a_division_by_0(qapp, debug):
+    graph = model(WaterStore("Lake", 5), inflow=3)
+    editing.add(graph, Expression("Depth", "Lake.storage / (Lake.storage - 11)"))
+    lines = run_log(graph, run_settings(4), debug=debug)
+    said  = "  ⚠  Expression 'Depth': a division by 0 in 1 of 4 steps. The whole formula was taken as 0 there."
+    assert lines.count(said) == 1 and sum("division" in line for line in lines) == 1

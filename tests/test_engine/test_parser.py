@@ -401,8 +401,50 @@ def test_a_root_of_a_number_below_0(formula):
     ("abs(a ** 0.5)", 8 ** 0.5),
 ])
 def test_a_root_that_does_no_harm(formula, expected):
-    """As always: if_() works out both of its values, and gives the right one."""
+    """In the side of an if_() that is not chosen, and in abs(), which takes such a number."""
     assert value_of(formula, a=-8.0) == pytest.approx(expected)
+
+
+# ── if_ works out only the side that is chosen ────────────────────────────────
+
+@pytest.mark.parametrize("formula, expected", [
+    ("if_(Area > 0, Rain / Area, 5)", 5), ("if_(Area == 0, 5, Rain / Area)", 5), ("if_ ( Area, Rain / Area, 5 )", 5),
+    ("Rain + if_(Area > 0, Rain / Area, 5)", 35), ("max(1, 2 * if_(Area > 0, Rain % Area, 5))", 10),
+    ("if_(Area > 0, 1 / Area, if_(Rain > 0, 7, 1 / Area))", 7), ("if_(if_(Area, 1 / Area, 0), 1 / Area, 5)", 5),
+    ("if_(Area > 0, log(Area), 5)", 5), ("if_(Area > 0, Rain / Area, 5) ** 2", 25), ("-if_(Area, 1 / Area, 5)", -5),
+    ("round(if_(Area, 1 / Area, 5.26), if_(Area, 0, 1))", 5.3), ("2 if Rain else if_(Area, 1, 1 / Area)", 2),
+    ("if_(Pit.area > 0, Rain / Pit.area, 5)", 5),
+])
+def test_if_works_out_only_the_side_that_is_chosen(formula, expected):
+    assert value_of(formula, **{"Area": 0.0, "Rain": 30.0, "Pit.area": 0.0}) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("formula", ["if_(1 / Area, 2, 3)", "if_(Area == 0, 1 / Area, 5)", "if_(Area > 0, 5, 1 / Area)"])
+def test_a_division_by_0_in_what_an_if_works_out(formula):
+    """It is still 0 for the whole formula: in the condition, and in the side that is chosen."""
+    assert value_of(formula, Area=0.0) == 0
+
+
+@pytest.mark.parametrize("formula, message", [
+    ("if_()", "if_() missing 3 "), ("if_(1, 2)", "if_() missing 1 "), ("if_(1, 2, 3, 4)", "if_() takes 3 "),
+    ("if_(0, 1, if_(1, 2))", "if_() missing 1 "), ("if_ + 1", '"if_" is a function and needs brackets'),
+    ("If_(1, 2, 3)", '"If_" is not a function'), ("if_(1, 2, b=3)", '"if_" takes its values without names'),
+    ("if_(1, 2, sqrt)", '"sqrt" is a function and needs brackets'), ("if_(1, 2, __power)", "A name cannot start with two "),
+    ("if_(1, 2, [3])", "Only numbers, names, functions, "), ("if_(1, 2, 'a')", "Only numbers can be used as values"),
+])
+def test_what_an_if_does_not_take(formula, message):
+    """Also in the side that is not chosen: all of a formula is checked before it is used."""
+    with pytest.raises(ExpressionEvaluationError) as caught:
+        value_of(formula)
+    assert str(caught.value).startswith(message)
+
+
+@pytest.mark.parametrize("start, end", [("if_(", ", 1, 2)"), ("if_(1, ", ", 2)"), ("if_(0, 2, ", ")")])
+def test_ifs_within_ifs(start, end):
+    """As many as brackets in brackets, which Python limits to 200."""
+    assert value_of(start * 200 + "3" + end * 200) == (3 if start != "if_(" else 1)
+    assert ExpressionParser.validate_syntax(start * 201 + "3" + end * 201) == [
+        "The formula is too long or too deeply nested"]
 
 
 # ── plain words for what cannot be read ───────────────────────────────────────
