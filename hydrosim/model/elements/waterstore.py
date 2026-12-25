@@ -11,6 +11,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import flow_units
 from hydrosim.model.rounding import is_on, without_rounding
 
 
@@ -52,7 +53,7 @@ class WaterStore(ElementBase):
         return True
 
     def _define_ports(self) -> None:
-        rate_units = self.units + "/day"
+        rate_units = flow_units(self.units)
         self._add_input_port("inflow",   rate_units, "Volume inflow rate",   required=False)
         self._add_input_port("outflow",  rate_units, "Volume outflow rate",  required=False)
         self._add_output_port("storage",  self.units,  "Current storage volume")

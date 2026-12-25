@@ -15,7 +15,7 @@ from hydrosim.model.base import (
     exact_time,
 )
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, days_text, number_text, step_text, steps_text
+from hydrosim.model.fields import Field, days_text, flow_units, number_text, step_text, steps_text
 
 # What is only rounding, each as a part of 1
 _WHOLE_STEPS   = 1e-9       # a delay this near to a whole number of steps is one
@@ -146,7 +146,7 @@ class Routing(FieldElement):
     )
 
     def _define_ports(self) -> None:
-        flow = f"{self.units}/day"
+        flow = flow_units(self.units)
         self._add_input_port("inflow", flow, "Flow into the reach", required=True)
         self._add_output_port("outflow", flow, "Flow out of the reach")
         self._add_output_port("in_transit", self.units, "Water on its way in the reach")

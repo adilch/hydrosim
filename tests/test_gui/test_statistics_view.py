@@ -14,12 +14,16 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QColorDialog
 
 from hydrosim.engine.results import ResultsStore
+from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
+from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
 from hydrosim.gui.results import hydrograph_widget
 from hydrosim.gui.results.hydrograph_widget import _COLOURS, ResultTab
 from hydrosim.gui.results.statistics_view import number_texts
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import Constant, Expression, Peak, RandomValue, TimeHistoryResult, WaterStore
+from hydrosim.model.elements import (
+    Constant, Expression, Peak, RandomValue, Reservoir, TimeHistoryResult, WaterStore,
+)
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.test_look import cut_off
@@ -428,7 +432,7 @@ def test_values_that_are_no_numbers(tab_of):
 
 @pytest.mark.parametrize("wrong", [None, 5, 2.5, True, False, ["m3/day"], {}], ids=str)
 def test_a_file_with_texts_that_are_none(window, qtbot, home, wrong):
-    """It opens, as it always did. Units and titles that are no text are as good as missing."""
+    """It opens, as it always did, without those units and titles."""
     graph = one_chart((Constant("Flow", 5, "m3/day", element_id="flow"), "value"))
     data  = ModelSerialiser.to_dict(graph, SimulationSettings(0.0, 30.0, 1.0, "elapsed", None))
     for element in data["elements"]:
@@ -445,6 +449,56 @@ def test_a_file_with_texts_that_are_none(window, qtbot, home, wrong):
         == "Flow.value"
     assert dashboard._tab_widget.tabText(0) == "All"
     assert (tab._plot.ax1.get_title(loc="left"), tab._plot.ax1.get_ylabel()) == ("All", "Value")
+
+
+@pytest.mark.parametrize("units", ["ML", None, 5, 2.5, False, True, ["ML"], {"ML": 1}], ids=str)
+def test_damaged_units_of_a_store(window, qtbot, home, units):
+    """No units are shown then, and none are made up: 50 ML of overflow was "50" with the tooltip "In m3"."""
+    dam  = WaterStore("Dam", initial_storage=50, upper_bound=60, element_id="dam")
+    lake = Reservoir("Lake", initial_volume=50, max_volume=60, element_id="lake")
+    graph = one_chart((dam, "storage", "overflow"), (lake, "volume", "overflow"))
+    editing.add(graph, Constant("Flow", 2, "-", element_id="flow"))
+    for store in ("dam", "lake"):
+        editing.link(graph, "flow", "value", store, "inflow")
+    data = ModelSerialiser.to_dict(graph, SimulationSettings(0.0, 30.0, 1.0, "elapsed", None))
+    in_file = {element["id"]: element["parameters"] for element in data["elements"]}
+    in_file["dam"]["units"] = in_file["lake"]["volume_units"] = units
+    in_file["lake"]["flow_units"] = "ML/day" if units == "ML" else units
+    path = home / "damaged.hydrosim"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    window._load_file(path)
+    run(window, qtbot)
+    tab   = show_statistics(window)
+    model = tab._statistics._view.model()
+    names = ["Dam.storage", "Dam.overflow", "Lake.volume", "Lake.overflow"]
+    right = units == "ML"
+
+    draw(tab)
+    assert legend(tab) == names and tab._plot.ax1.get_ylabel() == "Value"
+    assert [grid(tab)[name]["Total"] for name in names] == (["", "50", "", "50"] if right else [""] * 4)
+    assert [grid(tab)[name]["Days above 0"] for name in names] == ["30", "25", "30", "25"]
+    tips = [model.data(model.index(row, COLUMNS.index("Total")), Qt.ItemDataRole.ToolTipRole) for row in (1, 3)]
+    assert tips == ["In ML"] * 2 if right else all("with units that end in /day or /d" in tip for tip in tips)
+    assert [model.headerData(row, Qt.Orientation.Vertical, Qt.ItemDataRole.ToolTipRole) for row in range(4)] == (
+        ["Dam.storage, in ML", "Dam.overflow, in ML/day", "Lake.volume, in ML", "Lake.overflow, in ML/day"]
+        if right else names)
+    button(tab, TABLE).click()
+    table = tab._table._model
+    assert [table.headerData(column, Qt.Orientation.Horizontal) for column in range(1, table.columnCount())] == names
+
+    for name, dialog_class, level in (("Dam", WaterStoreDialog, "storage"), ("Lake", ReservoirDialog, "volume")):
+        store = window._graph.get_element_by_name(name)
+        ports = {item.port.name: item.toolTip().split("\n")[0].split("  ")[1]
+                 for item in window._scene.element_items[store.id]._port_items.values()}
+        assert ports.pop(level) == ("(ML)" if right else "(-)")
+        assert set(ports.values()) == {"(ML/day)" if right else "(-)"}
+        dialog, before = dialog_class(store, window._graph, window), store.to_dict()
+        qtbot.addWidget(dialog)
+        shown = ([dialog._units_field.text()] if name == "Dam" else
+                 [dialog._vol_units.currentText(), dialog._flow_units.currentText()])
+        assert shown == (["ML", "ML/day"][:len(shown)] if right else ["-"] * len(shown))
+        dialog.apply_changes()
+        assert store.to_dict() == before
 
 
 # ── Which steps they are of ───────────────────────────────────────────────────

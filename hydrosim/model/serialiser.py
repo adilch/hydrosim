@@ -89,29 +89,28 @@ class HydroSimFileSchema(BaseModel):
 
 # ── Checks of the elements in a file ──────────────────────────────────────────
 
-# The parameters that hold a text, of the elements that are not a FieldElement
-_TEXTS = {
-    "Constant":          ("units",),
-    "TimeSeries":        ("units",),
-    "WaterStore":        ("units",),
-    "Reservoir":         ("volume_units", "flow_units"),
-    "Expression":        ("output_units",),
-    "TimeHistoryResult": ("title", "y_axis_label", "y_axis_units"),
-}
+# The title and the label of a chart, which are read as they are
+_TEXTS_OF_A_CHART = ("title", "y_axis_label")
 
 
 def _without_wrong_texts(element: dict) -> dict:
     """
-    An element of a file without the units, titles and labels that are no text, such as
-    "units": null. They count as missing and get their usual value. Most of such files always
-    opened, and failed later, where the text was drawn.
+    An element of a file whose units, title and label are text. Units that are something else,
+    such as "units": null, become "-" for no units. The usual ones would be a guess: a store that
+    was in ML would be shown in m3. A title or label of a chart is left out, as if it was missing.
     """
     parameters = element.get("parameters")
     if not isinstance(parameters, dict):
         return element
-    texts = _TEXTS.get(element.get("type"), ())
-    return {**element, "parameters": {key: value for key, value in parameters.items()
-                                      if key not in texts or isinstance(value, str)}}
+    right = dict(parameters)
+    for key, value in parameters.items():
+        if isinstance(value, str):
+            continue
+        if key.endswith("units"):
+            right[key] = "-"
+        elif key in _TEXTS_OF_A_CHART and element.get("type") == "TimeHistoryResult":
+            del right[key]
+    return {**element, "parameters": right}
 
 
 # The attributes that hold a number, of the elements that are not a FieldElement

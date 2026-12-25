@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, number_text
+from hydrosim.model.fields import Field, flow_units, number_text
 
 
 class RunningTotal(FieldElement):
@@ -22,7 +22,7 @@ class RunningTotal(FieldElement):
     )
 
     def _define_ports(self) -> None:
-        self._add_input_port("rate", f"{self.units}/day", "Rate to add up", required=True)
+        self._add_input_port("rate", flow_units(self.units), "Rate to add up", required=True)
         self._add_input_port("reset", "-", "Above 0: start again from the starting value")
         self._add_output_port("total", self.units, "Total so far")
 

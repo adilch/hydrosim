@@ -269,7 +269,7 @@ ODD_VALUES = ["x", "", 5, -1, 2.5, None, True, [], {}, [[]], [["x", None, {}]], 
 def test_wrong_values_in_a_file(cls, field, monkeypatch):
     """
     Nothing fails, the message is in plain words, and a file with a wrong kind is
-    refused where the field applies.
+    refused where the field applies. Only units of a wrong kind are taken as none.
     """
     monkeypatch.setitem(ELEMENT_TYPES, cls.__name__, cls)
     for value in ODD_VALUES:
@@ -286,7 +286,7 @@ def test_wrong_values_in_a_file(cls, field, monkeypatch):
 
         file = ModelSerialiser.to_dict(ModelGraph(), run_settings(3))
         file["elements"] = [data]
-        if field.wrong_kind(value) and element.applies(field):
+        if field.wrong_kind(value) and element.applies(field) and field.key != "units":
             with pytest.raises(ModelFileError) as error:
                 ModelSerialiser.from_dict(file)
             assert "'Elm'" in str(error.value) and field.label in str(error.value)

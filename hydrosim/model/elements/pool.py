@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.allocator import SharingElement
-from hydrosim.model.fields import Field, number_text
+from hydrosim.model.fields import Field, flow_units, number_text
 from hydrosim.model.rounding import is_on, without_rounding
 
 
@@ -35,7 +35,7 @@ class Pool(SharingElement):
     )
 
     def _define_ports(self) -> None:
-        flow = f"{self.units}/day"
+        flow = flow_units(self.units)
         self._add_input_port("inflow_1", flow, "Flow into the store")
         self._add_demand_inputs(flow)
         self._add_output_port("storage", self.units, "What is stored")

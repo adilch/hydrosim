@@ -153,6 +153,14 @@ def days_text(value: object) -> str:
     return f"{number_text(value)} {'day' if value == 1 else 'days'}"
 
 
+def flow_units(units: str) -> str:
+    """
+    Those of the flows of a store with these units, "m3/day" for "m3". Where the store has
+    none, "-", its flows have none as well.
+    """
+    return units if units in ("", "-") else f"{units}/day"
+
+
 def step_text(dt: float) -> str:
     """A time step with the six decimals that its box takes: 1/24 as "0.041667 days"."""
     return days_text(round(dt, 6) or dt)

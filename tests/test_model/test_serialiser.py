@@ -508,24 +508,91 @@ def test_load_keeps_what_was_always_accepted(name, field, value):
     assert json.dumps(again) == json.dumps(data["elements"][index])
 
 
-@pytest.mark.parametrize("name, field, missing", [
+WRONG_TEXTS = pytest.mark.parametrize("value", [None, 5, 2.5, False, True, ["ML"], {"ML": 1}], ids=str)
+
+
+@pytest.mark.parametrize("name, field, instead", [
     ("RunoffCoeff", "units", "-"), ("Daily_Rainfall", "units", "-"), ("RunoffRate", "output_units", "-"),
-    ("SoilMoisture", "units", "m3"), ("Lake", "volume_units", "m3"), ("Lake", "flow_units", "m3/day"),
+    ("SoilMoisture", "units", "-"), ("Lake", "volume_units", "-"), ("Lake", "flow_units", "-"),
     ("Storage_Plot", "title", ""), ("Storage_Plot", "y_axis_label", ""), ("Storage_Plot", "y_axis_units", "-"),
 ])
-@pytest.mark.parametrize("value", [None, 5, True, ["m3"], {}], ids=str)
-def test_load_a_text_that_is_none(name, field, missing, value):
-    """It counts as missing. Most of such files always opened, and then the results window failed."""
+@WRONG_TEXTS
+def test_load_a_text_that_is_none(name, field, instead, value):
+    """Units are none then, and a title or label is missing. The rest of the file is as it was."""
     data = _with(name, lambda element: _put(element, field, value))
     before = json.dumps(data)
     graph, settings, _ = ModelSerialiser.from_dict(data)
     assert json.dumps(data) == before
     shown = graph.get_element_by_name(name)
-    assert getattr(shown, field) == missing
+    assert getattr(shown, field) == instead
     assert all(isinstance(port.units, str) for port in shown.all_ports.values())
-    wanted = _with(name, lambda element: _put(element, field, missing))
+    wanted = _with(name, lambda element: _put(element, field, instead))
     assert ([e["parameters"] for e in ModelSerialiser.to_dict(graph, settings)["elements"]]
             == [e["parameters"] for e in wanted["elements"]])
+
+
+def _load_one(element):
+    """The element of a file that holds only this, given as in the file."""
+    file = ModelSerialiser.to_dict(ModelGraph(), _default_settings()) | {"elements": [element]}
+    (loaded,) = ModelSerialiser.from_dict(json.loads(json.dumps(file)))[0].elements.values()
+    return loaded
+
+
+def _port_units(element):
+    return {name: port.units for name, port in element.all_ports.items()}
+
+
+def _units_in(parameters):
+    return [key for key in parameters if key.endswith("units")]
+
+
+WITH_UNITS = pytest.mark.parametrize("type_name", [
+    name for name, klass in ELEMENT_TYPES.items() if _units_in(klass("E").to_dict()["parameters"])])
+
+
+@WITH_UNITS
+@WRONG_TEXTS
+def test_damaged_units_are_no_units(type_name, value):
+    """Not the usual ones: a store that was in ML would be shown in m3, wrong by a factor of 1,000."""
+    data = ELEMENT_TYPES[type_name]("E").to_dict()
+    keys = _units_in(data["parameters"])
+    data["parameters"].update(dict.fromkeys(keys, value))
+    loaded = _load_one(data)
+    saved  = loaded.to_dict()["parameters"]
+    assert {key: saved[key] for key in keys} == dict.fromkeys(keys, "-")
+    assert set(_port_units(loaded).values()) <= {"-", "days"}      # days: the time of a Peak
+    assert _port_units(_load_one(loaded.to_dict())) == _port_units(loaded)
+
+
+@WITH_UNITS
+def test_missing_units_are_the_usual_ones(type_name):
+    """An older file may lack them."""
+    usual = ELEMENT_TYPES[type_name]("E")
+    data  = usual.to_dict()
+    for key in _units_in(data["parameters"]):
+        del data["parameters"][key]
+    loaded = _load_one(data)
+    assert loaded.to_dict()["parameters"] == usual.to_dict()["parameters"]
+    assert _port_units(loaded) == _port_units(usual)
+
+
+@pytest.mark.parametrize("damaged, volume, flow", [
+    ("volume_units", "-", "ML/day"), ("flow_units", "ML", "-")])
+def test_the_other_units_of_a_reservoir_stay(damaged, volume, flow):
+    data = Reservoir("Lake", volume_units="ML", flow_units="ML/day").to_dict()
+    data["parameters"][damaged] = None
+    assert _port_units(_load_one(data)) == {
+        "inflow": flow, "outflow": flow, "volume": volume, "overflow": flow, "deficit": flow}
+
+
+@pytest.mark.parametrize("units, flow", [("ML", "ML/day"), ("-", "-"), ("", "")])
+@pytest.mark.parametrize("type_name", ["WaterStore", "Pool", "Routing", "RunningTotal"])
+def test_units_of_flows_come_from_those_of_the_storage(type_name, units, flow):
+    ports = _port_units(ELEMENT_TYPES[type_name]("E", units=units))
+    level = {"WaterStore": "storage", "Pool": "storage", "Routing": "in_transit", "RunningTotal": "total"}[type_name]
+    ports.pop("reset", None)
+    assert ports.pop(level) == units
+    assert set(ports.values()) == {flow}
 
 
 def test_load_position_with_a_third_number():
