@@ -115,7 +115,7 @@ def test_formulas_are_violet(window):             # card, link, list, dialog
 
 Always visible: Save, Undo, Redo, Run.
 
-Reasons when off: Save "There are no changes to save", Undo "There is nothing to undo", Redo "There is nothing to redo", Delete "Select an element or a link first", Run "Add elements first" or "A run is going on", Stop "No run is going on", Charts, both exports and Clear results "Run the model first", Recent "You have not opened a model yet". Save stays on for a model without a file.
+Reasons when off: Undo "There is nothing to undo", Redo "There is nothing to redo", Delete "Select an element or a link first", Run "Add elements first" or "A run is going on", Stop "No run is going on", Charts, both exports and Clear results "Run the model first", Recent "You have not opened a model yet". Save is always on: the file can be gone without the window knowing.
 
 - [ ] **Step 1: Write the failing tests** for: `menuBar()` has no entries; the tabs and words of the table, in order; every shortcut of the Global Constraints works in a shown window and none is given twice; every reason above; after a click on Undo and on a tab, Delete still removes the selected element; Escape in an open dialog during a run closes the dialog and the run goes on; Ctrl+Z in a text field undoes the typing only; hiding the row is remembered in the preferences and holds after a new start; 1024 × 700 is possible; Charts opens the results window also when the results are out of date; both exports from the tab.
 - [ ] **Step 2: Run them, expect failures.**
