@@ -9,22 +9,22 @@ import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QPainter
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QRect, Qt, QTimer
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
-    QDockWidget, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QMenu, QMessageBox, QPushButton,
-    QTextEdit,
-    QVBoxLayout, QWidget,
+    QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
-from hydrosim.gui import catalogue, examples, icons
+from hydrosim.gui import catalogue, examples
+from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
 from hydrosim.gui.canvas.element_item import card_size
 from hydrosim.gui.commands import Command
 from hydrosim.gui.element_button import ElementButton
+from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -33,171 +33,29 @@ from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
+from hydrosim.model.problems import Level, Problem, problems_of
 from hydrosim.model.validator import ModelValidator
 
-from hydrosim.gui.styles import theme
-from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, ERR_RED, ERR_TINT, OK_GREEN, OK_TINT,
-    PANEL_BG, SEL_BLUE, SEL_TINT, SURFACE_ACTIVE,
-    TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY, WARN_BORDER, WARN_TEXT, WARN_TINT,
-    STATUSBAR_HEIGHT,
-    APP_MIN_HEIGHT, APP_MIN_WIDTH,
-)
+from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, PANEL_BG, TEXT_PRIMARY
 
-# What the banner can say about the results that are shown
-_OUT_OF_DATE   = "⚠  Model changed since last run — results may be out of date."
-# They wait for the dialogs of the results window. If one of the main window is opened just when
-# the last of these is closed, they wait for that one as well
-_NEW_ONES_WAIT = "New results are ready. They are shown when you close the open dialog."
+if TYPE_CHECKING:
+    from hydrosim.engine.results import ResultsStore
+
+# The model is checked when nothing was changed for so long, in ms
+_CHECK_AFTER = 300
+
+# New results wait for the dialogs of the results window. If one of the main window is opened just
+# when the last of these is closed, they wait for that one as well
+_NEW_ONES_ARE_READY = "New results are ready"
+_NEW_ONES_WAIT      = "They are shown when you close the open dialog."
 
 # Whether the buttons of a tab are shown, in the preferences
 _ROW_SHOWN = "tab_row_shown"
 
 
-# ── Status bar ────────────────────────────────────────────────────────────────
-
-class _ModelName(QLabel):
-    """The name of the model. It is drawn with "…" at its end where there is no room for all of it."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFont(theme.font(13, bold=True))
-
-    def minimumSizeHint(self) -> QSize:
-        return QSize(0, super().minimumSizeHint().height())
-
-    def paintEvent(self, event) -> None:
-        shown = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
-        painter = QPainter(self)
-        painter.setPen(QColor(TEXT_PRIMARY))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter, shown)
-
-
-class _StatusBar(QWidget):
-    """28px status bar: [logo+name+count] [status pill] [time step] [zoom control]."""
-
-    zoom_in_clicked  = pyqtSignal()
-    zoom_out_clicked = pyqtSignal()
-    zoom_reset_clicked = pyqtSignal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setFixedHeight(STATUSBAR_HEIGHT)
-        self.setObjectName("statusbar")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)   # or it stays grey
-        self.setStyleSheet(
-            f"#statusbar {{ background: {PANEL_BG}; "
-            f"border-top: 1px solid {BORDER_SUBTLE}; }}"
-        )
-
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(14, 0, 14, 0)
-        outer.setSpacing(0)
-
-        # ── Left: logo + model name + element count ────────────────────────
-        left = QWidget()
-        left_layout = QHBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(7)
-
-        self._logo_lbl = QLabel()
-        self._logo_lbl.setPixmap(icons.logo(13))
-        left_layout.addWidget(self._logo_lbl)
-
-        self._model_name_lbl = _ModelName()
-        left_layout.addWidget(self._model_name_lbl)
-
-        dot = QLabel("·")
-        dot.setStyleSheet(f"color: {TEXT_FAINT};")
-        left_layout.addWidget(dot)
-
-        self._element_count_lbl = QLabel("0 elements")
-        self._element_count_lbl.setFont(theme.font(13))
-        self._element_count_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        left_layout.addWidget(self._element_count_lbl)
-
-        outer.addWidget(left)
-
-        # ── Centre: status pill ────────────────────────────────────────────
-        outer.addSpacing(14)
-        outer.addStretch(1)
-        self._pill = QLabel()
-        self._pill.setFont(theme.font(13))
-        self._pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(self._pill)
-        outer.addStretch(1)
-        outer.addSpacing(14)
-
-        # ── Right: time step, zoom control ─────────────────────────────────
-        self._meta_label = QLabel()
-        self._meta_label.setFont(theme.font(13))
-        self._meta_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        outer.addWidget(self._meta_label)
-        outer.addSpacing(14)
-
-        right = QWidget()
-        right_layout = QHBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(2)
-
-        self._zoom_out_btn = self._zoom_btn("−")
-        self._zoom_pct_lbl  = QLabel("100%")
-        self._zoom_pct_lbl.setFixedWidth(40)
-        self._zoom_pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._zoom_pct_lbl.setFont(theme.font(13))
-        self._zoom_pct_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        self._zoom_in_btn  = self._zoom_btn("+")
-
-        self._zoom_out_btn.clicked.connect(self.zoom_out_clicked)
-        self._zoom_in_btn.clicked.connect(self.zoom_in_clicked)
-        self._zoom_pct_lbl.mousePressEvent = lambda _: self.zoom_reset_clicked.emit()
-
-        for w in (self._zoom_out_btn, self._zoom_pct_lbl, self._zoom_in_btn):
-            right_layout.addWidget(w)
-        outer.addWidget(right)
-        self.set_sim_state("idle")
-
-    def _zoom_btn(self, label: str) -> QPushButton:
-        btn = QPushButton(label)
-        btn.setFixedSize(22, 22)
-        btn.setStyleSheet(
-            f"QPushButton {{ border: none; padding: 0; background: transparent; "
-            f"color: {TEXT_SECONDARY}; border-radius: 4px; }}"
-            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
-        )
-        return btn
-
-    def set_model_name(self, name: str) -> None:
-        self._model_name_lbl.setText(name)
-        self._model_name_lbl.setToolTip(name)
-
-    def set_element_count(self, n: int) -> None:
-        self._element_count_lbl.setText(f"{n} element{'s' if n != 1 else ''}")
-
-    def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
-        amount = steps_text(n_steps) if runs == 1 else f"{steps_text(n_steps)} · {runs:,} runs"
-        self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
-
-    def set_zoom(self, pct: int) -> None:
-        self._zoom_pct_lbl.setText(f"{pct}%")
-
-    def set_sim_state(self, state: str, detail: str = "") -> None:
-        styles = {
-            "idle":     (f"background:{SURFACE_ACTIVE}; color:{TEXT_SECONDARY};", "Ready"),
-            "running":  (f"background:{SEL_TINT}; color:{SEL_BLUE};",       "Running…"),
-            "complete": (f"background:{OK_TINT}; color:{OK_GREEN};",        "Complete"),
-            "stopped":  (f"background:{SURFACE_ACTIVE}; color:{TEXT_SECONDARY};",  "Stopped"),
-            "error":    (f"background:{ERR_TINT}; color:{ERR_RED};",          "Error"),
-        }
-        style, default_text = styles.get(state, styles["idle"])
-        text = detail if detail else default_text
-        self._pill.setMinimumWidth(0)       # which would count in its sizeHint()
-        self._pill.setStyleSheet(
-            f"padding: 2px 11px; border-radius: 10px; font-weight: 600; {style}"
-        )
-        self._pill.setText(text)
-        # Else a long name of the model would take the room of this text
-        self._pill.setMinimumWidth(max(160, self._pill.sizeHint().width()))
+def _percent(fraction: float) -> int:
+    """How much of a run is done. It is 100 only when all is, and 29 for 0.29, of which Python makes 28.999…"""
+    return int(100 * fraction + 1e-9)
 
 
 # ── Simulation log dock ───────────────────────────────────────────────────────
@@ -242,11 +100,10 @@ class MainWindow(QMainWindow):
     Top-level application window.
 
     Layout (top to bottom):
-      Ribbon     (88px: the tabs, and the buttons of the current one, which can be hidden)
-      Banner     (28px, only while the results are not those of the model)
-      Canvas     (flex)
-      _StatusBar (28px)
-      _SimLogDock (hidden at the start)
+      Ribbon      (88px: the tabs, and the buttons of the current one, which can be hidden)
+      Canvas      (flex), and over it the ProblemList, while the user wants to see it
+      BottomLine  (28px)
+      _SimLogDock (only when the user opens it, or switches debug mode on)
 
     There is no menu bar. All that the user can do is a Command in _setup_commands(), and
     _show_commands() is the one place that switches them on and off.
@@ -264,10 +121,17 @@ class MainWindow(QMainWindow):
         self._autosave_file: Path | None = None  # of this model, if there is one
         self._results_store = None
         self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
+        self._numbers       = ""                 # those of the model as it is now
         self._sim_thread:   SimulationThread | None = None   # only during a run
         self._run_count     = 0
+        self._percent_done  = 0                  # of the present run
         self._telling_fault = False
-        self._run_summary   = ""                 # what the bottom line says about the results
+
+        # What the bottom line and the list of problems say
+        self._problems: list[Problem] = []       # of the last check
+        self._waiting:  tuple[ResultsStore, str] | None = None   # results that cannot be shown yet, and their numbers
+        self._failure:  tuple[str, str] | None = None            # why the last run failed, if it did, and its numbers
+        self._said:     tuple[RunState, str] | None = None       # what was done last, until the next edit
 
         # Debug mode — off by default
         self._debug_mode:     bool = False
@@ -297,33 +161,14 @@ class MainWindow(QMainWindow):
         self._ribbon = self._build_ribbon()
         root.addWidget(self._ribbon)
 
-        # Stale-results banner (hidden by default)
-        self._stale_banner = QWidget()
-        self._stale_banner.setFixedHeight(28)
-        self._stale_banner.setStyleSheet(
-            f"background: {WARN_TINT}; border-bottom: 1px solid {WARN_BORDER};"
-        )
-        sb_lay = QHBoxLayout(self._stale_banner)
-        sb_lay.setContentsMargins(12, 0, 12, 0)
-        self._banner_text = QLabel(_OUT_OF_DATE)
-        self._banner_text.setFont(theme.font(15))
-        self._banner_text.setStyleSheet(f"color: {WARN_TEXT}; background: transparent;")
-        sb_lay.addWidget(self._banner_text)
-        sb_lay.addStretch()
-        self._run_now_btn = QPushButton("Run Now")
-        self._run_now_btn.setProperty("compact", True)
-        self._run_now_btn.clicked.connect(self._on_run)
-        sb_lay.addWidget(self._run_now_btn)
-        self._stale_banner.setVisible(False)
-        root.addWidget(self._stale_banner)
-
         # Canvas
         self._canvas_panel = self._build_canvas_placeholder()
         root.addWidget(self._canvas_panel, stretch=1)
 
-        # Status bar
-        self._statusbar = _StatusBar()
-        root.addWidget(self._statusbar)
+        # The Tab key goes from one to the next in the order in which they are made
+        self._problem_list = ProblemList(self._canvas)
+        self._bottom_line  = BottomLine()
+        root.addWidget(self._bottom_line)
 
         # Simulation log dock
         self._log_dock = _SimLogDock(self)
@@ -342,7 +187,7 @@ class MainWindow(QMainWindow):
             "Build": self._groups_of_elements(),
             "Run": (
                 Group("Settings", (self._act_sim_settings,)),
-                Group("Run", (self._act_run, self._act_stop, self._act_clear)),
+                Group("Run", (self._act_check, self._act_run, self._act_stop, self._act_clear)),
                 Group("Debug", (self._act_debug,)),
             ),
             "Results": (
@@ -409,12 +254,13 @@ class MainWindow(QMainWindow):
 
         self._act_sim_settings = self._command(
             "Settings", "settings", "Set the start, the end, the timestep and the number of runs", "Ctrl+T")
+        self._act_check = self._command("Check", "check", "List what is wrong with the model")
         self._act_run = self._command("Run", "run", "Run the model from its start time to its end time", "F5")
         self._act_stop = self._command("Stop", "stop", "End the run now, without new results", "Escape")
         self._act_clear = self._command("Clear results", "clear_results", "Remove the results of the last run")
         self._act_debug = self._command(
             "Debug", "debug",
-            "Write the values of all elements to the log during a run, and warnings as well", "Ctrl+D")
+            "Open the log, and write the values of all elements to it during a run, and warnings as well", "Ctrl+D")
         self._act_debug.setCheckable(True)
 
         self._act_results = self._command("Charts", "charts", "Show the results as charts, tables and statistics")
@@ -489,7 +335,7 @@ class MainWindow(QMainWindow):
             (self._act_export_all, no_charts),
         ):
             command.set_available(not why_not, why_not)
-        self._run_now_btn.setEnabled(self._act_run.isEnabled())
+        self._bottom_line.set_run_available(self._act_run.isEnabled(), self._act_run.toolTip())
 
     # ── Signal wiring ─────────────────────────────────────────────────────────
 
@@ -505,6 +351,7 @@ class MainWindow(QMainWindow):
         self._act_delete.triggered.connect(self._scene.delete_selected)
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
+        self._act_check.triggered.connect(self._on_check)
         self._act_run.triggered.connect(self._on_run)
         self._act_stop.triggered.connect(self._on_stop)
         self._act_sim_settings.triggered.connect(self._on_sim_settings)
@@ -521,13 +368,23 @@ class MainWindow(QMainWindow):
         self._act_zoom_fit.triggered.connect(self._canvas.zoom_to_fit)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
-        self._ribbon.keyboard_left.connect(self._canvas.setFocus)
+        for part in (self._ribbon, self._problem_list, self._bottom_line):
+            part.keyboard_left.connect(self._canvas.setFocus)
 
         self._act_about.triggered.connect(self._on_about)
 
-        self._statusbar.zoom_in_clicked.connect(self._canvas.zoom_in)
-        self._statusbar.zoom_out_clicked.connect(self._canvas.zoom_out)
-        self._statusbar.zoom_reset_clicked.connect(self._canvas.zoom_reset)
+        self._bottom_line.problems_clicked.connect(self._on_problems_clicked)
+        self._bottom_line.run_clicked.connect(self._on_run)
+        self._bottom_line.zoom_in_clicked.connect(self._canvas.zoom_in)
+        self._bottom_line.zoom_out_clicked.connect(self._canvas.zoom_out)
+        self._bottom_line.zoom_reset_clicked.connect(self._canvas.zoom_reset)
+        self._problem_list.element_clicked.connect(self._on_problem_clicked)
+
+        # After an edit, the model is checked when the user pauses
+        self._check_timer = QTimer(self)
+        self._check_timer.setSingleShot(True)
+        self._check_timer.setInterval(_CHECK_AFTER)
+        self._check_timer.timeout.connect(self._check)
 
         # AutoSave every 5 minutes when there are unsaved changes
         self._autosave_timer = QTimer(self)
@@ -539,6 +396,8 @@ class MainWindow(QMainWindow):
 
     def _on_debug_toggled(self, checked: bool) -> None:
         self._debug_mode = checked
+        if checked:
+            self._log_dock.show()
         state_str = "ON" if checked else "OFF"
         self.log(
             f"Debug Mode {state_str}  "
@@ -546,7 +405,7 @@ class MainWindow(QMainWindow):
         )
         if checked:
             self.log(
-                "  Warnings and errors will be written here instead of pop-up dialogs.\n"
+                "  Warnings will be written here instead of pop-up dialogs, as long as the log is open.\n"
                 "  Element values and water balance logged at each snapshot interval.\n"
                 "  Choose how often at the arrow of Run > Debug."
             )
@@ -562,11 +421,11 @@ class MainWindow(QMainWindow):
 
     def _warn(self, title: str, message: str, also_dialog: bool = True) -> None:
         """
-        Show a warning. In debug mode: always log; suppress pop-up.
-        In normal mode: show pop-up only.
+        Show a warning. It is always logged, and in debug mode that is enough, as long as the log
+        is open.
         """
         self.log(f"WARNING — {title}: {message}")
-        if not self._debug_mode and also_dialog:
+        if also_dialog and not (self._debug_mode and self._log_dock.isVisible()):
             QMessageBox.warning(self, title, message)
 
     def _error(self, title: str, message: str) -> None:
@@ -647,12 +506,14 @@ class MainWindow(QMainWindow):
         self._sim_settings  = settings
         self._history       = History(snapshot.take(graph, settings))
         self._saved_state: str | None = self._history.current if saved else None
+        self._problems      = []        # those of the other model
         # Empty first: this model can have the ids of the one that was open, and its
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
         self._scene.sync(graph)
         self.set_simulation_running(False)
         self._on_clear_results()
+        self._check()
         self._canvas.setFocus()     # so that its keys work at once, such as Delete
 
     def _on_undo(self) -> None:
@@ -664,46 +525,115 @@ class MainWindow(QMainWindow):
     def _go_to(self, state: str) -> None:
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
+        self._said = None
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
+        self._check()
 
     def _show_model_state(self) -> None:
         """All that the window shows about the model outside the canvas."""
         name = self._get_model_name()
         self.setWindowTitle(f"HydroSim — {name}{'*' if self._modified else ''}")
-        self._statusbar.set_model_name(name)
-        self._statusbar.set_element_count(self._graph.element_count)
+        self._bottom_line.set_model(name)
         settings = self._sim_settings
-        self._statusbar.update_meta(
-            settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings))
+        self._bottom_line.set_step(time_text(
+            settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings)))
 
-        has_results = self._results_store is not None
-        current = (has_results
-                   and self._run_numbers == snapshot.numbers(self._history.current))
-        # What is shown are the results before, as long as the new ones wait for a dialog
-        new_ones_wait = self._result_mgr.waits
-        self._banner_text.setText(_NEW_ONES_WAIT if new_ones_wait else _OUT_OF_DATE)
-        self._run_now_btn.setVisible(not new_ones_wait)
-        self._stale_banner.setVisible(new_ones_wait or (has_results and not current))
+        self._numbers = snapshot.numbers(self._history.current)
+        self._result_mgr.set_out_of_date(self._results_store is not None and self._run_numbers != self._numbers)
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
         self._show_commands()
+        self._show_run_state()
 
+    @property
+    def _newest(self) -> tuple[ResultsStore, str] | None:
+        """The results of the last run that gave any, and its numbers. Those that are shown can be older."""
+        shown = None if self._results_store is None else (self._results_store, self._run_numbers)
+        return self._waiting or shown
+
+    def _show_run_state(self) -> None:
+        """What the bottom line says about the run and the results. The first of these that is true."""
         if self._sim_thread is not None:
-            self._statusbar.set_sim_state("running")
-        elif new_ones_wait:
-            self._statusbar.set_sim_state("complete", "New results are ready")
-        elif current:
-            self._statusbar.set_sim_state("complete", self._run_summary)
+            self._bottom_line.set_run(RunState.RUNNING, f"Running, {self._percent_done} %")
+            return
+        results, numbers = self._newest or (None, None)
+        old = results is not None and numbers != self._numbers      # else a run would give the same again
+        tip = ""
+        if self._result_mgr.waits:
+            state, text, tip = RunState.WAITING, _NEW_ONES_ARE_READY, _NEW_ONES_WAIT
+        elif self._said is not None:
+            state, text = self._said
+            if old:
+                text += ", results out of date"
+                state = RunState.OUT_OF_DATE if state is RunState.READY else state
+        elif old:
+            state, text = RunState.OUT_OF_DATE, "Results out of date"
+        elif results is not None:
+            runs, steps = results.runs, results.completed_steps
+            state, text = RunState.FINISHED, f"Finished, {steps_text(steps) if runs == 1 else runs_text(runs, steps)}"
         else:
-            self._statusbar.set_sim_state("idle")
+            state, text = RunState.READY, "Ready"
+        self._bottom_line.set_run(state, text, run_again=old, tip=tip)
 
-    def _show_file_state(self, text: str) -> None:
-        """Say in the bottom line what was done with the file, until the next edit."""
+    def _say(self, text: str, state: RunState = RunState.READY) -> None:
+        """Say in the bottom line what was done, until the next edit. During a run, that goes before."""
         if self._sim_thread is None:
-            self._statusbar.set_sim_state("idle", text)
+            self._said = state, text
+            self._show_run_state()
+
+    # ── Problems ──────────────────────────────────────────────────────────────
+
+    def _check(self) -> None:
+        """Look for problems now, and show them."""
+        self._check_timer.stop()
+        try:
+            self._problems = problems_of(self._graph, self._sim_settings)
+        except Exception:       # a mistake in HydroSim. The user can go on
+            self.log(f"ERROR — {traceback.format_exc()}")
+            self._problems = [Problem(Level.WARNING, "The model could not be checked", "The log says why")]
+        self._show_problems()
+
+    def _show_problems(self) -> None:
+        """
+        Those of the last check, and what the last run said. That counts as long as the model is
+        the one that ran, and stays in the list until there is something newer.
+        """
+        failure, lines, numbers, level = "", [], None, Level.WARNING
+        if self._failure is not None:
+            reason, numbers = self._failure
+            failure, level  = sentences(f"The run failed: {reason}"), Level.ERROR
+        elif self._newest is not None:
+            results, numbers = self._newest
+            lines = results.warnings
+        of_the_run = [Problem(level, text) for text in ([failure] if failure else lines)]
+        self._bottom_line.set_problems(self._problems + (of_the_run if numbers == self._numbers else []))
+        self._problem_list.show_problems(self._problems, lines, failure)
+
+    def _on_check(self) -> None:
+        """Open the list, also if there is nothing wrong."""
+        self._check()
+        self._problem_list.open()
+
+    def _on_problems_clicked(self) -> None:
+        if self._problem_list.isVisible():
+            self._problem_list.hide()
+        else:
+            self._on_check()
+
+    def _on_problem_clicked(self, element_id: str) -> None:
+        """Show the element. If it is gone, the list is older than the model."""
+        if not self._canvas.show_element(element_id, self._behind_the_list()):
+            self._check()
+
+    def _behind_the_list(self) -> QRect:
+        """The part of the canvas that cannot be seen, empty if the list is closed."""
+        if not self._problem_list.isVisible():
+            return QRect()
+        place = self._canvas.viewport().mapFrom(self.centralWidget(), self._problem_list.pos())
+        return QRect(place, self._problem_list.size())
 
     # ── File operations ───────────────────────────────────────────────────────
 
@@ -806,7 +736,7 @@ class MainWindow(QMainWindow):
         self._remove_autosave()
         self._add_recent_file(path)
         self._show_model_state()
-        self._show_file_state("Saved")
+        self._say("Saved")
         return True
 
     def _load_file(self, path: Path) -> None:
@@ -840,7 +770,7 @@ class MainWindow(QMainWindow):
             self._start_model(
                 graph, settings, saved=not repairs, path=path, metadata=metadata)
             self._add_recent_file(path)
-        self._show_file_state("Model loaded")
+        self._say("Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
         if repairs:
             self._warn("Check This Model", "\n".join((
@@ -849,36 +779,25 @@ class MainWindow(QMainWindow):
     # ── Simulation ────────────────────────────────────────────────────────────
 
     def _on_run(self) -> None:
-        if self._sim_thread is not None:
-            return
-        if self._graph.element_count == 0:
-            self._warn("Cannot Run", "Add elements to the model first.")
-            return
-        for error in ModelValidator(self._graph).check_steps(self._sim_settings):
-            self._warn("Cannot Run", sentences(error.message, error.suggestion))
+        if self._sim_thread is not None or self._graph.element_count == 0:
+            return      # its command is off, and says why
+        self._check()
+        errors = [problem for problem in self._problems if problem.level is Level.ERROR]
+        if errors:
+            if self._debug_mode:
+                self.log(f"Model validation failed — {len(errors)} error(s):")
+                for error in errors:
+                    self.log(f"  ✗  {error.text}" + (f"  → {error.advice}" if error.advice else ""))
+            self._problem_list.open()
             return
 
         # The run gets a model of its own, so that this one can be edited meanwhile
         graph, settings = snapshot.restore(self._history.current)
         numbers = snapshot.numbers(self._history.current)
 
-        # Validate before threading
-        validator = ModelValidator(graph)
-        errors    = validator.validate_all(settings)
-        if errors:
-            msgs = "\n".join(f"  • {e.message}" + (f"\n     {e.suggestion}" if e.suggestion else "")
-                             for e in errors[:8])
-            if self._debug_mode:
-                # In debug mode: log each error with full detail, no popup
-                self.log(f"Model validation failed — {len(errors)} error(s):")
-                for e in errors:
-                    self.log(f"  ✗  {e.message}"
-                             + (f"  → {e.suggestion}" if e.suggestion else ""))
-            else:
-                QMessageBox.warning(self, f"Model has {len(errors)} error(s)", msgs)
-            return
-
-        # The results of the run before stay until there are new ones
+        # The results of the run before stay until there are new ones, and so does what it said
+        self._said    = None
+        self._failure = None
         self._run_count += 1
         self._sim_thread = SimulationThread(
             graph, settings,
@@ -890,15 +809,16 @@ class MainWindow(QMainWindow):
         self._listen(self._sim_thread.finished,
                      lambda results: self._on_sim_finished(results, graph, numbers))
         self._listen(self._sim_thread.stopped, self._on_sim_stopped)
-        self._listen(self._sim_thread.error, self._on_sim_error)
+        self._listen(self._sim_thread.error, lambda msg: self._on_sim_error(msg, numbers))
 
         self.set_simulation_running(True)
+        self._show_problems()       # without the reason why the run before failed
         if self._debug_mode:
             self.log(
                 f"[DEBUG] Run started — debug mode ON (snapshots {self._snapshots()},  "
                 f"{steps_between_snapshots(settings.n_steps, self._debug_interval)} step interval)"
             )
-        runs   = validator.number_of_runs(settings)
+        runs   = ModelValidator(graph).number_of_runs(settings)
         amount = steps_text(settings.n_steps) if runs == 1 else runs_text(runs, settings.n_steps)
         self.log(f"Run: {amount}, Δt = {step_text(settings.dt)}")
         self._sim_thread.start()
@@ -932,6 +852,8 @@ class MainWindow(QMainWindow):
 
     def _on_sim_progress(self, fraction: float) -> None:
         self._ribbon.set_progress(fraction)
+        self._percent_done = _percent(fraction)
+        self._show_run_state()
 
     def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
         """graph is the model that ran, and numbers its snapshot.numbers."""
@@ -939,8 +861,10 @@ class MainWindow(QMainWindow):
         self.set_simulation_running(False)
         self._result_mgr.when_free(lambda: self._show_new_results(results, graph, numbers))
         if self._result_mgr.waits:
-            self.log(_NEW_ONES_WAIT)
+            self._waiting = results, numbers
+            self.log(f"{_NEW_ONES_ARE_READY}. {_NEW_ONES_WAIT}")
             self._show_model_state()
+        self._show_problems()
         if self._debug_mode:
             self.log(
                 "[DEBUG] Run complete. Check log above for element snapshots "
@@ -952,8 +876,9 @@ class MainWindow(QMainWindow):
         They take the place of the old ones, without opening the window. If they had to
         wait for a dialog of it, the next run may be under way.
         """
-        self.set_simulation_complete(results)
-        self._run_numbers = numbers
+        self._waiting       = None
+        self._results_store = results
+        self._run_numbers   = numbers
         self._result_mgr.replace_all(results, graph, parent=self)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
@@ -961,13 +886,17 @@ class MainWindow(QMainWindow):
     def _on_sim_stopped(self, results) -> None:
         self._end_run()
         self.set_simulation_running(False)
-        self._statusbar.set_sim_state("stopped")
+        self._say("Stopped")
 
-    def _on_sim_error(self, msg: str) -> None:
+    def _on_sim_error(self, msg: str, numbers: str) -> None:
+        """numbers is the snapshot.numbers of the model that ran. The list opens, and leaves the keyboard where it is."""
         self._end_run()
+        self.log(f"ERROR — Simulation Error: {msg}")
+        self._failure = msg, numbers
         self.set_simulation_running(False)
-        self._statusbar.set_sim_state("error", "Error")
-        self._error("Simulation Error", msg)
+        self._say("The run failed", RunState.FAILED)
+        self._show_problems()
+        self._problem_list.open(take_keyboard=False, at_the_run=True)
 
     # ── Simulation Settings dialog ────────────────────────────────────────────
 
@@ -981,8 +910,12 @@ class MainWindow(QMainWindow):
     def _on_clear_results(self) -> None:
         self._results_store = None
         self._run_numbers   = None
+        self._waiting       = None
+        self._failure       = None
+        self._said          = None
         self._result_mgr.close_all()
         self._show_model_state()
+        self._show_problems()
 
     # ── Recent files ──────────────────────────────────────────────────────────
 
@@ -1048,7 +981,9 @@ class MainWindow(QMainWindow):
         The one call after every change to the model or its run settings: make it a
         step that can be undone, and show it. One that changed nothing is no step.
         """
-        self._history.record(snapshot.take(self._graph, self._sim_settings))
+        if self._history.record(snapshot.take(self._graph, self._sim_settings)):
+            self._said = None
+            self._check_timer.start()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
@@ -1070,17 +1005,14 @@ class MainWindow(QMainWindow):
         self._add_element(element, show=True)
 
     def _add_element(self, element: "ElementBase", show: bool = False) -> None:  # type: ignore
-        """Add a new element, select it alone and open its dialog. `show` moves the view if it is outside."""
+        """Add a new element, select it alone and open its dialog. `show` moves the view if it cannot be seen."""
         editing.add(self._graph, element)
         self._after_edit()
         card = self._scene.element_items[element.id]
         self._scene.clearSelection()
         card.setSelected(True)
         if show:
-            seen, whole = self._canvas.mapToScene(self._canvas.viewport().rect()), card.sceneBoundingRect()
-            # Of a card that is higher than the view, the part with the name
-            whole.setHeight(min(whole.height(), seen.boundingRect().height()))
-            self._canvas.ensureVisible(whole, 0, 0)
+            self._canvas.bring_into_view(card, self._behind_the_list())
         self._canvas.setFocus()     # so that Delete removes the element when the dialog is closed
         self._open_property_dialog(element)
 
@@ -1177,7 +1109,7 @@ class MainWindow(QMainWindow):
     # ── Public API (called by canvas/simulation in later phases) ──────────────
 
     def set_zoom_pct(self, pct: int) -> None:
-        self._statusbar.set_zoom(pct)
+        self._bottom_line.set_zoom(pct)
 
     def set_simulation_running(self, running: bool) -> None:
         """
@@ -1186,24 +1118,13 @@ class MainWindow(QMainWindow):
         """
         (self._act_stop if running else self._act_run).set_available(True)
         self._ribbon.set_progress(0.0 if running else None)
+        self._percent_done = 0
         self._show_commands()
-        self._statusbar.set_sim_state("running" if running else "idle")
-
-    def set_simulation_complete(self, results_store: "ResultsStore") -> None:  # type: ignore
-        runs, steps, elapsed_s = (
-            results_store.runs, results_store.completed_steps, results_store.run_duration_s)
-        if runs == 1:
-            elapsed_str = f"{elapsed_s*1000:.0f}ms" if elapsed_s < 1 else f"{elapsed_s:.2f}s"
-            self._run_summary = f"Complete — {steps_text(steps)} in {elapsed_str}"
-        else:
-            elapsed_str = f"{elapsed_s*1000:.0f} ms" if elapsed_s < 1 else f"{elapsed_s:.1f} s"
-            self._run_summary = f"Complete — {runs_text(runs, steps)} in {elapsed_str}"
-        self._statusbar.set_sim_state("complete", self._run_summary)
-        self._results_store = results_store
+        self._show_run_state()
 
     def log(self, message: str) -> None:
+        """Write a line for those who want to know more. The log stays closed if it is."""
         self._log_dock.append(message)
-        self._log_dock.show()
 
     # ── AutoSave ──────────────────────────────────────────────────────────────
 
@@ -1341,6 +1262,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard_changes(before="closing"):
             event.ignore()
             return
+        self._check_timer.stop()
         self._end_run()
         self._remove_autosave()
         # Else the scene tells that it has changed while it is deleted, when nobody can ask it any more

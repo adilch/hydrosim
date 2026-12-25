@@ -1,6 +1,5 @@
 """What the run log says about the water in the stores."""
 import pytest
-from PyQt6.QtWidgets import QMessageBox
 
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
@@ -12,7 +11,7 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import run_settings
 from tests.test_engine.test_water_balance import EQUAL_STEPS, EVERY_STORE, Tank, dam, make_store, model
-from tests.test_gui.conftest import in_dialog
+from tests.test_gui.conftest import in_dialog, listed
 from tests.test_gui.test_many_runs import log
 from tests.test_gui.test_undo import run as run_the_model
 
@@ -251,9 +250,9 @@ def test_a_run_with_far_too_many_steps(window, boxes, home, end, monkeypatch):
     widths = []
     in_dialog(window._act_sim_settings.trigger, lambda dialog: (widths.append(dialog.sizeHint().width()), dialog.reject()))
     assert widths[0] < 800
-    boxes.replies = [QMessageBox.StandardButton.Ok]
     window._act_run.trigger()
-    assert boxes.shown == [("Model has 1 error(s)", (
-        "  • The run settings give too many steps. With 1 charted output at most 50,000,000 are possible\n"
-        "     Enter an earlier end time or a longer timestep"))]
+    assert listed(window)[0] == ("error", (
+        "The run settings give too many steps. With 1 charted output at most 50,000,000 are possible. "
+        "Enter an earlier end time or a longer timestep."))
+    assert boxes.shown == []
     assert window.width() == width and window.minimumSizeHint().width() < 2000    # and not 7,700

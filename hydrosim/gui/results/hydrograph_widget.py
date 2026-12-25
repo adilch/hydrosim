@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.engine.statistics import summarise
+from hydrosim.gui import icons
 from hydrosim.gui.results.file_names import file_names
 from hydrosim.gui.results.range_band import RangeBand
 from hydrosim.gui.results.statistics_view import (
@@ -46,7 +47,7 @@ from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
     APP_BG, BORDER_STRONG, BORDER_SUBTLE, CHART_FRAME, CHART_MEDIAN,
     ON_ACCENT, PANEL_BG, SEL_BLUE, SEL_BLUE_HOVER, SEL_TINT, SERIES_COLOURS,
-    SURFACE_ACTIVE, SURFACE_QUIET, TEXT_PRIMARY, TEXT_SECONDARY,
+    SURFACE_ACTIVE, SURFACE_QUIET, TEXT_PRIMARY, TEXT_SECONDARY, WARN_TEXT,
 )
 from hydrosim.model.elements.peak import Peak
 from hydrosim.model.elements.timehistory import TimeHistoryResult
@@ -1109,6 +1110,24 @@ class ResultTab(QWidget):
 
 # ── ResultsDashboard ──────────────────────────────────────────────────────────
 
+class OldResultsNote(QWidget):
+    """A line above the charts, shown while they are not those of the model as it is now."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        sign = QLabel()
+        sign.setPixmap(icons.pixmap("warning", 16, WARN_TEXT))
+        self._text = QLabel("The model has changed since this run")
+        self._text.setFont(theme.font(13))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 5, 12, 6)
+        layout.setSpacing(7)
+        layout.addWidget(sign)
+        layout.addWidget(self._text, stretch=1)
+        self.hide()
+
+
 class ResultsDashboard(QMainWindow):
     """
     Single persistent window — one tab per TimeHistoryResult.
@@ -1151,7 +1170,14 @@ class ResultsDashboard(QMainWindow):
             f"  border-bottom: 3px solid {SEL_BLUE}; background: {PANEL_BG}; }}"
             f"QTabBar::tab:hover:!selected {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
-        self.setCentralWidget(self._tab_widget)
+        self._old = OldResultsNote()
+        central   = QWidget()
+        layout    = QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._old)
+        layout.addWidget(self._tab_widget, stretch=1)
+        self.setCentralWidget(central)
 
         # Status bar
         self._status = QStatusBar()
@@ -1178,6 +1204,10 @@ class ResultsDashboard(QMainWindow):
         view_menu.addAction("Zoom to Fit All", self._zoom_fit_all)
 
     # ── Public API ─────────────────────────────────────────────────────────────
+
+    def set_out_of_date(self, on: bool) -> None:
+        """Whether the model has changed since the run that gave what is shown."""
+        self._old.setVisible(on)
 
     def bring_to_front(self) -> None:
         """Open the window, or show it again if it is minimised or behind another one."""
@@ -1460,6 +1490,11 @@ class ResultWindowManager:
         if self._dashboard:
             self._dashboard.bring_to_front()
             self._dashboard.export_all()
+
+    def set_out_of_date(self, on: bool) -> None:
+        """Whether the model has changed since the run that gave what is shown. The window says so."""
+        if self._dashboard:
+            self._dashboard.set_out_of_date(on)
 
     def when_free(self, action: Callable[[], None]) -> None:
         """

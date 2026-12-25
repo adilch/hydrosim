@@ -15,7 +15,7 @@ from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
-    open_example, place, press, repaint, run_alone, state,
+    listed, open_example, place, press, repaint, run_alone, state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -856,15 +856,15 @@ def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
         dialog.findChild(QTableWidget).setCurrentCell(0, 0)
         next(b for b in dialog.findChildren(QPushButton) if "Remove row" in b.text()).click()
 
-    boxes.replies = [QMessageBox.StandardButton.Ok] * 2
+    boxes.replies = [QMessageBox.StandardButton.Ok]
     edit(window, "Weir", remove)
     press(window, qtbot, Qt.Key.Key_F5)
-    (removed, links), (refused, problems) = boxes.shown
+    ((removed, links),) = boxes.shown
     assert removed == "Links removed" and links.splitlines()[1:-1] == ["Weir.Town → X"]
     assert element(window, "X").formula == "Weir.Town * 2" and sources(window, "X") == {}
-    assert refused == "Model has 1 error(s)"
-    assert problems == ("  • 'X': The formula uses 'Weir.Town', but 'Weir' has no output 'Town'\n"
-                        "     Use one of the outputs of 'Weir': 'Farm', 'remainder'")
+    assert [row for row in listed(window) if row[0] == "error"] == [("error", (
+        "'X': The formula uses 'Weir.Town', but 'Weir' has no output 'Town'. "
+        "Use one of the outputs of 'Weir': 'Farm', 'remainder'."))]
     assert window._sim_thread is None
     assert_in_step(window)
 

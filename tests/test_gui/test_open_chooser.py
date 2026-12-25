@@ -21,11 +21,14 @@ from hydrosim.gui.results.hydrograph_widget import ResultsDashboard, _SeriesRow
 from hydrosim.model import editing
 from hydrosim.model.elements import TimeHistoryResult
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.test_gui.conftest import click_command, element, in_dialog, progress_shown
+from tests.test_gui.conftest import (
+    click_command, element, in_dialog, listed, offers_a_run, progress_shown, run_state,
+)
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, shown_series, start
-from tests.test_gui.test_undo import pill, results, starred
+from tests.test_gui.test_undo import results, starred
 
-READY = "New results are ready. They are shown when you close the open dialog."
+READY = "New results are ready"
+WHEN  = "They are shown when you close the open dialog."
 
 # The real ones, because the fixture `boxes` puts others in their place
 REAL = [(owner, name, getattr(owner, name)) for owner, name in (
@@ -67,13 +70,11 @@ def second_run(window, qtbot, held_run, monkeypatch, tmp_path):
     QApplication.setAttribute(native, before)
 
 
-def banner(window):
-    """Its text and whether it offers a run, or None if it is not there."""
-    if not window._stale_banner.isVisible():
-        return None
-    (text,) = window._stale_banner.findChildren(QLabel)
-    (button,) = window._stale_banner.findChildren(QPushButton)
-    return text.text(), button.isVisible()
+def says_ready(window):
+    """Whether the bottom line says that there are new results, and in its tooltip when they are shown."""
+    ready = run_state(window) == READY
+    assert (window._bottom_line._state.toolTip() == WHEN) == ready
+    return ready
 
 
 def dots(window):
@@ -87,17 +88,19 @@ def seen(window):
             dashboard._status.currentMessage())
 
 
-def assert_waiting(window, old, before):
-    """The old results are shown, everywhere, and the window says that there are new ones."""
+def assert_waiting(window, old, before, run_again=False):
+    """
+    The old results are shown, everywhere, and the window says that there are new ones. It offers
+    another run only if the model was changed since these.
+    """
     assert window._results_store is old and seen(window) == before
     assert dots(window) == {"Lake_chart", "Rain_chart"}
-    assert banner(window) == (READY, False)
-    assert pill(window) == "New results are ready"
-    assert log(window)[-1] == READY
+    assert says_ready(window) and offers_a_run(window) == run_again
+    assert log(window)[-1] == f"{READY}. {WHEN}"
     assert window._act_run.isEnabled() and progress_shown(window) is None
 
 
-def assert_shown(window, qtbot, old):
+def assert_shown(window, qtbot, old, said="Finished, 5 runs of 40 steps"):
     """Soon after the dialog is closed, the new results are shown, everywhere."""
     qtbot.waitUntil(lambda: window._results_store is not old, timeout=2000)
     new = window._results_store
@@ -106,8 +109,7 @@ def assert_shown(window, qtbot, old):
     assert lines.keys() == {"Lake_chart", "Rain_chart", "Use_chart"} == dots(window)
     assert np.array_equal(lines["Lake_chart"], [new.get_series("lake", "storage")])
     assert "5 runs of 40 steps" in window._result_mgr._dashboard._status.currentMessage()
-    assert results(window) == "current" and banner(window) is None
-    assert pill(window).startswith("Complete — 5 runs of 40 steps in ")
+    assert results(window) == "current" and run_state(window) == said
 
 
 def while_open(qtbot, open_it, kind, act):
@@ -438,9 +440,9 @@ def test_the_newest_results_win(window, qtbot, second_run):
         window._sim_settings = many(4, 20)
         window._after_edit()
         second_run()                                    # 5 runs of 40 steps
-        assert_waiting(window, old, before)
+        assert_waiting(window, old, before, run_again=True)
         window._act_run.trigger()                       # 4 runs of 20 steps
-        assert pill(window) == "Running…" and banner(window) == (READY, False)
+        assert run_state(window) == "Running, 0 %" and window._result_mgr.waits and not offers_a_run(window)
         second_run()
         assert_waiting(window, old, before)
 
@@ -448,7 +450,7 @@ def test_the_newest_results_win(window, qtbot, second_run):
     qtbot.waitUntil(lambda: window._results_store is not old, timeout=2000)
     qtbot.wait(250)
     assert (window._results_store.runs, window._results_store.completed_steps) == (4, 20)
-    assert results(window) == "current" and pill(window).startswith("Complete — 4 runs of 20 steps in ")
+    assert results(window) == "current" and run_state(window) == "Finished, 4 runs of 20 steps"
 
 
 def test_the_dialog_is_closed_during_the_next_run(window, qtbot, second_run):
@@ -464,54 +466,54 @@ def test_the_dialog_is_closed_during_the_next_run(window, qtbot, second_run):
     while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", act)
     qtbot.waitUntil(lambda: window._results_store is not old, timeout=2000)
     assert window._results_store.runs == 5
-    assert pill(window) == "Running…" and progress_shown(window) is not None
+    assert run_state(window) == "Running, 0 %" and progress_shown(window) is not None
     assert window._act_stop.isEnabled() and window._ribbon._run.text() == "Stop"
     assert not window._act_run.isEnabled()
-    assert results(window) == "out of date" and banner(window)[1]
+    assert results(window) == "out of date" and not offers_a_run(window)
     second_run()
     assert window._results_store.runs == 4 and results(window) == "current"
 
 
 @pytest.mark.parametrize("ending", ["error", "stop"])
 def test_the_next_run_gives_no_results(window, qtbot, second_run, boxes, monkeypatch, ending):
-    """Those that wait are shown all the same."""
+    """Those that wait are shown all the same, and the bottom line tells of them first."""
     dashboard, old, before = window._result_mgr._dashboard, window._results_store, seen(window)
-    monkeypatch.setattr(QMessageBox, "critical", boxes.message)
+    monkeypatch.setattr(QMessageBox, "critical", boxes.message)     # none comes
 
     def act(options):
         second_run()
         window._act_run.trigger()
         if ending == "error":
-            boxes.replies = [OK]
             monkeypatch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
         else:
             window._act_stop.trigger()
         second_run()
-        assert pill(window) == ("Error" if ending == "error" else "Stopped")
+        assert says_ready(window) and not offers_a_run(window)
+        assert (("error", "The run failed: division by zero.") in (listed(window) or [])) == (ending == "error")
         assert window._results_store is old and seen(window) == before
-        assert banner(window) == (READY, False)
 
     while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", act)
-    assert_shown(window, qtbot, old)
+    assert_shown(window, qtbot, old, said="The run failed" if ending == "error" else "Stopped")
+    assert boxes.shown == []
 
 
 def test_a_run_ends_with_an_error_while_a_chooser_is_open(window, qtbot, second_run, boxes, monkeypatch, tmp_path):
-    """Nothing waits. The message is there at once, and the export goes on after it."""
+    """Nothing waits. The reason is listed at once, and the export goes on."""
     dashboard, old = window._result_mgr._dashboard, window._results_store
     monkeypatch.setattr(QMessageBox, "critical", boxes.message)
     monkeypatch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
-    boxes.replies = [OK]
 
     def act(chooser):
         second_run()
-        assert boxes.shown == [("Simulation Error", "division by zero")]
+        assert listed(window)[-1] == ("error", "The run failed: division by zero.") and boxes.shown == []
         chooser.findChildren(QLineEdit)[0].setText(str(tmp_path / "out.csv"))
         press_button(chooser, QDialogButtonBox.StandardButton.Save)
 
     while_open(qtbot, dashboard.export_current, "QFileDialog", act)
     assert (tmp_path / "out.csv").exists() and window._results_store is old
     qtbot.wait(250)
-    assert results(window) == "out of date" and pill(window) == "Error" and dashboard.isVisible()
+    assert results(window) == "out of date" and dashboard.isVisible()
+    assert run_state(window) == "The run failed, results out of date"
 
 
 @pytest.mark.parametrize("way", ["file for the table", "error of an export", "options of an axis"])
@@ -544,8 +546,8 @@ def test_another_model_meanwhile(window, qtbot, second_run, tmp_path, change, wa
     qtbot.waitUntil(lambda: not window.findChildren(ResultsDashboard), timeout=2000)
     qtbot.wait(250)
     assert window._results_store is None and window._result_mgr._dashboard is None
-    assert results(window) == "none" and banner(window) is None and dots(window) == set()
-    assert pill(window) == ("Model loaded" if change == "open" else "Ready")
+    assert results(window) == "none" and not offers_a_run(window) and dots(window) == set()
+    assert run_state(window) == ("Model loaded" if change == "open" else "Ready")
     assert kept_results() <= of_other_tests
 
 
@@ -590,13 +592,14 @@ def test_undo_meanwhile(window, qtbot, second_run):
         window._act_undo.trigger()
         window._act_undo.trigger()
         assert window._act_results.isEnabled()
-        assert banner(window) == (READY, False) and pill(window) == "New results are ready"
+        assert says_ready(window)
+        assert offers_a_run(window)     # those that wait are not of this model
         assert window._results_store is old and seen(window) == before
 
     while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", act)
     qtbot.waitUntil(lambda: window._results_store is not old, timeout=2000)
     assert window._results_store.runs == 5 and results(window) == "out of date"
-    assert banner(window)[1] and pill(window) == "Ready"
+    assert run_state(window) == "Results out of date"
 
 
 def test_a_look_at_another_chart_meanwhile(window, qtbot, second_run):

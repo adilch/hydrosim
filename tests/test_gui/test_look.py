@@ -326,14 +326,14 @@ def shown(qtbot, dialog: QDialog) -> QDialog:
     return dialog
 
 
-def test_run_now_on_the_yellow_line_can_be_read(look, window, qtbot):
+def test_run_in_the_bottom_line_can_be_read(look, window, qtbot):
     open_example(window, HAWKESBURY)
     run(window, qtbot)
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
     assert results(window) == "out of date"
-    assert not cut_off(window, "Run Now")
-    button = next(b for b in window.findChildren(QPushButton) if b.text() == "Run Now")
-    assert window._stale_banner.rect().contains(button.geometry())
+    button = window._bottom_line._run
+    assert button.isVisible() and button.size().expandedTo(button.sizeHint()) == button.size()
+    assert window._bottom_line.rect().contains(button.geometry())
 
 
 @pytest.mark.parametrize("dialog, made, texts", [

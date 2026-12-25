@@ -18,7 +18,8 @@ from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
-    open_example, place, press, progress_shown, repaint, run_alone, state, text_field,
+    listed, log_text, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint, run_alone,
+    run_state, state, step_shown, text_field,
 )
 from tests.test_model.test_examples import EXAMPLES
 
@@ -57,12 +58,17 @@ def run(window, qtbot):
 def results(window):
     """
     'current', 'out of date' or 'none', as the window shows it: whether they can be opened and
-    exported, and whether the banner says that they are not those of the model.
+    exported, and whether the results window says that they are not those of the model. Then the
+    bottom line offers a run, unless one is going on or newer ones wait.
     """
     there, exports = window._act_results.isEnabled(), (window._act_export_chart, window._act_export_all)
-    banner = window._stale_banner.isVisible()
-    assert all(export.isEnabled() == there for export in exports) and (there or not banner)
-    return "none" if not there else "out of date" if banner else "current"
+    assert all(export.isEnabled() == there for export in exports)
+    if not there:
+        return "none"
+    old = not window._result_mgr._dashboard._old.isHidden()
+    if window._sim_thread is None and not window._result_mgr.waits:
+        assert offers_a_run(window) == old
+    return "out of date" if old else "current"
 
 
 def change_settings(window, end_time, accept=True):
@@ -290,11 +296,11 @@ def test_numbers_look_the_same_after_an_undo(window, qtbot, path):
                     for row in range(table.rowCount())
                     for column in range(table.columnCount())]
             in_dialog(lambda: window._open_property_dialog(shown_element), read)
-        return shown, window._statusbar._meta_label.text()
+        return shown, step_shown(window)
 
     before = forms()
     assert any(cells for _, cells in before[0].values())
-    assert before[1].startswith("Δt = 1 day · 365 steps")
+    assert before[1].startswith("Daily, 365 steps")
     window._canvas.zoom_to_fit()
     drag(window, qtbot, next(iter(window._scene.element_items.values())), 20)
     undo(window, qtbot)
@@ -505,11 +511,11 @@ def test_unsaved_mark(window, qtbot):
 
     change_settings(window, 100)
     assert starred(window)
-    assert window._statusbar._meta_label.text() == "Δt = 1 day · 100 steps"
+    assert step_shown(window) == "Daily, 100 steps"
     undo(window, qtbot)
     assert not starred(window)
     assert window._sim_settings.end_time == 365
-    assert window._statusbar._meta_label.text() == "Δt = 1 day · 365 steps"
+    assert step_shown(window) == "Daily, 365 steps"
 
 
 def test_unsaved_mark_and_saving(window, qtbot):
@@ -536,15 +542,16 @@ def test_new_model_starts_clean(window, qtbot, boxes):
     assert window._sim_settings == SimulationSettings(0.0, 365.0, 1.0, "elapsed", None)
     assert not starred(window)
     assert window.windowTitle() == "HydroSim — Untitled"
-    assert window._statusbar._model_name_lbl.text() == "Untitled"
-    assert window._statusbar._element_count_lbl.text() == "0 elements"
-    assert window._statusbar._meta_label.text() == "Δt = 1 day · 365 steps"
+    assert window._bottom_line._name.text() == "Untitled"
+    assert window._graph.element_count == 0 == len(window._scene.element_items)
+    assert step_shown(window) == "Daily, 365 steps" and problems_shown(window) == "No problems"
     assert boxes.shown == []
 
 
-@pytest.mark.parametrize("stored, dt, shown", [
-    (0.041666, 1 / 24, "0.041667 days"), (0.333333, 1 / 3, "0.333333 days"), (0.5, 0.5, "0.5 days")])
-def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown):
+@pytest.mark.parametrize("stored, dt, shown, said", [
+    (0.041666, 1 / 24, "0.041667 days", "Hourly"), (0.333333, 1 / 3, "0.333333 days", "Step 8 hours"),
+    (0.5, 0.5, "0.5 days", "Step 12 hours")])
+def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown, said):
     """The model is not changed by it, but the next time that it is saved, the file has the exact step."""
     path = open_example(window, HAWKESBURY)
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -552,11 +559,10 @@ def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown
     path.write_text(json.dumps(data), encoding="utf-8")
     window._load_file(path)
     steps, before = round(3 / dt), state(window)
-    label = window._statusbar._meta_label
 
     def assert_unchanged():
         assert not starred(window) and not window._act_undo.isEnabled() and state(window) == before
-        assert window._sim_settings.dt == dt and label.text() == f"Δt = {shown} · {steps} steps"
+        assert window._sim_settings.dt == dt and step_shown(window) == f"{said}, {steps} steps"
 
     assert_unchanged()
     change_settings(window, 3)      # OK without a change
@@ -566,7 +572,7 @@ def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown
     assert_unchanged()
 
     run(window, qtbot)
-    assert f"Run: {steps} steps, Δt = {shown}" in window._log_dock._text.toPlainText()
+    assert f"Run: {steps} steps, Δt = {shown}" in log_text(window)
     click_command(window, window._act_results)
     assert f"  Δt = {shown}  " in window._result_mgr._dashboard._status.currentMessage()
 
@@ -585,16 +591,16 @@ def test_opening_starts_a_new_history(window, qtbot):
     drag(window, qtbot, item(window, "PET"), 30)
     window._load_file(path)
     assert not window._act_undo.isEnabled() and not starred(window)
-    assert window._statusbar._element_count_lbl.text() == "11 elements"
+    assert window._graph.element_count == 11 == len(window._scene.element_items)
 
 
-def test_element_count_follows(window, qtbot):
+def test_the_cards_follow(window, qtbot):
     open_example(window, HAWKESBURY)
     item(window, "PET").setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
-    assert window._statusbar._element_count_lbl.text() == "10 elements"
+    assert window._graph.element_count == 10 == len(window._scene.element_items)
     undo(window, qtbot)
-    assert window._statusbar._element_count_lbl.text() == "11 elements"
+    assert window._graph.element_count == 11 == len(window._scene.element_items)
 
 
 # ── Results ───────────────────────────────────────────────────────────────────
@@ -702,66 +708,61 @@ def test_new_model_during_a_run(window, qtbot, boxes, monkeypatch, ending, start
         window._act_new.trigger()
     else:
         window._load_file(path)
-    pill = window._statusbar._pill.text()
+    said = run_state(window)
     assert thread.wait(5_000)
     qtbot.wait(50)
     assert results(window) == "none" and window._results_store is None
     assert not any(shown._has_results for shown in window._scene.element_items.values())
-    assert window._statusbar._pill.text() == pill != "Running…"
+    assert run_state(window) == said == ("Ready" if start_other == "new" else "Model loaded")
     assert window._act_run.isEnabled() == (start_other != "new")        # which has no elements
     assert not window._act_stop.isEnabled()
     assert progress_shown(window) is None and window._ribbon._run.text() == "Run"
     assert boxes.shown == []
 
 
-def pill(window):
-    """The text in the middle of the bottom line."""
-    return window._statusbar._pill.text()
-
-
 def test_the_bottom_line_agrees_with_the_results(window, qtbot):
     open_example(window, HAWKESBURY)
-    assert pill(window) == "Model loaded"
+    assert run_state(window) == "Model loaded"
     item(window, "PET").setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
-    assert pill(window) == "Ready"
+    assert run_state(window) == "Ready"
     undo(window, qtbot)
 
     run(window, qtbot)
-    complete = pill(window)
-    assert complete.startswith("Complete — 365 steps in ")
+    complete = run_state(window)
+    assert complete == "Finished, 365 steps"
     drag(window, qtbot, item(window, "PET"), 40)   # the results are still those of the model
-    assert results(window) == "current" and pill(window) == complete
+    assert results(window) == "current" and run_state(window) == complete
 
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
-    assert results(window) == "out of date" and pill(window) == "Ready"
+    assert results(window) == "out of date" and run_state(window) == "Results out of date"
     window._act_save.trigger()
-    assert pill(window) == "Saved"
+    assert run_state(window) == "Saved, results out of date"
     undo(window, qtbot)
-    assert results(window) == "current" and pill(window) == complete
+    assert results(window) == "current" and run_state(window) == complete
     redo(window, qtbot)
-    assert pill(window) == "Ready"
+    assert run_state(window) == "Results out of date"
     undo(window, qtbot)
     window._act_clear.trigger()
-    assert results(window) == "none" and pill(window) == "Ready"
+    assert results(window) == "none" and run_state(window) == "Ready"
 
 
 def test_the_bottom_line_during_a_run(window, qtbot, held_run):
     open_example(window, HAWKESBURY)
     assert not window._act_clear.isEnabled()        # there are none yet
     press(window, qtbot, Qt.Key.Key_F5)
-    assert pill(window) == "Running…" and not window._act_clear.isEnabled()
+    assert run_state(window) == "Running, 0 %" and not window._act_clear.isEnabled()
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
-    assert pill(window) == "Running…"
+    assert run_state(window) == "Running, 0 %"
     window._act_save.trigger()
-    assert not starred(window) and pill(window) == "Running…"
+    assert not starred(window) and run_state(window) == "Running, 0 %"
     undo(window, qtbot)
-    assert pill(window) == "Running…"
+    assert run_state(window) == "Running, 0 %"
     redo(window, qtbot)
 
     held_run.set()
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert results(window) == "out of date" and pill(window) == "Ready"
+    assert results(window) == "out of date" and run_state(window) == "Results out of date"
     assert window._act_clear.isEnabled()
 
 
@@ -772,11 +773,11 @@ def test_a_run_without_a_timestep_is_refused(window, qtbot, boxes, end_time):
     run(window, qtbot)
     window._sim_settings.end_time = end_time
     window._after_edit()
-    boxes.replies = [QMessageBox.StandardButton.Ok]
     press(window, qtbot, Qt.Key.Key_F5)
-    assert boxes.shown == [("Cannot Run", (
+    assert listed(window)[0] == ("error", (
         "The run settings give no timestep. Enter a later end time or a smaller "
-        "timestep in Run > Settings."))]
+        "timestep in Run > Settings."))
+    assert problems_shown(window) == "1 problem" and boxes.shown == []
     assert window._sim_thread is None and window._act_run.isEnabled()
     assert results(window) == "out of date"   # those of the last run are not lost
 
@@ -785,7 +786,7 @@ def test_a_run_of_one_timestep(window, qtbot):
     open_example(window, HAWKESBURY)
     change_settings(window, 1.0)
     run(window, qtbot)
-    assert results(window) == "current" and pill(window).startswith("Complete — 1 step")
+    assert results(window) == "current" and run_state(window) == "Finished, 1 step"
 
 
 def test_stopping_a_run(window, qtbot, boxes):
@@ -794,7 +795,7 @@ def test_stopping_a_run(window, qtbot, boxes):
     press(window, qtbot, Qt.Key.Key_F5)
     press(window, qtbot, Qt.Key.Key_Escape)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert window._statusbar._pill.text() == "Stopped" and not window._act_clear.isEnabled()
+    assert run_state(window) == "Stopped" and not window._act_clear.isEnabled()
     assert results(window) == "none" and boxes.shown == []
     undo(window, qtbot)
     run(window, qtbot)
@@ -805,9 +806,9 @@ def test_a_run_that_fails(window, qtbot, boxes, monkeypatch):
     open_example(window, HAWKESBURY)
     with monkeypatch.context() as patch:
         patch.setattr(SimulationRunner, "run", lambda *args, **kwargs: 1 / 0)
-        boxes.replies = [QMessageBox.StandardButton.Ok]
         run(window, qtbot)
-        assert boxes.shown == [("Simulation Error", "division by zero")]
+    assert listed(window)[-2:] == [("", "In the last run"), ("error", "The run failed: division by zero.")]
+    assert "ERROR — Simulation Error: division by zero" in log_text(window) and boxes.shown == []
     assert results(window) == "none"
     run(window, qtbot)
     assert results(window) == "current"

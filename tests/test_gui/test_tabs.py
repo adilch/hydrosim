@@ -9,23 +9,20 @@ import pytest
 from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import (
-    QApplication, QDockWidget, QFileDialog, QLabel, QMessageBox, QPushButton, QToolButton,
-)
+from PyQt6.QtWidgets import QApplication, QDockWidget, QFileDialog, QMessageBox, QToolButton
 
-from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui import examples
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.model import editing
 from hydrosim.model.elements import Constant, TimeHistoryResult
 from tests.test_gui.conftest import (
-    _close_without_question, click_command, edit, element, in_dialog, item, open_example, press,
-    progress_shown, text_contrast, text_field,
+    _close_without_question, click_command, edit, element, in_dialog, item, listed, offers_a_run, open_example, press,
+    progress_shown, run_state, text_field,
 )
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, start
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
-from tests.test_gui.test_undo import CTRL, HAWKESBURY, pill, run, undo
+from tests.test_gui.test_undo import CTRL, HAWKESBURY, results, run, undo
 
 # The words of each tab, in groups. Those of Build are the elements, which are no commands
 TABS = {
@@ -35,7 +32,7 @@ TABS = {
               ["Lag", "Sum", "Splitter", "Allocator", "Routing"],
               ["Expression", "Selector", "Switch", "Peak"],
               ["Time History"]],
-    "Run": [["Settings"], ["Run", "Stop", "Clear results"], ["Debug"]],
+    "Run": [["Settings"], ["Check", "Run", "Stop", "Clear results"], ["Debug"]],
     "Results": [["Charts", "Export chart", "Export all"]],
     "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Log"]],
 }
@@ -229,7 +226,7 @@ def test_escape_in_a_dialog_does_not_stop_the_run(window, qtbot, held_run):
     press(window, qtbot, Qt.Key.Key_Escape)
     assert thread._stop_requested
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert pill(window) == "Stopped"
+    assert run_state(window) == "Stopped"
 
 
 def test_escape_in_a_menu_closes_that_only(look, window, qtbot, held_run):
@@ -253,7 +250,7 @@ def test_escape_in_a_menu_closes_that_only(look, window, qtbot, held_run):
     QTest.keyClick(window.windowHandle(), Qt.Key.Key_Escape)
     assert thread._stop_requested
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert pill(window) == "Stopped"
+    assert run_state(window) == "Stopped"
 
 
 def test_run_keeps_the_keyboard_when_a_run_begins_and_ends(window, qtbot, held_run):
@@ -346,7 +343,7 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     assert off(window) == {**NOTHING_DONE, **UNSELECTED, **NO_RUN}
 
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
-    assert window._stale_banner.isVisible()
+    assert results(window) == "out of date"
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN}
     press(window, qtbot, Qt.Key.Key_F5)
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **RUNNING}
@@ -369,7 +366,6 @@ def test_what_is_off_after_a_run_without_results(window, qtbot, boxes, held_run,
         finish(window, qtbot, held_run)
     press(window, qtbot, Qt.Key.Key_F5)
     assert off(window)["Run"] == "A run is going on"
-    boxes.replies = [OK]
     if ending == "stop":
         click(window._ribbon._run)
     elif ending == "error":
@@ -382,6 +378,7 @@ def test_what_is_off_after_a_run_without_results(window, qtbot, boxes, held_run,
     qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
     assert progress_shown(window) is None and window._ribbon._run.text() == "Run"
     kept = results_before and ending in ("stop", "error")
+    assert (listed(window) is not None) == (ending == "error") and boxes.shown == []
     assert off(window) == {
         **NOTHING_DONE, **UNSELECTED, **NO_RUN, **({} if kept else NO_RESULTS),
         **({"Run": "Add elements first"} if ending == "new" else {})}
@@ -398,16 +395,16 @@ def test_a_model_that_is_emptied_during_a_run(window, qtbot, held_run):
     held_run.set()
     qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, "Run": "Add elements first"}
-    assert not window._run_now_btn.isEnabled() and window._stale_banner.isVisible()
+    assert offers_a_run(window) and not window._bottom_line._run.isEnabled()
     undo(window, qtbot)
-    assert "Run" not in off(window) and window._run_now_btn.isEnabled()
+    assert "Run" not in off(window) and not offers_a_run(window)       # the results are those of the model
 
 
 def test_a_model_without_a_chart_has_results_but_nothing_to_show(window, qtbot):
     """The reason must not say that the model has to be run, because it was."""
     start(window, graph=lake_model(charts=()))
     run(window, qtbot)
-    assert store(window) is not None and pill(window).startswith("Complete")
+    assert store(window) is not None and run_state(window).startswith("Finished, ")
     without_a_chart = {word: off(window).get(word) for word in OF_RESULTS}
     assert without_a_chart == dict.fromkeys(OF_RESULTS, (
         "The last run had no chart: add a Time History and run again"))
@@ -443,9 +440,9 @@ def test_save_is_always_on(window, qtbot, boxes, home):
     click_command(window, window._act_save)
     written = path.stat().st_mtime_ns
     run(window, qtbot)
-    assert not window._modified and pill(window).startswith("Complete")
+    assert not window._modified and run_state(window).startswith("Finished, ")
     click_command(window, window._act_save)
-    assert path.stat().st_mtime_ns > written and pill(window) == "Saved"
+    assert path.stat().st_mtime_ns > written and run_state(window) == "Saved"
     press(window, qtbot, Qt.Key.Key_S, CTRL)
     assert window._act_save.isEnabled() and window._act_save_as.isEnabled()
 
@@ -484,7 +481,7 @@ def test_charts_opens_results_that_are_out_of_date(window, qtbot):
     dashboard = window._result_mgr._dashboard
     assert not dashboard.isVisible()        # a run does not open it
     set_runs(window, 5)
-    assert window._stale_banner.isVisible()
+    assert results(window) == "out of date"
     click_command(window, window._act_results)
     qtbot.waitUntil(dashboard.isActiveWindow)
     assert "3 runs of 30 steps" in dashboard._status.currentMessage()
@@ -556,8 +553,9 @@ def test_the_log_and_its_command_agree(window, qtbot):
     assert dock.isVisible() and window._act_toggle_log.isChecked()
     dock.close()        # with the cross in its corner
     assert not window._act_toggle_log.isChecked()
-    window.log("Rain")
-    assert dock.isVisible() and window._act_toggle_log.isChecked()
+    window.log("Rain")          # only the user opens it
+    assert not dock.isVisible() and not window._act_toggle_log.isChecked() and log(window)[-1] == "Rain"
+    click_command(window, window._act_toggle_log)
     window.showMinimized()
     window.showNormal()
     assert dock.isVisible() and window._act_toggle_log.isChecked()
@@ -576,7 +574,7 @@ def test_the_zoom(window):
     click_command(window, window._act_zoom_reset)
     assert zoom() == 1
     click_command(window, window._act_zoom_in)
-    assert zoom() == 1.1 and window._statusbar._zoom_pct_lbl.text() == "110%"
+    assert zoom() == 1.1 and window._bottom_line._zoom.text() == "110%"
     for _ in range(2):
         click_command(window, window._act_zoom_out)
     assert zoom() < 1
@@ -631,69 +629,23 @@ def test_nothing_is_written_before_the_first_question(home, next_window):
 # ── The smallest window ───────────────────────────────────────────────────────
 
 def test_everything_fits_into_the_smallest_window(real_font, window, qtbot):
-    """With the longest texts, the banner and the log."""
+    """With the longest texts and the log. For the parts of the bottom line see test_bottom_line.py."""
     name = "A model with a name that is much longer than anybody needs it"
     window._start_model(lake_model(), many(1000, 87_600), saved=True, name=name)
     window._sim_settings.dt = 1 / 24
     window._sim_settings.end_time = 3650.0
     window._after_edit()
-    results = ResultsStore([], [], {}, 1000)
-    results.completed_steps, results.run_duration_s = 87_600, 754.3
-    window.set_simulation_complete(results)
-    window._stale_banner.show()
+    window._problem_list.open()
     window._log_dock.show()
     window.resize(300, 300)
     qtbot.wait(10)
     assert (window.width(), window.height()) == (1024, 700)
 
-    parts = [window._ribbon, window._stale_banner, window._canvas_panel, window._log_dock]
+    parts = [window._ribbon, window._canvas_panel, window._bottom_line, window._log_dock]
     tops = [part.mapTo(window, QPoint()).y() for part in parts]
     for part, top, below in zip(parts, tops, tops[1:]):
         assert part.height() > 0 and top + part.height() <= below
     assert window._canvas_panel.height() >= 200
     assert tops[-1] + window._log_dock.height() <= 700
     assert window._canvas_panel.mapTo(window, QPoint(window._canvas_panel.width(), 0)).x() <= 1024
-
-    line = window._statusbar
-    assert "87,600 steps" in line._pill.text() and "1,000 runs" in line._meta_label.text()
-    texts = [part for part in (*line.findChildren(QLabel), *line.findChildren(QPushButton)) if part.isVisible()]
-    texts.sort(key=lambda part: part.mapTo(line, QPoint()).x())
-    ends = [(part.mapTo(line, QPoint()).x(), part.width()) for part in texts]
-    for (left, width), (following, _) in zip(ends, ends[1:]):
-        assert left + width <= following
-    place = texts.index(line._pill)     # with some room beside it, as it has a colour of its own
-    assert ends[place][0] - sum(ends[place - 1]) >= 10 and ends[place + 1][0] - sum(ends[place]) >= 10
-    assert ends[-1][0] + ends[-1][1] <= line.width()
-    for part in texts:
-        if isinstance(part, QLabel) and part is not line._model_name_lbl:
-            assert part.width() >= part.sizeHint().width(), part.text()
-
-    label = line._model_name_lbl
-    assert 60 < label.width() < label.sizeHint().width() and label.toolTip() == name
-    for width in range(1024, 1034):     # it ends in "…", so no letter is cut at the edge
-        window.resize(width, 700)
-        qtbot.wait(1)
-        drawn = label.grab().toImage()
-        assert {drawn.pixel(drawn.width() - 1, y) for y in range(drawn.height())} == {drawn.pixel(0, 0)}
-
-
-def test_the_time_step_and_the_zoom_can_be_read(real_font, window):
-    line = window._statusbar
-    for part in (line._meta_label, line._zoom_out_btn, line._zoom_pct_lbl, line._zoom_in_btn):
-        assert text_contrast(part) >= 4.5
-
-
-def test_the_text_in_the_middle_takes_the_room_it_needs(real_font, window):
-    pill = window._statusbar._pill
-    usual = pill.minimumWidth()
-    window._statusbar.set_sim_state("complete", "Complete — 1,000 runs of 87,600 steps in 754.3 s")
-    assert pill.minimumWidth() > usual
-    window._statusbar.set_sim_state("idle")
-    assert pill.minimumWidth() == usual
-
-
-def test_the_time_step_stands_beside_the_zoom(look, window):
-    line = window._statusbar
-    assert line._meta_label.text() == "Δt = 1 day · 365 steps"
-    right = line._meta_label.mapTo(line, QPoint(line._meta_label.width(), 0)).x()
-    assert 0 <= line._zoom_out_btn.mapTo(line, QPoint()).x() - right <= 24
+    assert window._canvas_panel.geometry().contains(window._problem_list.geometry())

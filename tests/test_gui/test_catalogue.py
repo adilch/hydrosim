@@ -34,8 +34,8 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_elements.test_field_element import EMPTY_CELLS, ODD_VALUES, Reach, Sample
 from tests.test_gui.conftest import (
-    LEFT, WITHOUT_A_CHANGE, add_by_click, assert_in_step, draw_link, edit, element, in_dialog, item, place, press,
-    state,
+    LEFT, WITHOUT_A_CHANGE, add_by_click, assert_in_step, draw_link, edit, element, in_dialog, item, listed, place,
+    press, state,
 )
 from tests.test_gui.test_editing import sources
 from tests.test_gui.test_undo import results, undo
@@ -117,13 +117,15 @@ def test_untouched_element_never_crashes_a_run(window, qtbot, boxes, entry):
         editing.add(graph, feed)
         editing.link(graph, feed.id, "value", added.id, next(iter(added.input_ports)))
     window._after_edit()
-    boxes.replies = [OK]
     press(window, qtbot, Qt.Key.Key_F5)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    if boxes.shown:
-        assert added.name in boxes.shown[0][1]
+    if listed(window):
+        (sign, text), *_ = listed(window)
+        assert sign == "error" and added.name in text and not text.startswith("The run failed")
+        assert results(window) == "none"
     else:
         assert results(window) == "current"
+    assert boxes.shown == []
 
 
 # ── The window ────────────────────────────────────────────────────────────────
@@ -200,7 +202,7 @@ def test_canvas_shows_the_beginning_of_a_long_outlet(real_font, window):
     assert picture(f"West_{common}") != picture(f"East_{common}")
 
 
-@pytest.mark.parametrize("advice, shown", [("", ""), ("Use half of it", "\n     Use half of it")])
+@pytest.mark.parametrize("advice, shown", [("", ""), ("Use half of it", " Use half of it.")])
 def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch, advice, shown):
     def check_run(self, settings):
         return [ValidationError("X", self.id, f"'{self.name}' needs steps below {settings.dt} days", advice)]
@@ -213,9 +215,8 @@ def test_run_refusal_is_shown(window, qtbot, boxes, monkeypatch, advice, shown):
     editing.link(graph, rain.id, "value", lag.id, "input")
     editing.link(graph, lag.id, "value", chart.id, "series_1")
     window._after_edit()
-    boxes.replies = [OK]
     press(window, qtbot, Qt.Key.Key_F5)
-    assert boxes.shown == [("Model has 1 error(s)", f"  • 'Late' needs steps below 1.0 days{shown}")]
+    assert listed(window)[0] == ("error", f"'Late' needs steps below 1.0 days.{shown}") and boxes.shown == []
     assert window._sim_thread is None and window._act_run.isEnabled()
     assert results(window) == "none"
 

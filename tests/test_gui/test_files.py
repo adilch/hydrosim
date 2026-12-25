@@ -17,7 +17,7 @@ from hydrosim.model.elements import Constant
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    _close_without_question, click_command, element, in_dialog, open_example, press,
+    _close_without_question, click_command, element, in_dialog, open_example, press, run_state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -222,7 +222,7 @@ def test_save_writes_a_file_that_is_gone(window, qtbot, boxes, saved, gone):
     if gone == "folder":
         saved.parent.rmdir()
     press(window, qtbot, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
-    assert elements_in(saved) == {"Rain"} and window._statusbar._pill.text() == "Saved"
+    assert elements_in(saved) == {"Rain"} and run_state(window) == "Saved"
     assert window.close() is True and boxes.shown == []
 
 
@@ -689,7 +689,7 @@ def test_an_example_opens_as_a_new_model(window, boxes, example_files, name):
     choose_example(window, name)
     assert names(window) == elements_in(example_files[name])
     assert window.windowTitle() == f"HydroSim — {name}" and not window._modified
-    assert window._statusbar._model_name_lbl.text() == name
+    assert window._bottom_line._name.text() == name
     assert window._model_path is None and recent_files(window) == []
     window._autosave()
     assert autosaves() == set()     # nothing was changed

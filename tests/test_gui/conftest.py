@@ -373,6 +373,40 @@ def progress_shown(window: MainWindow) -> float | None:
     return window._ribbon._run._fraction
 
 
+def run_state(window: MainWindow) -> str:
+    """What the bottom line says about the run and the results."""
+    return window._bottom_line._state.text()
+
+
+def step_shown(window: MainWindow) -> str:
+    """The timestep and the length of a run in the bottom line."""
+    return window._bottom_line._step.text()
+
+
+def offers_a_run(window: MainWindow) -> bool:
+    """Whether Run stands beside the state in the bottom line, because the results are out of date."""
+    return window._bottom_line._run.isVisible()
+
+
+def problems_shown(window: MainWindow) -> str:
+    """What the bottom line says about the problems of the model."""
+    return window._bottom_line._problems.text()
+
+
+def listed(window: MainWindow) -> list[tuple[str, str]] | None:
+    """
+    The rows of the list of problems as (sign, text with advice), or None if it is closed. A
+    heading has no sign.
+    """
+    if not window._problem_list.isVisible():
+        return None
+    return [(row.sign, " ".join(filter(None, (row.text, row.advice)))) for row in window._problem_list._list.rows]
+
+
+def log_text(window: MainWindow) -> str:
+    return window._log_dock._text.toPlainText()
+
+
 def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> None:
     """
     Call open_it, and run act on the dialog that it opens. A dialog that act

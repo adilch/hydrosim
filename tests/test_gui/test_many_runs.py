@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QFileDialog, QLabel, QMessageBox
 
 from hydrosim.engine import results as results_module
 from hydrosim.engine.results import ResultsStore
@@ -22,9 +22,10 @@ from hydrosim.model.elements import Constant, Expression, RandomValue, TimeHisto
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    click_command, edit, element, in_dialog, item, open_example, press, progress_shown,
+    click_command, edit, element, in_dialog, item, listed, log_text, offers_a_run, open_example, press,
+    problems_shown, progress_shown, run_state, step_shown,
 )
-from tests.test_gui.test_undo import HAWKESBURY, pill, results, run, starred, undo
+from tests.test_gui.test_undo import HAWKESBURY, results, run, starred, undo
 
 OK = QMessageBox.StandardButton.Ok
 
@@ -67,13 +68,9 @@ def set_runs(window, runs, seed=None, steps=None):
     in_dialog(window._act_sim_settings.trigger, act)
 
 
-def bar(window):
-    return window._statusbar._meta_label.text()
-
-
 def log(window):
     """Its lines without their times."""
-    return [re.sub(r"^\[[\d:]+\] ", "", line) for line in window._log_dock._text.toPlainText().splitlines()]
+    return [re.sub(r"^\[[\d:]+\] ", "", line) for line in log_text(window).splitlines()]
 
 
 def shown_series(dashboard):
@@ -87,16 +84,16 @@ def shown_series(dashboard):
 def test_the_number_of_runs_in_the_settings(window, qtbot):
     start(window)
     run(window, qtbot)
-    assert results(window) == "current" and bar(window) == "Δt = 1 day · 30 steps"
+    assert results(window) == "current" and step_shown(window) == "Daily, 30 steps"
     set_runs(window, 100, seed=7)
     assert (repr(window._sim_settings.runs), repr(window._sim_settings.seed)) == ("100", "7")
     assert results(window) == "out of date" and starred(window)
-    assert bar(window) == "Δt = 1 day · 30 steps · 100 runs"
+    assert step_shown(window) == "Daily, 30 steps, 100 runs"
 
     undo(window, qtbot)
     assert (repr(window._sim_settings.runs), repr(window._sim_settings.seed)) == ("1", "1")
     assert results(window) == "current" and not starred(window)
-    assert bar(window) == "Δt = 1 day · 30 steps"
+    assert step_shown(window) == "Daily, 30 steps"
     window._act_redo.trigger()
     assert window._sim_settings == many(100, seed=7)
     assert (repr(window._sim_settings.runs), repr(window._sim_settings.seed)) == ("100", "7")
@@ -124,37 +121,37 @@ def test_the_settings_say_what_the_numbers_do(window):
     assert not starred(window)      # OK without a change
 
 
-def test_the_bar_promises_no_runs_that_are_not_made(window, qtbot):
+def test_the_bottom_line_promises_no_runs_that_are_not_made(window, qtbot):
     open_example(window, HAWKESBURY)
     set_runs(window, 100)
-    assert bar(window) == "Δt = 1 day · 365 steps"
+    assert step_shown(window) == "Daily, 365 steps"
     run(window, qtbot)
     assert window._results_store.runs == 1
-    assert pill(window).startswith("Complete — 365 steps in ")
+    assert run_state(window) == "Finished, 365 steps"
     assert [line for line in log(window) if "run once" in line] == [
         "The model is run once and not 100 times, since every run would be the same: "
         "no Random Value or Rain Generator takes part"]
 
     editing.add(window._graph, RandomValue("Spare"))
     window._after_edit()
-    assert bar(window) == "Δt = 1 day · 365 steps"      # it is not connected
+    assert step_shown(window) == "Daily, 365 steps"      # it is not connected
     editing.link(window._graph, element(window, "Spare").id, "value", element(window, "SoilMoisture_Plot").id,
                  element(window, "SoilMoisture_Plot").growing_inputs()[-1])
     window._after_edit()
-    assert bar(window) == "Δt = 1 day · 365 steps · 100 runs"
+    assert step_shown(window) == "Daily, 365 steps, 100 runs"
 
 
 def test_a_run_with_one_step(window, qtbot):
     """It is "1 step", wherever its length is told."""
     start(window, runs=1, steps=1)
-    assert bar(window) == "Δt = 1 day · 1 step"
+    assert step_shown(window) == "Daily, 1 step"
     run(window, qtbot)
-    assert pill(window).startswith("Complete — 1 step in ")
+    assert run_state(window) == "Finished, 1 step"
     click_command(window, window._act_results)
     assert "•  1 step  •" in window._result_mgr._dashboard._status.currentMessage()
     assert any("1 step " in line for line in log(window)) and not any("1 steps" in line for line in log(window))
     set_runs(window, 100)
-    assert bar(window) == "Δt = 1 day · 1 step · 100 runs"
+    assert step_shown(window) == "Daily, 1 step, 100 runs"
 
 
 def test_an_autosave_and_a_file_keep_both_numbers(window, home, boxes, qtbot):
@@ -176,26 +173,25 @@ def test_the_bottom_line_after_many_runs(window, qtbot):
     start(window, runs=100)
     run(window, qtbot)
     assert window._results_store.runs == 100
-    assert pill(window).startswith("Complete — 100 runs of 30 steps in ")
+    assert run_state(window) == "Finished, 100 runs of 30 steps"
     click_command(window, window._act_results)
     status = window._result_mgr._dashboard._status.currentMessage()
     assert "•  100 runs of 30 steps, of which the median is shown  •" in status
 
 
-def test_the_time_in_the_bottom_line(window):
-    start(window, runs=1000, steps=3650)
-    store = ResultsStore(np.arange(3650.0), [], {}, 1000)
+@pytest.mark.parametrize("runs, amount, more", [
+    (1000, "1,000 runs of 3,650 steps", ", of which the median is shown"), (1, "3,650 steps", "")])
+def test_the_time_that_a_run_took(window, runs, amount, more):
+    """It stands in the results window. The bottom line has no room for it."""
+    start(window, runs=runs, steps=3650)
+    store = ResultsStore(np.arange(3650.0), [], {}, runs)
     store.completed_steps = 3650
-    for seconds, shown in ((2.14, "2.1 s"), (0.345, "345 ms"), (75, "75.0 s")):
+    for seconds, shown in ((2.14, "2140 ms"), (0.345, "345 ms"), (75, "75000 ms")):
         store.run_duration_s = seconds
-        window.set_simulation_complete(store)
-        assert pill(window) == f"Complete — 1,000 runs of 3,650 steps in {shown}"
-    single = ResultsStore(np.arange(3650.0), [], {})
-    single.completed_steps = 3650
-    for seconds, shown in ((2.14, "2.14s"), (0.345, "345ms")):
-        single.run_duration_s = seconds
-        window.set_simulation_complete(single)
-        assert pill(window) == f"Complete — 3,650 steps in {shown}"
+        window._on_sim_finished(store, window._graph, snapshot.numbers(window._history.current))
+        assert run_state(window) == f"Finished, {amount}"
+        status = window._result_mgr._dashboard._status.currentMessage()
+        assert f"  •  {amount}{more}  •  " in status and status.endswith(f"  •  {shown}")
 
 
 @pytest.mark.parametrize("runs", [1, 20])
@@ -204,8 +200,8 @@ def test_steps_are_counted_alike_everywhere(window, qtbot, runs, steps, text):
     start(window, runs=runs, steps=steps)
     run(window, qtbot)
     whole = text if runs == 1 else f"20 runs of {text}"
-    assert bar(window) == f"Δt = 1 day · {text}" + (" · 20 runs" if runs > 1 else "")
-    assert pill(window).startswith(f"Complete — {whole} in ")
+    assert step_shown(window) == f"Daily, {text}" + (", 20 runs" if runs > 1 else "")
+    assert run_state(window) == f"Finished, {whole}"
     click_command(window, window._act_results)
     assert f"  •  {whole}" in window._result_mgr._dashboard._status.currentMessage()
     said = {steps for line in log(window) for steps in re.findall(r"[\d,]+ steps?\b", line)}
@@ -275,7 +271,7 @@ def test_the_progress_never_goes_back(window, qtbot, progress):
 def test_stop_keeps_the_results_before(window, qtbot, changed):
     start(window, runs=3)
     run(window, qtbot)
-    before, summary = window._results_store, pill(window)
+    before, summary = window._results_store, run_state(window)
     set_runs(window, 1000, steps=10_000)      # takes minutes
     if not changed:     # as if the results before were of this model
         window._run_numbers = snapshot.numbers(window._history.current)
@@ -290,7 +286,7 @@ def test_stop_keeps_the_results_before(window, qtbot, changed):
     press(window, qtbot, Qt.Key.Key_Escape)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
     assert time.perf_counter() - asked < 2
-    assert pill(window) == "Stopped"
+    assert run_state(window) == ("Stopped, results out of date" if changed else "Stopped")
     assert results(window) == kept and window._results_store is before
     assert window._result_mgr.has("Lake_chart") and item(window, "Lake_chart")._has_results
     assert any(re.match(r"Simulation stopped by user in run \d+ of 1,000 at step \d+  \(t=", line)
@@ -298,7 +294,7 @@ def test_stop_keeps_the_results_before(window, qtbot, changed):
 
     undo(window, qtbot)
     if changed:
-        assert results(window) == "current" and pill(window) == summary
+        assert results(window) == "current" and run_state(window) == summary
 
 
 def test_stop_while_the_ranges_are_worked_out(window, qtbot, monkeypatch):
@@ -315,7 +311,7 @@ def test_stop_while_the_ranges_are_worked_out(window, qtbot, monkeypatch):
     click_command(window, window._act_stop)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
     assert time.perf_counter() - asked < 2
-    assert results(window) == "none" and pill(window) == "Stopped"
+    assert results(window) == "none" and run_state(window) == "Stopped"
 
 
 def test_an_error_keeps_the_results_before(window, qtbot, boxes, monkeypatch):
@@ -324,9 +320,8 @@ def test_an_error_keeps_the_results_before(window, qtbot, boxes, monkeypatch):
     before = window._results_store
     with monkeypatch.context() as patch:
         patch.setattr(SimulationRunner, "run", lambda *args, **kwargs: 1 / 0)
-        boxes.replies = [OK]
         run(window, qtbot)
-    assert boxes.shown == [("Simulation Error", "division by zero")]
+    assert listed(window)[-1] == ("error", "The run failed: division by zero.") and boxes.shown == []
     assert results(window) == "current" and window._results_store is before
     window._result_mgr._dashboard._tabs["Lake_chart"]._draw()
 
@@ -341,9 +336,8 @@ def test_an_error_says_in_which_run_it_came_up(window, qtbot, boxes, monkeypatch
 
     monkeypatch.setattr(RandomValue, "initialise", fail)
     start(window, runs=100)
-    boxes.replies = [OK]
     run(window, qtbot)
-    assert boxes.shown == [("Simulation Error", "In run 37 of 100: out of rain")]
+    assert listed(window)[-1] == ("error", "The run failed: In run 37 of 100: out of rain.") and boxes.shown == []
     assert "ERROR: In run 37 of 100: out of rain" in log(window)
 
 
@@ -352,12 +346,12 @@ def test_too_many_values_are_refused_before_the_start(window, qtbot, boxes):
     run(window, qtbot)
     before = window._results_store
     set_runs(window, 1000, steps=36_500)
-    boxes.replies = [OK]
     press(window, qtbot, Qt.Key.Key_F5)
-    assert boxes.shown == [("Model has 1 error(s)", (
-        "  • 1,000 runs of 36,500 steps with 2 charted outputs give 73,000,000 values, "
-        "and at most 50,000,000 can be kept\n"
-        "     Make at most 684 runs, or use a longer timestep or fewer outputs in charts"))]
+    assert listed(window)[0] == ("error", (
+        "1,000 runs of 36,500 steps with 2 charted outputs give 73,000,000 values, "
+        "and at most 50,000,000 can be kept. "
+        "Make at most 684 runs, or use a longer timestep or fewer outputs in charts."))
+    assert problems_shown(window) == "1 problem" and boxes.shown == []
     assert window._sim_thread is None and window._act_run.isEnabled()
     assert results(window) == "out of date" and window._results_store is before
 
@@ -375,8 +369,8 @@ def test_a_new_model_during_the_runs(window, qtbot):
     assert thread.isFinished()
     qtbot.wait(50)
     assert results(window) == "none" and window._results_store is None
-    assert window._result_mgr._dashboard is None and pill(window) == "Ready"
-    assert bar(window) == "Δt = 1 day · 365 steps"
+    assert window._result_mgr._dashboard is None and run_state(window) == "Ready"
+    assert step_shown(window) == "Daily, 365 steps"
     assert window._act_run.toolTip().endswith("Add elements first") and progress_shown(window) is None
 
 
@@ -393,23 +387,23 @@ def test_the_window_gets_its_turn_often_during_a_run(window, qtbot, boxes, monke
         return run_all(*args, **kwargs) if ending == "finished" else 1 / 0
 
     monkeypatch.setattr(SimulationRunner, "run", noted)
-    boxes.replies = [OK]
     start(window, runs=3)
     run(window, qtbot)
     assert during[0] <= 0.001 < usual == sys.getswitchinterval()
 
 
-def test_no_second_run_from_the_banner(window, qtbot):
+def test_no_second_run_from_the_bottom_line(window, qtbot):
     start(window, runs=3)
     run(window, qtbot)
     set_runs(window, 1000, steps=10_000)
-    (run_now,) = window._stale_banner.findChildren(QPushButton)
-    assert run_now.isEnabled()
+    run_now = window._bottom_line._run
+    assert offers_a_run(window) and run_now.isEnabled()
     run_now.click()
-    assert window._sim_thread is not None and window._stale_banner.isVisible() and not run_now.isEnabled()
+    assert window._sim_thread is not None and results(window) == "out of date"
+    assert not offers_a_run(window) and not run_now.isEnabled()
     window._act_stop.trigger()
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert run_now.isEnabled()
+    assert offers_a_run(window) and run_now.isEnabled()
 
 
 # ── The results window ────────────────────────────────────────────────────────
@@ -477,8 +471,8 @@ def test_a_run_without_charts_closes_the_results_window(window, qtbot):
         item(window, name).setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
     run(window, qtbot)
-    assert window._results_store.runs == 3 and pill(window).startswith("Complete — 3 runs of 30 steps in ")
-    assert window._result_mgr._dashboard is None and not window._stale_banner.isVisible()
+    assert window._results_store.runs == 3 and run_state(window) == "Finished, 3 runs of 30 steps"
+    assert window._result_mgr._dashboard is None and not offers_a_run(window)
     assert results(window) == "none"        # none that could be shown, see test_tabs.py for the reason
 
 
@@ -697,7 +691,7 @@ def test_a_saved_model_with_runs_opens_with_them(window, home, qtbot):
     path = home / "many.hydrosim"
     ModelSerialiser.save(lake_model(), many(30, seed=5), path)
     window._load_file(path)
-    assert bar(window) == "Δt = 1 day · 30 steps · 30 runs" and not starred(window)
+    assert step_shown(window) == "Daily, 30 steps, 30 runs" and not starred(window)
     edit(window, "Use", lambda dialog: dialog._value_spin.setValue(0.5))
     undo(window, qtbot)
     assert not starred(window) and window._sim_settings == many(30, seed=5)

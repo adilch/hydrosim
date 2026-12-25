@@ -5,12 +5,13 @@ and the elements that are dropped on it.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QPointF, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor, QTransform, QWheelEvent
 from PyQt6.QtWidgets import (
     QFrame, QGraphicsView, QSizePolicy,
 )
 
+from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.scene import HydroScene
 from hydrosim.gui.styles.theme import ZOOM_MIN, ZOOM_MAX, ZOOM_STEP
 
@@ -91,6 +92,50 @@ class HydroView(QGraphicsView):
         self._zoom = self.transform().m11()
         self._zoom = max(ZOOM_MIN, min(ZOOM_MAX, self._zoom))
         self.zoom_changed.emit(int(round(self._zoom * 100)))
+
+    # ── Where an element is ───────────────────────────────────────────────────
+
+    def show_element(self, element_id: str, covered: QRect = QRect()) -> bool:
+        """
+        Select this element alone and bring it to the middle, at the same zoom. `covered` is a part
+        of the view that something lies over: the element does not end up behind it. Returns False
+        if there is no such element, and then nothing happens.
+        """
+        card = self.scene().element_items.get(element_id)
+        if card is None:
+            return False
+        self.scene().end_drag()
+        self.scene().clearSelection()
+        card.setSelected(True)
+        self._bring_to_middle(card, covered)
+        return True
+
+    def bring_into_view(self, card: ElementItem, covered: QRect = QRect()) -> None:
+        """Move the view if the card is outside, or in the part that is `covered`."""
+        self.ensureVisible(self._part_to_see(card), 0, 0)
+        if self.mapFromScene(self._part_to_see(card)).boundingRect().intersects(covered):
+            self._bring_to_middle(card, covered)
+
+    def _bring_to_middle(self, card: ElementItem, covered: QRect) -> None:
+        """The middle of the view or, if the card would touch what is covered there, of the part at its right."""
+        seen, part = self.viewport().rect(), self._part_to_see(card)
+        place = self.mapFromScene(part).boundingRect()
+        place.moveCenter(seen.center())
+        aside = QPoint()
+        if place.intersects(covered):
+            aside.setX((covered.right() + seen.right()) // 2 - seen.center().x())
+        middle = part.center() - QPointF(aside) / self.transform().m11()
+        needed = QRectF(QPointF(), QSizeF(seen.size()) / self.transform().m11())
+        needed.moveCenter(middle)
+        # Else the view would stop at the edge of the scene, before the card is there
+        self.setSceneRect(self.scene().sceneRect().united(needed))
+        self.centerOn(middle)
+
+    def _part_to_see(self, card: ElementItem) -> QRectF:
+        """All of the card or, if that is higher than the view, the part with its name."""
+        part = card.sceneBoundingRect()
+        part.setHeight(min(part.height(), self.viewport().height() / self.transform().m11()))
+        return part
 
     # ── Wheel zoom ────────────────────────────────────────────────────────────
 

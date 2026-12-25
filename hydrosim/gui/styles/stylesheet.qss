@@ -776,3 +776,55 @@ RunButton:disabled {             /* the last one, as it weighs no more than thos
     border-color: @SURFACE_ACTIVE@;
     color: @TEXT_TERTIARY@;
 }
+
+/* ── Bottom line ─────────────────────────────────────────────────────────── */
+BottomLine {
+    background: @PANEL_BG@;
+    border-top: 1px solid @BORDER_SUBTLE@;
+}
+LineButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: @OK_DARK@;
+    padding: 1px 0 1px 4px;       /* Qt leaves room after the word */
+}
+LineButton[look="warning"] { color: @WARN_DARK@; }
+LineButton[look="error"] { color: @ERR_DARK@; }
+LineButton[look="zoom"] { color: @TEXT_SECONDARY@; padding: 0; }
+LineButton:hover { background: @APP_BG@; }
+LineButton:pressed { background: @SURFACE_ACTIVE@; }
+LineButton[look="good"]:pressed, LineButton[look="run"]:pressed { color: @OK_DARK_PRESSED@; }
+LineButton[look="zoom"]:hover, LineButton[look="zoom"]:pressed { color: @TEXT_PRIMARY@; }
+LineButton[look="run"] { border-color: @BORDER_STRONG@; padding: 1px 0 1px 6px; }
+LineButton:focus, LineButton[look="run"]:focus { border-color: @SEL_BLUE@; }
+LineButton:disabled { color: @TEXT_TERTIARY@; }
+
+/* ── List of problems ────────────────────────────────────────────────────── */
+ProblemList {
+    background: @PANEL_BG@;
+    border: 1px solid @BORDER_STRONG@;
+    border-radius: 6px;
+}
+ProblemRows {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+}
+QWidget#problem_head {
+    border-bottom: 1px solid @BORDER_SUBTLE@;
+}
+ProblemList QToolButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+ProblemList QToolButton:hover { background: @SURFACE_ACTIVE@; }
+ProblemList QToolButton:focus { border-color: @SEL_BLUE@; }
+
+/* ── Results window ──────────────────────────────────────────────────────── */
+OldResultsNote {
+    background: @WARN_TINT@;
+    border-bottom: 1px solid @WARN_BORDER@;
+}
+OldResultsNote QLabel { color: @WARN_TEXT@; }

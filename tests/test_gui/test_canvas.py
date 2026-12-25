@@ -330,9 +330,12 @@ def test_boxes_answer_from_the_replies(window, boxes):
 
 
 def test_a_box_without_a_reply_fails_the_test(window, boxes):
-    with pytest.raises(pytest.fail.Exception, match="Cannot Run"):
-        window._on_run()
-    assert boxes.shown == [("Cannot Run", "Add elements to the model first.")]
+    window._graph.add_element(Constant("Rain"))
+    window._after_edit()
+    with pytest.raises(pytest.fail.Exception, match="Unsaved Changes"):
+        window._on_new()
+    assert boxes.shown == [
+        ("Unsaved Changes", "You have unsaved changes.\nDo you want to save before continuing?")]
 
 
 def test_in_dialog_works_on_the_dialog_that_opens(window):

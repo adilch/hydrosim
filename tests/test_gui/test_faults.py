@@ -12,11 +12,13 @@ from hydrosim.gui import faults
 from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.test_gui.conftest import click_command, element, open_example, press, repaint, run_alone
+from tests.test_gui.conftest import (
+    click_command, element, listed, log_text, open_example, press, repaint, run_alone, run_state,
+)
 from tests.test_gui.test_files import (
     OK, YES, add, autosaves, elements_in, fail_to_replace, names, next_start,
 )
-from tests.test_gui.test_undo import HAWKESBURY, pill
+from tests.test_gui.test_undo import HAWKESBURY
 
 SAVED = ("A backup of your model was saved. If HydroSim stops working, it offers the "
          "backup at the next start.")
@@ -257,11 +259,11 @@ def test_an_error_before_the_first_timestep(window, qtbot, boxes, monkeypatch):
     """The run must not seem to go on for ever."""
     monkeypatch.setattr(ModelValidator, "get_warnings", lambda *_: 1 / 0)
     open_example(window, HAWKESBURY)
-    boxes.replies = [OK]
     press(window, qtbot, Qt.Key.Key_F5)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert boxes.shown == [("Simulation Error", "division by zero")]
-    assert pill(window) == "Error" and window._sim_thread is None and window._ribbon._run.text() == "Run"
+    assert listed(window)[-1] == ("error", "The run failed: division by zero.") and boxes.shown == []
+    assert "ERROR — Simulation Error: division by zero" in log_text(window)
+    assert run_state(window) == "The run failed" and window._sim_thread is None and window._ribbon._run.text() == "Run"
 
 
 def test_an_infinite_constant_can_be_drawn(window):

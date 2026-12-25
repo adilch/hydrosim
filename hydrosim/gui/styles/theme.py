@@ -69,6 +69,7 @@ ERR_TINT    = "#FEF2F2"
 ERR_TINT_HOVER = "#FBE0DF"
 ERR_BORDER  = "#F0C6C5"
 WARN_AMBER  = "#FB8C00"
+WARN_DARK   = "#A35200"      # letters and signs in amber, for which WARN_AMBER is too pale
 WARN_TINT   = "#FFF8E1"
 WARN_BORDER = "#FFE082"
 WARN_TEXT   = "#795500"      # on WARN_TINT

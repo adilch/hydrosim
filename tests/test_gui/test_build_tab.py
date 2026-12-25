@@ -19,7 +19,7 @@ from hydrosim.model import editing
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, click_in_menu, element, element_button, in_dialog, item,
-    move_mouse_to, open_example, place, press, state, text_field,
+    move_mouse_to, open_example, place, press, run_state, state, text_field,
 )
 from tests.test_gui.test_look import colour_of
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
@@ -301,7 +301,7 @@ def test_elements_can_be_added_during_a_run(usual, qtbot, held_run):
     assert usual._sim_thread is not None and usual._graph.element_count == count + 1
     held_run.set()
     qtbot.waitUntil(usual._act_run.isEnabled, timeout=20_000)
-    assert usual._graph.element_count == count + 1 and usual._stale_banner.isVisible()
+    assert usual._graph.element_count == count + 1 and run_state(usual) == "Results out of date"
 
 
 # ── In the smallest window ────────────────────────────────────────────────────
@@ -532,7 +532,7 @@ def test_the_view_moves_to_a_card_that_would_not_be_seen(usual):
     before = seen(usual)
     new = outline(item(usual, add_by_click(usual, "Constant").name))
     assert not before.intersects(new) and seen(usual).contains(new)
-    assert seen(usual).size() == before.size() and usual._statusbar._zoom_pct_lbl.text() == "100%"
+    assert seen(usual).size() == before.size() and usual._bottom_line._zoom.text() == "100%"
 
 
 def test_the_name_is_seen_in_a_view_that_is_lower_than_the_card(wide):
