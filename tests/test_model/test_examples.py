@@ -6,6 +6,7 @@ import pytest
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model.serialiser import ModelSerialiser
+from tests.helpers import series_of
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = {   # (element, output): (sum over the run, last value). Of several runs it is the median
@@ -37,7 +38,7 @@ def test_example_results_are_unchanged(path):
     graph, settings, _ = ModelSerialiser.load(path)
     results = SimulationRunner(graph, settings).run()
     for (name, port), (total, last) in EXAMPLES[path].items():
-        series = results.get_series_by_name(name, port)
+        series = series_of(results, name, port)
         assert series.sum() == pytest.approx(total, rel=1e-8)
         assert series[-1] == pytest.approx(last, rel=1e-6, abs=1e-9)
 

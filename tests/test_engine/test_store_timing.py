@@ -17,6 +17,7 @@ from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, Wat
 from hydrosim.model.elements.reservoir import Reservoir
 from hydrosim.model.graph     import ModelGraph
 from hydrosim.model.validator import ModelValidator
+from tests.helpers import series_of
 
 
 def _connect(g, a, ap, b, bp):
@@ -32,7 +33,7 @@ def _run(g, steps=5):
 
 
 def _series(results, name, port):
-    return [float(v) for v in results.get_series_by_name(name, port)]
+    return [float(v) for v in series_of(results, name, port)]
 
 
 def _store(kind, name, initial, cap):

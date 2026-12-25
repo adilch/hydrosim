@@ -236,7 +236,7 @@ def test_the_debug_log_of_many_runs(window, qtbot):
     assert not any("Water balance of" in line for line in lines)
 
     set_runs(window, 1)
-    window._log_dock.clear_log()
+    window._log_dock._text.clear()
     run(window, qtbot)
     assert any("Water balance of 'Lake'" in line for line in log(window))
     assert not any("The steps that follow" in line for line in log(window))

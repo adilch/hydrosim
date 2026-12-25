@@ -103,12 +103,6 @@ class FieldForm(QWidget):
         outlets = self._editors.get(self._element.OUTLETS)
         return outlets.old_rows() if outlets else None
 
-    def was_applied(self) -> None:
-        """To call if the form stays open after the element got its values."""
-        outlets = self._editors.get(self._element.OUTLETS)
-        if outlets:
-            outlets.forget_old_rows()
-
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _formula_problem(self, of_new: bool, check: Callable[[ModelGraph, str], str]) -> str:
@@ -505,10 +499,6 @@ class _TableEditor(QWidget):
     def old_rows(self) -> list[int | None]:
         """For each row the number that it had at first, or None if it was added."""
         return list(self._old_rows)
-
-    def forget_old_rows(self) -> None:
-        """The present rows are the first ones from now on."""
-        self._old_rows = list(range(len(self._rows)))
 
     def _whole(self, row: object) -> list:
         """A row with a value for every column, None where it has none."""

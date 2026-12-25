@@ -15,7 +15,6 @@ from hydrosim.model.base import (
     CircularDependencyError,
     Connection,
     ElementBase,
-    ValidationError,
 )
 
 

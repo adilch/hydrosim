@@ -11,13 +11,13 @@ from pathlib import Path
 
 from PyQt6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QAction, QColor, QFont, QIcon, QPainter, QPainterPath,
+    QAction, QColor, QFont, QPainter, QPainterPath,
     QKeySequence, QPixmap,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QDockWidget, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QMenuBar, QMessageBox, QPushButton,
-    QSizePolicy, QStatusBar, QTextEdit, QToolBar,
+    QDockWidget, QFileDialog, QHBoxLayout, QLabel,
+    QMainWindow, QMessageBox, QPushButton,
+    QSizePolicy, QTextEdit,
     QVBoxLayout, QWidget,
 )
 
@@ -34,11 +34,11 @@ from hydrosim.model.history import History
 from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles.theme import (
-    APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CAT_EXPR, CAT_RESULT,
+    BORDER_SUBTLE,
     ERR_RED, OK_GREEN, PANEL_BG, SEL_BLUE,
     TEXT_PRIMARY, TEXT_SECONDARY, TEXT_FAINT,
     FONT_UI, FONT_MONO,
-    MENUBAR_HEIGHT, TOOLBAR_HEIGHT, STATUSBAR_HEIGHT, PALETTE_WIDTH,
+    TOOLBAR_HEIGHT, STATUSBAR_HEIGHT,
     APP_MIN_WIDTH,
 )
 
@@ -413,9 +413,6 @@ class _SimLogDock(QDockWidget):
         from datetime import datetime
         ts = datetime.now().strftime("%H:%M:%S")
         self._text.append(f"[{ts}] {message}")
-
-    def clear_log(self) -> None:
-        self._text.clear()
 
 
 # ── MainWindow ────────────────────────────────────────────────────────────────
@@ -1226,13 +1223,6 @@ class MainWindow(QMainWindow):
             p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
         except OSError as exc:
             self.log(f"The preferences could not be saved: {exc}")
-
-    def _on_zoom_in(self)    -> None:
-        if hasattr(self, "_canvas"): self._canvas.zoom_in()
-    def _on_zoom_out(self)   -> None:
-        if hasattr(self, "_canvas"): self._canvas.zoom_out()
-    def _on_zoom_reset(self) -> None:
-        if hasattr(self, "_canvas"): self._canvas.zoom_reset()
 
     # ── Edits ─────────────────────────────────────────────────────────────────
 

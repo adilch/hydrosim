@@ -265,9 +265,10 @@ g, s, m = ModelSerialiser.load(out_path)
 assert not ModelValidator(g).validate_all(), "Validation errors!"
 r = SimulationRunner(g, s).run()
 assert r.is_complete
-soil = r.get_series_by_name("SoilMoisture",       "storage")
-gw   = r.get_series_by_name("ShallowGroundwater", "storage")
-over = r.get_series_by_name("SoilMoisture",       "overflow")
+ids  = {name: element_id for element_id, name in r.element_names.items()}
+soil = r.get_series(ids["SoilMoisture"],       "storage")
+gw   = r.get_series(ids["ShallowGroundwater"], "storage")
+over = r.get_series(ids["SoilMoisture"],       "overflow")
 rain_total = sum(row[1] for row in model["elements"][0]["parameters"]["data"])
 
 print()

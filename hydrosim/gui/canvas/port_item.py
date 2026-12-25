@@ -4,9 +4,9 @@ Child of ElementItem; positioned at card edge.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QBrush, QColor, QPen
-from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem, QToolTip
+from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
@@ -108,10 +108,6 @@ class PortItem(QGraphicsEllipseItem):
         super().mousePressEvent(event)
 
     # ── Geometry helpers ──────────────────────────────────────────────────────
-
-    def scene_centre(self) -> QPointF:
-        """Scene-coordinate centre of this port dot."""
-        return self.mapToScene(QPointF(0, 0))
 
     def scene_connection_point(self) -> QPointF:
         """

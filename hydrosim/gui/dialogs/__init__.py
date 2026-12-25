@@ -3,16 +3,16 @@ Base dialog class shared by all element property dialogs.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QLabel,
+    QDialog, QDoubleSpinBox, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
 )
 
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, CAT_COLOURS, DIALOG_ICON_BG, FONT_MONO, FONT_UI,
-    PANEL_BG, SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
+    CAT_COLOURS, DIALOG_ICON_BG, FONT_UI,
+    PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.base import ElementBase

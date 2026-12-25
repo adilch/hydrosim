@@ -547,11 +547,11 @@ def test_two_runs_do_not_disturb_each_other():
 
     before = copy.deepcopy([vars(lag), vars(total)])
     first, second = (
-        {name: [list(series) for series in ports.values()] for name, ports in results.items()}
-        for results in (SimulationRunner(graph, run_settings(4)).run().get_all_series() for _ in "12")
+        [list(results.get_series(element.id, editing.main_output(element))) for element in (x, lag, total)]
+        for results in (SimulationRunner(graph, run_settings(4)).run() for _ in "12")
     )
     assert first == second
-    assert first["L"] == [[5, 5, 1, 2]] and first["T"] == [[5, 10, 11, 13]]
+    assert first[1:] == [[5, 5, 1, 2], [5, 10, 11, 13]]
     assert [vars(lag), vars(total)] == before     # nothing of a run stays on the element
 
 

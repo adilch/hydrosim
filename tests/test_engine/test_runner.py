@@ -14,6 +14,7 @@ from hydrosim.model.elements import (
     Constant, TimeSeries, WaterStore, Expression, Lag, LookupTable, Routing, RunningTotal, Schedule,
     TimeHistoryResult)
 from hydrosim.model.base import InterpolationType, TimeSeriesType
+from tests.helpers import series_of
 
 
 def _conn(a, ap, b, bp):
@@ -45,7 +46,7 @@ def test_simple_run_final_storage():
     g, c, ws, th = _simple_graph(inflow=5.0, initial=100.0)
     results = SimulationRunner(g, _settings(end=10)).run()
 
-    series = results.get_series_by_name("Store", "storage")
+    series = series_of(results, "Store", "storage")
     assert results.is_complete
     assert series[-1] == pytest.approx(150.0, abs=1e-9)
     assert len(series) == 10
@@ -54,7 +55,7 @@ def test_simple_run_final_storage():
 def test_storage_grows_monotonically():
     g, *_ = _simple_graph(inflow=3.0, initial=50.0)
     results = SimulationRunner(g, _settings(end=5)).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     for i in range(1, len(series)):
         assert series[i] >= series[i - 1]
 
@@ -62,14 +63,14 @@ def test_storage_grows_monotonically():
 def test_zero_inflow_storage_unchanged():
     g, c, ws, th = _simple_graph(inflow=0.0, initial=80.0)
     results = SimulationRunner(g, _settings(end=10)).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     assert np.allclose(series, 80.0)
 
 
 def test_results_shape():
     g, *_ = _simple_graph()
     results = SimulationRunner(g, _settings(end=365)).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     assert len(series) == 365
     assert len(results.timesteps) == 365
 
@@ -91,7 +92,7 @@ def test_simulation_with_expression():
     g.add_connection(_conn(ws, "storage", th, "series_1"))
 
     results = SimulationRunner(g, _settings(end=5)).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     assert series[-1] == pytest.approx(15.0, abs=1e-6)
 
 
@@ -105,7 +106,7 @@ def test_expression_with_t_variable():
     g.add_connection(_conn(ex, "value", th, "series_1"))
 
     results = SimulationRunner(g, _settings(end=5)).run()
-    series  = results.get_series_by_name("TimeVal", "value")
+    series  = series_of(results, "TimeVal", "value")
     # t=0,1,2,3,4 → values 0,2,4,6,8
     expected = [0.0, 2.0, 4.0, 6.0, 8.0]
     assert np.allclose(series, expected)
@@ -128,7 +129,7 @@ def test_simulation_with_timeseries():
     g.add_connection(_conn(ws, "storage", th, "series_1"))
 
     results = SimulationRunner(g, _settings(end=5)).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     # Steps 0..4: inflow = 0,1,2,3,4 → storage = 0,1,3,6,10
     assert series[-1] == pytest.approx(10.0, abs=1e-6)
 
@@ -148,7 +149,7 @@ def test_overflow_tracked_in_results():
     g.add_connection(_conn(ws, "overflow", th, "series_2"))
 
     results = SimulationRunner(g, _settings(end=5)).run()
-    overflow = results.get_series_by_name("Store", "overflow")
+    overflow = series_of(results, "Store", "overflow")
     assert overflow.sum() > 0
 
 
@@ -174,9 +175,9 @@ def test_water_balance_closes_over_365_days():
     g.add_connection(_conn(ws, "deficit",  th, "series_3"))
 
     results = SimulationRunner(g, _settings(end=365)).run()
-    storage  = results.get_series_by_name("Store",   "storage")
-    overflow = results.get_series_by_name("Store",   "overflow")
-    deficit  = results.get_series_by_name("Store",   "deficit")
+    storage  = series_of(results, "Store",   "storage")
+    overflow = series_of(results, "Store",   "overflow")
+    deficit  = series_of(results, "Store",   "deficit")
     rain     = [row[1] for row in data[:365]]
 
     delta_s   = storage[-1] - 80.0
@@ -194,8 +195,8 @@ def test_multiple_series_tracked():
     g.add_connection(_conn(ws, "overflow", th, "series_2"))
 
     results = SimulationRunner(g, _settings(end=5)).run()
-    storage  = results.get_series_by_name("Store", "storage")
-    overflow = results.get_series_by_name("Store", "overflow")
+    storage  = series_of(results, "Store", "storage")
+    overflow = series_of(results, "Store", "overflow")
     assert len(storage)  == 5
     assert len(overflow) == 5
 
@@ -278,14 +279,6 @@ def test_results_export_dataframe():
     assert len(storage_col) == 1
 
 
-def test_results_get_all_series():
-    g, *_ = _simple_graph()
-    results = SimulationRunner(g, _settings(end=5)).run()
-    all_s   = results.get_all_series()
-    assert "Store" in all_s
-    assert "storage" in all_s["Store"]
-
-
 def test_get_series_not_tracked_raises():
     g, c, ws, th = _simple_graph()
     results = SimulationRunner(g, _settings(end=5)).run()
@@ -300,7 +293,7 @@ def test_hourly_timestep():
     g, c, ws, th = _simple_graph(inflow=24.0, initial=0.0, upper=10000.0)
     s = SimulationSettings(0.0, 1.0, 1.0/24, "elapsed", None)
     results = SimulationRunner(g, s).run()
-    series  = results.get_series_by_name("Store", "storage")
+    series  = series_of(results, "Store", "storage")
     assert len(series) == 24
     # 24 steps × 24 mm/day × (1/24) day/step = 24 mm total
     assert series[-1] == pytest.approx(24.0, abs=1e-6)

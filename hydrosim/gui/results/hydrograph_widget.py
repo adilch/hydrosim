@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import matplotlib as mpl
-import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
@@ -268,10 +267,7 @@ class PlotCanvas(QWidget):
     """
     Matplotlib FigureCanvas + MATLAB-style NavigationToolbar2QT.
     Supports dual Y-axis (left + right).
-    Emits xlim_changed when the user pans/zooms.
     """
-
-    xlim_changed = pyqtSignal(float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -296,8 +292,6 @@ class PlotCanvas(QWidget):
         lay.setSpacing(0)
         lay.addWidget(self.toolbar)
         lay.addWidget(self.canvas, stretch=1)
-
-        pass  # no xlim signal needed — table always shows full range
 
     def redraw(
         self,
@@ -439,12 +433,6 @@ class PlotCanvas(QWidget):
         self._auto_y = (None, None)
         self.set_y_range(None, None)
         self.ax2.autoscale(axis="y")
-
-    def get_xlim(self) -> tuple[float, float]:
-        return self.ax1.get_xlim()
-
-    # xlim_changed kept as a no-op signal for backward compat
-    xlim_changed = pyqtSignal(float, float)
 
 
 # ── Virtual table model ───────────────────────────────────────────────────────
@@ -1219,13 +1207,7 @@ class ResultsDashboard(QMainWindow):
             canvas.get_default_filename = lambda: f"{self._file_names()[tab]}.{canvas.get_default_filetype()}"
             self._select_tab(eid)
 
-        # Update window title with model name
         n_tabs = len(self._tabs)
-        graph_name = getattr(graph, '_model_name', None)
-        if graph_name is None:
-            # Extract from first element name as a proxy
-            names = [el.name for el in graph.elements.values()]
-            graph_name = None
         suffix = f"  ({n_tabs} result{'s' if n_tabs != 1 else ''})"
         self.setWindowTitle(f"Results{suffix}")
         self._update_status(results_store)

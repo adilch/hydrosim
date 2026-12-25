@@ -150,24 +150,6 @@ class WaterStore(ElementBase):
         # The outflow is what was asked for, so the deficit makes up for a part of it
         return "storage", {"inflow": 1, "outflow": -1, "overflow": -1, "deficit": 1}
 
-    def get_water_balance_error(
-        self,
-        s_prev:          float,
-        s_new:           float,
-        inflow:          float,
-        outflow:         float,
-        overflow:        float,
-        deficit:         float,
-        dt:              float,
-    ) -> float:
-        """
-        Returns |ΔS - (inflow - outflow - overflow + deficit) * dt|.
-        Should be ~0.0 for correct integration. Used by the runner for diagnostics.
-        """
-        delta_s   = s_new - s_prev
-        net_flux  = (inflow - outflow - overflow + deficit) * dt
-        return abs(delta_s - net_flux)
-
     def to_dict(self) -> dict:
         return {
             "id":          self.id,

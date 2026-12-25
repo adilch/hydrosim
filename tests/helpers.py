@@ -1,6 +1,9 @@
 """Shared by the tests of the elements: runs of small models with the real runner."""
 from datetime import date
 
+import numpy as np
+
+from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model.base import Connection, ElementBase, RunInfo, SimState, SimulationSettings
 from hydrosim.model.elements import TimeHistoryResult, TimeSeries
@@ -10,6 +13,12 @@ from hydrosim.model.graph import ModelGraph
 def run_settings(steps: int, dt: float = 1.0, start_date: date | None = None) -> SimulationSettings:
     mode = "calendar" if start_date else "elapsed"
     return SimulationSettings(0.0, steps * dt, dt, mode, start_date)
+
+
+def series_of(results: ResultsStore, name: str, port: str) -> np.ndarray:
+    """What was recorded of the element with this name."""
+    (element_id,) = [id_ for id_, its_name in results.element_names.items() if its_name == name]
+    return results.get_series(element_id, port)
 
 
 def run_graph(

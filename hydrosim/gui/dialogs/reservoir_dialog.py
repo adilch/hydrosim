@@ -8,13 +8,13 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
-    QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.number_table import import_csv, read_table
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
+    BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir, VOLUME_UNITS, FLOW_UNITS

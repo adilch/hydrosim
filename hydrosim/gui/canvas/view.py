@@ -82,7 +82,6 @@ class HydroView(QGraphicsView):
         items = [i for i in self.scene().items() if i.isVisible()]
         if not items:
             return
-        from PyQt6.QtCore import QRectF
         br = items[0].sceneBoundingRect()
         for item in items[1:]:
             br = br.united(item.sceneBoundingRect())

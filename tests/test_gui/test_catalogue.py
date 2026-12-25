@@ -1142,19 +1142,24 @@ def test_the_form_says_which_row_was_which(qtbot):
     weir.set_parameters({"outlets": [["Town", 0.1], ["Farm", 0.1], ["Mill", 0.1]]})
     for new in (weir, x):
         editing.add(graph, new)
-    form = FieldForm(weir)
-    qtbot.addWidget(form)
-    outlets = form._editors["outlets"]
+    form = outlets = None
+
+    def open_form():
+        nonlocal form, outlets
+        form = FieldForm(weir)
+        qtbot.addWidget(form)
+        outlets = form._editors["outlets"]
 
     def apply():
         removed = editing.set_parameters(graph, weir.id, form.values(), form.outlet_rows())
-        form.was_applied()
+        open_form()
         return removed
 
     def remove(row):
         outlets.findChild(QTableWidget).setCurrentCell(row, 0)
         qtbot.mouseClick(button(outlets, "Remove row"), LEFT)
 
+    open_form()
     assert form.outlet_rows() == [0, 1, 2]
     remove(0)
     qtbot.mouseClick(button(outlets, "Add row"), LEFT)
@@ -1176,7 +1181,6 @@ def test_the_form_says_which_row_was_which(qtbot):
 
 def test_a_form_without_outlets_has_no_rows_to_tell(qtbot, form):
     assert form.outlet_rows() is None
-    form.was_applied()
     assert form.values() == Sample("S").parameters()
 
 

@@ -9,9 +9,9 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, number_text
+from hydrosim.gui.dialogs import BaseElementDialog, number_text
 from hydrosim.gui.dialogs.number_table import import_csv, read_table
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.gui.styles.theme import FONT_MONO
 from hydrosim.model import editing
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements.timeseries import TimeSeries

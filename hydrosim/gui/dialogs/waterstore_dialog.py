@@ -4,12 +4,12 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QBrush, QPen
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel,
+    QCheckBox, QHBoxLayout,
     QLineEdit, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, NumberBox
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox
+from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.elements.waterstore import WaterStore
 

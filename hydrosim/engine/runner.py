@@ -11,7 +11,6 @@ import time
 from dataclasses import replace
 from typing import Callable
 
-import numpy as np
 
 from hydrosim.model.base import (
     RunFailed,

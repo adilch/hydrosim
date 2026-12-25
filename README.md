@@ -74,13 +74,19 @@ The guide has [a walk through an example](docs/elements.md#a-walk-through-water-
 
 ## Changes in Results
 
-Models with stores can give slightly different results than with earlier versions. Every element now reads the stored amount of a store as it stood at the start of the timestep, whatever the order in which the elements are calculated. Before, it could depend on that order whether this was the amount before or after the step. In the Hawkesbury example, the last storage of `ShallowGroundwater` changes from 64.15 to 63.24.
+Some models give different results than with earlier versions. If you compare with an earlier report, these are the reasons:
+
+- **Stored amounts.** Every element now reads the stored amount of a store as it stood at the start of the timestep, whatever the order in which the elements are calculated. Before, it could depend on that order whether this was the amount before or after the step. In the Hawkesbury example, the last storage of `ShallowGroundwater` changes from 64.15 to 63.24.
+- **Overflow and deficit.** They can now reach the next element in the same timestep. Before, they came one step late, so single steps can differ a lot.
+- **Rounded times.** A timestep, start or end typed as 0.0417, 0.0208 or 0.3333 is now exactly 1/24, 1/48 or 1/3 of a day, and so are such times in a table that is read step by step. Totals mostly change by less than 1%.
+- **`t` in a formula** is now a plain number, so `(t >= 1) + (t >= 2)` counts to 2. Before, it stopped at 1.
+- **Wrong number of values.** A formula such as `round(Rain, 1, 2)` has to be corrected before the model runs. Before, it gave 0 in every step.
 
 ---
 
 ## Architecture
 
-Three strictly separated layers — the model and engine have **zero PyQt6 dependencies**:
+Three layers. The model and the engine have **zero PyQt6 dependencies**:
 
 ```
 GUI (PyQt6)          — canvas, dialogs, palette, result viewer
@@ -89,6 +95,8 @@ Model (pure Python)  — elements, graph, validator, serialiser
    │
 Engine (pure Python) — runner, solver, expression parser, results store
 ```
+
+The layers are not strictly separated in one place: seven files of `hydrosim/model` use the expression parser of the engine, to read and check formulas.
 
 ---
 

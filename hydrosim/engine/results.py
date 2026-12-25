@@ -153,27 +153,6 @@ class ResultsStore:
             )
         return self._arrays[key]
 
-    def get_series_by_name(self, element_name: str, port_name: str) -> np.ndarray:
-        """Lookup by human-readable element name instead of UUID."""
-        element_id = next(
-            (eid for eid, name in self.element_names.items() if name == element_name),
-            None,
-        )
-        if element_id is None:
-            raise KeyError(f"No element named {element_name!r} in results")
-        return self.get_series(element_id, port_name)
-
-    def get_all_series(self) -> dict[str, dict[str, np.ndarray]]:
-        """
-        Return all tracked series as a nested dict:
-        {element_name: {port_name: np.ndarray}}
-        """
-        result: dict[str, dict[str, np.ndarray]] = {}
-        for element_id, port_name in self._arrays:
-            name = self.element_names.get(element_id, element_id)
-            result.setdefault(name, {})[port_name] = self.get_series(element_id, port_name)
-        return result
-
     def get_completed_timesteps(self) -> np.ndarray:
         """Return only the timesteps that were actually completed (handles early stop)."""
         return self.timesteps[: self.completed_steps]

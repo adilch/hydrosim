@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, NumberBox
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
+from hydrosim.gui.styles.theme import FONT_MONO
 from hydrosim.model import editing
 from hydrosim.model.elements.constant import Constant
 

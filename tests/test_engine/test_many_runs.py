@@ -22,6 +22,7 @@ from hydrosim.model.elements import (
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
+from tests.helpers import series_of
 from tests.test_engine.test_water_balance import Tank
 from tests.test_model.test_examples import EXAMPLES
 
@@ -115,7 +116,7 @@ def test_without_random_elements_one_run_is_made(caplog):
     results = run(graph, settings)
     assert results.runs == 1
     for (name, port), (total, last) in EXAMPLES[path].items():
-        series = results.get_series_by_name(name, port)
+        series = series_of(results, name, port)
         assert series.sum() == pytest.approx(total, rel=1e-8) and series[-1] == pytest.approx(last, rel=1e-6)
     assert [line for line in caplog.messages if "run once" in line] == [
         "The model is run once and not 100 times, since every run would be the same: "

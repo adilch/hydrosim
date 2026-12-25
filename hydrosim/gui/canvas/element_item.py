@@ -24,7 +24,7 @@ from hydrosim.gui.styles.theme import (
     CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
     CAT_COLOURS,
     FONT_MONO, FONT_UI,
-    PORT_DIAMETER, PORT_ROW_HEIGHT, PORT_OFFSET_X,
+    PORT_DIAMETER, PORT_ROW_HEIGHT,
     SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
@@ -88,8 +88,6 @@ class ElementItem(QGraphicsItem):
         self._drawn_ports: list[tuple] = []
         self._height      = self._card_height()
         self._has_results = False
-        self._has_error   = False
-        self._error_msg   = ""
 
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
@@ -214,8 +212,6 @@ class ElementItem(QGraphicsItem):
 
         if self.isSelected():
             pen = QPen(QColor(SEL_BLUE), 2.5)
-        elif self._has_error:
-            pen = QPen(QColor("#E53935"), 2.0)
         else:
             pen = QPen(QColor(BORDER_FIELD), 1.0)
         painter.strokePath(path, pen)
@@ -405,15 +401,6 @@ class ElementItem(QGraphicsItem):
             painter.setBrush(QBrush(QColor("#43A047")))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(r.right() - 12, r.top() + 12), 5, 5)
-        # Warning triangle on error
-        if self._has_error:
-            painter.setPen(QColor("#E53935"))
-            painter.setFont(QFont(FONT_UI, 9))
-            painter.drawText(
-                QRectF(r.right() - 20, r.top() + 4, 16, 16),
-                Qt.AlignmentFlag.AlignCenter,
-                "⚠",
-            )
 
     # ── State setters ─────────────────────────────────────────────────────────
 
@@ -439,11 +426,6 @@ class ElementItem(QGraphicsItem):
 
     def set_has_results(self, v: bool) -> None:
         self._has_results = v
-        self.update()
-
-    def set_error(self, v: bool, msg: str = "") -> None:
-        self._has_error = v
-        self._error_msg = msg
         self.update()
 
     def refresh(self) -> None:

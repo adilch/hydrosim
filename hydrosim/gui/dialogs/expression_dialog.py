@@ -10,8 +10,7 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import BaseElementDialog
 from hydrosim.gui.dialogs.formula_text import FormulaWords
 from hydrosim.gui.styles.theme import (
-    FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
-    CAT_COLOURS,
+    FONT_MONO, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression

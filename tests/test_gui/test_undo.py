@@ -16,6 +16,7 @@ from hydrosim.model import editing
 from hydrosim.model.base import PortType, SimulationSettings
 from hydrosim.model.elements import Constant, TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
+from tests.helpers import series_of
 from tests.test_gui.conftest import (
     LEFT, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
     open_example, place, press, repaint, run_alone, state,
@@ -635,7 +636,7 @@ def assert_pinned(results_store):
     """The results of the unchanged Hawkesbury example."""
     pinned = next(values for path, values in EXAMPLES.items() if path.stem == HAWKESBURY)
     for (name, port), (total, last) in pinned.items():
-        series = results_store.get_series_by_name(name, port)
+        series = series_of(results_store, name, port)
         assert series.sum() == pytest.approx(total, rel=1e-8)
         assert series[-1] == pytest.approx(last, rel=1e-6, abs=1e-9)
 

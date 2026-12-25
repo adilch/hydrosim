@@ -5,7 +5,7 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen
+from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
