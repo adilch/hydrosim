@@ -140,6 +140,19 @@ def test_the_bar_promises_no_runs_that_are_not_made(window, qtbot):
     assert bar(window) == "Δt = 1 day · 365 steps · 100 runs"
 
 
+def test_a_run_with_one_step(window, qtbot):
+    """It is "1 step", wherever its length is told."""
+    start(window, runs=1, steps=1)
+    assert bar(window) == "Δt = 1 day · 1 step"
+    run(window, qtbot)
+    assert pill(window).startswith("Complete — 1 step in ")
+    window._toolbar._btn_results.click()
+    assert "•  1 step  •" in window._result_mgr._dashboard._status.currentMessage()
+    assert any("1 step " in line for line in log(window)) and not any("1 steps" in line for line in log(window))
+    set_runs(window, 100)
+    assert bar(window) == "Δt = 1 day · 1 step · 100 runs"
+
+
 def test_an_autosave_and_a_file_keep_both_numbers(window, home, boxes, qtbot):
     start(window)
     set_runs(window, 250, seed=99)
@@ -193,7 +206,7 @@ def test_the_log_of_many_runs(window, qtbot):
     (overflow,) = [line for line in lines if "overflowed" in line]
     (failed,)   = [line for line in lines if "could not be worked out" in line]
     assert overflow.startswith("  ⚠  'Lake' overflowed in ") and overflow.endswith(" of 40 runs")
-    assert failed.startswith("  ⚠  Expression 'Loss' could not be worked out in 40 of 40 runs, and was 0 then: ")
+    assert failed.startswith("  ⚠  Expression 'Loss' could not be worked out in 40 of 40 runs, and was 0 in those steps: ")
     assert not any("DEBUG" in line or "balance" in line for line in lines)
 
 
@@ -268,8 +281,8 @@ def test_stop_keeps_the_results_before(window, qtbot, changed):
 def test_stop_while_the_ranges_are_worked_out(window, qtbot, monkeypatch):
     """That can take seconds, and the window can be used meanwhile."""
     monkeypatch.setattr(results_module, "_AT_ONCE", 1)
-    percentile = np.percentile
-    monkeypatch.setattr(np, "percentile", lambda *args, **kw: (time.sleep(0.05), percentile(*args, **kw))[1])
+    of_a_part = results_module.median_and_range
+    monkeypatch.setattr(results_module, "median_and_range", lambda rows: (time.sleep(0.05), of_a_part(rows))[1])
     start(window, runs=2, steps=1000)     # 2 charts of 1000 steps, each step by itself: 100 seconds
     press(window, qtbot, Qt.Key.Key_F5)
     qtbot.waitUntil(lambda: window._toolbar._progress_pct == 1.0, timeout=20_000)
@@ -293,6 +306,22 @@ def test_an_error_keeps_the_results_before(window, qtbot, boxes, monkeypatch):
     assert boxes.shown == [("Simulation Error", "division by zero")]
     assert results(window) == "current" and window._results_store is before
     window._result_mgr._dashboard._tabs["Lake_chart"]._draw()
+
+
+def test_an_error_says_in_which_run_it_came_up(window, qtbot, boxes, monkeypatch):
+    begin = RandomValue.initialise
+
+    def fail(element, state):
+        if state.run.run == 36:
+            raise ValueError("out of rain")
+        begin(element, state)
+
+    monkeypatch.setattr(RandomValue, "initialise", fail)
+    start(window, runs=100)
+    boxes.replies = [OK]
+    run(window, qtbot)
+    assert boxes.shown == [("Simulation Error", "In run 37 of 100: out of rain")]
+    assert "ERROR: In run 37 of 100: out of rain" in log(window)
 
 
 def test_too_many_values_are_refused_before_the_start(window, qtbot, boxes):
@@ -456,6 +485,50 @@ def test_export_of_many_runs(window, qtbot, tmp_path, monkeypatch):
                     "Rain.value", "Rain.value_p5", "Rain.value_p95"]
     low, high = window._results_store.get_band("lake", "storage")
     assert [row[2:4] for row in rows] == [[f"{a:.6f}", f"{b:.6f}"] for a, b in zip(low, high)]
+
+
+def export_all(window, monkeypatch, folder):
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(folder))
+    window._result_mgr._dashboard._export_all_csv()
+
+
+def test_export_of_all_charts(window, qtbot, boxes, tmp_path, monkeypatch):
+    start(window)
+    run(window, qtbot)
+    boxes.replies = [OK]
+    export_all(window, monkeypatch, tmp_path)
+    assert boxes.shown == [("Export Complete", f"Exported 2 file(s) to:\n{tmp_path}")]
+    assert {path.name for path in tmp_path.glob("*.csv")} == {"Lake_chart.csv", "Rain_chart.csv"}
+
+
+def test_export_names_the_files_that_could_not_be_written(window, qtbot, boxes, tmp_path, monkeypatch):
+    """In one message, however many there are."""
+    start(window)
+    run(window, qtbot)
+    (tmp_path / "Rain_chart.csv").mkdir()       # as good as a file that is open in a spreadsheet
+    boxes.replies = [OK, OK]
+    export_all(window, monkeypatch, tmp_path)
+    assert boxes.shown.pop() == ("Export Incomplete", (
+        f"1 of 2 files were written to:\n{tmp_path}\n\nNot written:\nRain_chart.csv: Permission denied"))
+    assert (tmp_path / "Lake_chart.csv").is_file()
+
+    (tmp_path / "Lake_chart.csv").unlink()
+    (tmp_path / "Lake_chart.csv").mkdir()
+    export_all(window, monkeypatch, tmp_path)
+    ((_, text),) = boxes.shown
+    assert text.startswith("0 of 2 files were written to:")
+    assert text.endswith("Lake_chart.csv: Permission denied\nRain_chart.csv: Permission denied")
+
+
+def test_charts_with_the_same_title_are_one_file(window, qtbot, boxes, tmp_path, monkeypatch):
+    start(window)
+    for name in ("Lake_chart", "Rain_chart"):
+        element(window, name).title = "Water"
+    window._after_edit()
+    run(window, qtbot)
+    boxes.replies = [OK]
+    export_all(window, monkeypatch, tmp_path)
+    assert boxes.shown == [("Export Complete", f"Exported 1 file(s) to:\n{tmp_path}")]
 
 
 def test_what_a_card_shows_after_many_runs(window, qtbot):

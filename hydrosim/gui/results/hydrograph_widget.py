@@ -28,7 +28,7 @@ from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThread, QTimer, 
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
-    QHeaderView, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QHeaderView, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
     QTabWidget, QTableView,
     QVBoxLayout, QWidget,
@@ -1001,10 +1001,14 @@ class ResultTab(QWidget):
         self._results_store = None
         self.deleteLater()
 
+    def write_csv(self, filepath: str) -> None:
+        """Raises an error if that fails."""
+        df = self._results_store.export_dataframe()
+        df.to_csv(filepath, index=False, float_format="%.6f")
+
     def export_csv(self, filepath: str) -> None:
         try:
-            df = self._results_store.export_dataframe()
-            df.to_csv(filepath, index=False, float_format="%.6f")
+            self.write_csv(filepath)
         except Exception as exc:
             QMessageBox.warning(self, "Export Error", str(exc))
 
@@ -1175,7 +1179,10 @@ class ResultsDashboard(QMainWindow):
         later one takes its place.
         """
         self._waiting = action
-        if self.open_dialogs():
+        # One that was just answered is hidden, and is there until exec() returns. The others
+        # that Matplotlib makes stay hidden, but nothing waits for their answer.
+        with_an_answer = (QMessageBox, QFileDialog, QColorDialog, QInputDialog)
+        if self.open_dialogs() or self.findChildren(with_an_answer):
             self._free_timer.start()
         elif not self._free_timer.isActive():
             self._go_on()
@@ -1234,7 +1241,7 @@ class ResultsDashboard(QMainWindow):
                   if len(results_store.timesteps) > 1 else 1.0
             ms  = results_store.run_duration_s * 1000
             tab_n = self._tab_widget.count()
-            amount = (f"{n:,} steps" if results_store.runs == 1
+            amount = (f"{n:,} step{'' if n == 1 else 's'}" if results_store.runs == 1
                       else f"{runs_text(results_store.runs, n)}, of which the median is shown")
             self._status.showMessage(
                 f"  Tab {self._tab_widget.currentIndex()+1} of {tab_n}  "
@@ -1262,11 +1269,20 @@ class ResultsDashboard(QMainWindow):
         dir_path = QFileDialog.getExistingDirectory(self, "Choose export folder")
         if not dir_path:
             return
-        for tab in self._tabs.values():
-            path = str(Path(dir_path) / f"{tab.title}.csv")
-            tab.export_csv(path)
-        QMessageBox.information(self, "Export Complete",
-                                f"Exported {len(self._tabs)} file(s) to:\n{dir_path}")
+        files   = {f"{tab.title}.csv": tab for tab in self._tabs.values()}
+        failed  = []
+        for name, tab in files.items():
+            try:
+                tab.write_csv(str(Path(dir_path) / name))
+            except Exception as exc:
+                failed.append(f"{name}: {getattr(exc, 'strerror', None) or exc}")
+        if failed:
+            QMessageBox.warning(self, "Export Incomplete", "\n".join((
+                f"{len(files) - len(failed)} of {len(files)} files were written to:",
+                dir_path, "", "Not written:", *failed)))
+        else:
+            QMessageBox.information(self, "Export Complete",
+                                    f"Exported {len(files)} file(s) to:\n{dir_path}")
 
     def _zoom_fit_all(self) -> None:
         tab = self._current_tab()

@@ -11,7 +11,7 @@ import sys
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from hydrosim.model.base import SimulationSettings, SimulationAborted
-from hydrosim.model.fields import runs_text, step_text
+from hydrosim.model.fields import runs_text, step_text, steps_text
 
 
 # For how long at most the window waits for its turn while a run calculates, in seconds. Python's
@@ -62,7 +62,7 @@ class SimulationThread(QThread):
     def _amount(self) -> str:
         """How much is calculated: "365 steps", or "100 runs of 365 steps"."""
         steps = self._settings.n_steps
-        return f"{steps} steps" if self._runs == 1 else runs_text(self._runs, steps)
+        return steps_text(steps) if self._runs == 1 else runs_text(self._runs, steps)
 
     def _emit_step_snapshot(self, state, execution_order, step_idx: int) -> None:
         """Emit a formatted snapshot of all element outputs at this timestep."""
@@ -164,7 +164,7 @@ class SimulationThread(QThread):
                 self._dbg(f"  This does not add up: {abs(balance.error):.3g} {units} {what}")
             overflow, n = balance.steps.get("overflow", 0), results.completed_steps
             if overflow:
-                self._dbg(f"  Overflow in {overflow} of {n} steps ({100 * overflow / n:.1f}%)")
+                self._dbg(f"  Overflow in {overflow} of {steps_text(n)} ({100 * overflow / n:.1f}%)")
 
     # ── Main run ──────────────────────────────────────────────────────────────
 

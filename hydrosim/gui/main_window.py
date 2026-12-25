@@ -27,7 +27,7 @@ from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import runs_text, step_text
+from hydrosim.model.fields import runs_text, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.validator import ModelValidator
@@ -43,8 +43,9 @@ from hydrosim.gui.styles.theme import (
 
 # What the banner can say about the results that are shown
 _OUT_OF_DATE   = "⚠  Model changed since last run — results may be out of date."
-_NEW_ONES_WAIT = ("New results are ready. They are shown when you close the open dialog of the "
-                  "results window.")
+# They wait for the dialogs of the results window. If one of the main window is opened just when
+# the last of these is closed, they wait for that one as well
+_NEW_ONES_WAIT = "New results are ready. They are shown when you close the open dialog."
 
 
 # ── Water-drop logo painter ───────────────────────────────────────────────────
@@ -248,7 +249,8 @@ class _Toolbar(QWidget):
         self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
 
     def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
-        amount = f"{n_steps} steps" if runs == 1 else f"{n_steps:,} steps · {runs:,} runs"
+        amount = (steps_text(n_steps) if runs == 1
+                  else f"{n_steps:,} step{'' if n_steps == 1 else 's'} · {runs:,} runs")
         self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
 
     def resizeEvent(self, event) -> None:
@@ -1041,7 +1043,7 @@ class MainWindow(QMainWindow):
                 f"{max(1, settings.n_steps // self._debug_interval)} step interval)"
             )
         runs   = validator.number_of_runs(settings)
-        amount = f"{settings.n_steps} steps" if runs == 1 else runs_text(runs, settings.n_steps)
+        amount = steps_text(settings.n_steps) if runs == 1 else runs_text(runs, settings.n_steps)
         self.log(f"Run: {amount}, Δt = {step_text(settings.dt)}")
 
         self._run_count += 1
@@ -1346,7 +1348,7 @@ class MainWindow(QMainWindow):
             results_store.runs, results_store.completed_steps, results_store.run_duration_s)
         if runs == 1:
             elapsed_str = f"{elapsed_s*1000:.0f}ms" if elapsed_s < 1 else f"{elapsed_s:.2f}s"
-            self._run_summary = f"Complete — {steps} steps in {elapsed_str}"
+            self._run_summary = f"Complete — {steps_text(steps)} in {elapsed_str}"
         else:
             elapsed_str = f"{elapsed_s*1000:.0f} ms" if elapsed_s < 1 else f"{elapsed_s:.1f} s"
             self._run_summary = f"Complete — {runs_text(runs, steps)} in {elapsed_str}"

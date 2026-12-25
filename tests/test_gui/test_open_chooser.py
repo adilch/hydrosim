@@ -25,8 +25,7 @@ from tests.test_gui.conftest import element, in_dialog
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, shown_series, start
 from tests.test_gui.test_undo import pill, results, starred
 
-READY = ("New results are ready. They are shown when you close the open dialog of the "
-         "results window.")
+READY = "New results are ready. They are shown when you close the open dialog."
 
 # The real ones, because the fixture `boxes` puts others in their place
 REAL = [(owner, name, getattr(owner, name)) for owner, name in (
@@ -222,6 +221,25 @@ def test_new_results_wait_until_it_is_closed(window, qtbot, second_run, way):
     while_open(qtbot, lambda: open_it(dashboard), kind, act)
     assert_shown(window, qtbot, old)
     assert window._result_mgr._dashboard is dashboard and dashboard.isVisible()
+
+
+@pytest.mark.parametrize("way", [
+    "file for the table", "folder for all tables", "error of an export", "colour of a line",
+    "file for the picture", "error of a picture", "choice of an axis"])
+def test_the_run_ends_just_after_the_answer(window, qtbot, second_run, way):
+    """The dialog is closed then, but what opened it has yet to go on with the tab."""
+    kind, open_it = WAYS[way]
+    dashboard, old, before = window._result_mgr._dashboard, window._results_store, seen(window)
+
+    def act(dialog):
+        dialog.close()
+        second_run()
+        assert_waiting(window, old, before)
+        qtbot.wait(250)
+        assert_waiting(window, old, before)
+
+    while_open(qtbot, lambda: open_it(dashboard), kind, act)
+    assert_shown(window, qtbot, old)
 
 
 def test_results_do_not_wait_for_a_tooltip(window, qtbot, second_run):
@@ -502,8 +520,8 @@ def test_another_model_meanwhile(window, qtbot, second_run, tmp_path, change, wa
 
 
 @pytest.mark.parametrize("ended", [True, False])
-def test_another_model_in_the_middle_of_an_export(window, qtbot, second_run, monkeypatch, tmp_path, ended):
-    """After its first message the export goes on with the next chart, which is still there."""
+def test_another_model_at_the_end_of_an_export(window, qtbot, second_run, monkeypatch, tmp_path, ended):
+    """Its message is closed too, and there is none for each file that could not be written."""
     dashboard, shown = window._result_mgr._dashboard, []
     window._saved_state = window._history.current
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path / "gone"))
@@ -524,7 +542,7 @@ def test_another_model_in_the_middle_of_an_export(window, qtbot, second_run, mon
     timer.start(150)
     dashboard._export_all_csv()
     timer.stop()
-    assert shown == ["Export Error", "Export Error", "Export Complete"]
+    assert shown == ["Export Incomplete"]
     del dashboard
     qtbot.waitUntil(lambda: not window.findChildren(ResultsDashboard), timeout=2000)
     assert results(window) == "none" and window._result_mgr._dashboard is None
@@ -639,3 +657,17 @@ def test_a_run_does_not_wait_for_the_main_window(window, qtbot, second_run, tmp_
         assert window._sim_settings.n_steps == 50 and results(window) == "out of date"
     else:
         assert path.exists() and not starred(window)
+
+
+def test_a_dialog_of_the_main_window_just_after_the_last_one(window, qtbot, second_run):
+    """The results that waited then wait for this one too, and what the window says is still true."""
+    dashboard, old, before = window._result_mgr._dashboard, window._results_store, seen(window)
+    while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", lambda options: second_run())
+    assert_waiting(window, old, before)
+
+    def act(dialog):
+        qtbot.wait(250)
+        assert_waiting(window, old, before)
+
+    in_dialog(window._act_sim_settings.trigger, act)
+    assert_shown(window, qtbot, old)

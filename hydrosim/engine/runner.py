@@ -14,13 +14,14 @@ from typing import Callable
 import numpy as np
 
 from hydrosim.model.base import (
+    RunFailed,
     RunInfo,
     SimState,
     SimulationAborted,
     SimulationError,
     SimulationSettings,
 )
-from hydrosim.model.fields import runs_text
+from hydrosim.model.fields import runs_text, steps_text
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ class SimulationRunner:
 
         Raises SimulationError if the model is invalid.
         Raises SimulationAborted if stop() was called before the end, also before the start.
+        Raises RunFailed if something unexpected comes up in one of several runs.
         """
         try:
             return self._run(progress_callback, debug_callback, debug_interval)
@@ -92,7 +94,7 @@ class SimulationRunner:
         log.info(
             "Starting simulation: %d elements, %s (dt=%.4f)",
             self.graph.element_count,
-            f"{n} steps" if runs == 1 else runs_text(runs, n),
+            steps_text(n) if runs == 1 else runs_text(runs, n),
             self.settings.dt,
         )
         if runs < self.settings.runs:
@@ -115,13 +117,20 @@ class SimulationRunner:
             state = self._initialise_state(replace(info, run=number))
             if runs > 1:
                 state.failures = {}
-            for element in execution_order:
-                element.initialise(state)
-            balances = self._open_balances(execution_order, state)
-            self._timestep_loop(
-                execution_order, solver, state, results, balances, progress,
-                debug_callback if number == 0 else None, debug_interval
-            )
+            try:
+                for element in execution_order:
+                    element.initialise(state)
+                balances = self._open_balances(execution_order, state)
+                self._timestep_loop(
+                    execution_order, solver, state, results, balances, progress,
+                    debug_callback if number == 0 else None, debug_interval
+                )
+            except SimulationAborted:
+                raise
+            except Exception as exc:
+                if runs == 1:
+                    raise
+                raise RunFailed(number, runs, exc) from exc
             if runs == 1:
                 results.balances = balances
             else:
@@ -252,7 +261,7 @@ class SimulationRunner:
         steps = results.completed_steps
         log.info(
             "Simulation complete: %s in %.3fs",
-            f"{steps} steps" if results.runs == 1 else runs_text(results.runs, steps),
+            steps_text(steps) if results.runs == 1 else runs_text(results.runs, steps),
             results.run_duration_s,
         )
         for line in results.warnings:
@@ -295,7 +304,7 @@ class _Troubles:
     def add(self, failures: dict[str, str], balances: dict[str, "WaterBalance"]) -> None:  # type: ignore
         """Those of one run: SimState.failures, and the balance of each store by its name."""
         for place, reason in failures.items():
-            self._add(f"{place} could not be worked out", f", and was 0 then: {reason}")
+            self._add(f"{place} could not be worked out", f", and was 0 in those steps: {reason}")
         for name, balance in balances.items():
             if balance.steps.get("overflow"):
                 self._add(f"'{name}' overflowed")

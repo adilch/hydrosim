@@ -307,6 +307,13 @@ class SimulationAborted(HydroSimError):
         super().__init__(f"Simulation aborted at step {step} (t={t:.2f})")
 
 
+class RunFailed(HydroSimError):
+    """Raised when something unexpected, its __cause__, ends one of several runs."""
+    def __init__(self, run: int, runs: int, cause: Exception):
+        self.run = run      # from 0 on
+        super().__init__(f"In run {run + 1:,} of {runs:,}: {cause}")
+
+
 class CircularDependencyError(HydroSimError):
     """Raised by ModelGraph when a cycle is detected among non-stock elements."""
     def __init__(self, cycles: list[list[str]]):

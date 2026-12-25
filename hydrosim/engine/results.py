@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 
 import numpy as np
 
+from hydrosim.engine.statistics import median_and_range
 from hydrosim.model.base import SimState
 
 
@@ -219,9 +220,7 @@ class ResultsStore:
         steps  = max(1, _AT_ONCE // self.runs)
         for first in range(0, self._n, steps):
             before_each_part()
+            here = slice(first, first + steps)
             # A copy with the values of a step next to each other, which numpy can put in order
-            part, here = values[:, first:first + steps].T.copy(), slice(first, first + steps)
-            with np.errstate(invalid="ignore", over="ignore"):   # a value can be no number, or huge
-                found[1, here]   = np.median(part, axis=1, overwrite_input=True)
-                found[::2, here] = np.percentile(part, [5, 95], axis=1, overwrite_input=True)
+            found[:, here] = median_and_range(values[:, here].T.copy())
         return found

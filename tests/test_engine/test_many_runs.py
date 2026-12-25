@@ -1,5 +1,6 @@
 """Many runs of one model, each with random numbers of its own."""
 import logging
+import math
 import tracemalloc
 from datetime import date
 
@@ -11,7 +12,9 @@ from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.solver import TimeStepSolver
 from hydrosim.model import editing, snapshot
-from hydrosim.model.base import RunInfo, SimState, SimulationAborted, SimulationError, SimulationSettings
+from hydrosim.model.base import (
+    RunFailed, RunInfo, SimState, SimulationAborted, SimulationError, SimulationSettings,
+)
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Constant, Expression, Pool, RainGenerator, RandomValue, Selector, TimeHistoryResult,
     WaterStore,
@@ -257,9 +260,39 @@ def test_the_ranges_are_those_of_numpy(runs, at_once, monkeypatch):
     rows  = np.random.default_rng(3).normal(size=(runs, 37))
     store = store_of(rows)
     low, high = store.get_band("a", "value")
-    assert np.array_equal(store.get_series("a", "value"), np.median(rows, axis=0))
-    assert np.array_equal([low, high], np.percentile(rows, [5, 95], axis=0))
+    assert store.get_series("a", "value") == pytest.approx(np.median(rows, axis=0), rel=1e-12)
+    assert np.array([low, high]) == pytest.approx(np.percentile(rows, [5, 95], axis=0), rel=1e-12)
     assert np.array_equal(store.get_runs("a", "value"), rows)
+
+
+def exact_percentile(values, percent):
+    """By the definition, with whole numbers for the place in the row."""
+    values, (place, rest) = sorted(values), divmod(percent * (len(values) - 1), 100)
+    low, high = values[place], values[place + (rest > 0)]
+    if low == high or math.isinf(low) and math.isfinite(high):
+        return low
+    return low + (high - low) * rest / 100
+
+
+INF = float("inf")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("runs", [2, 3, 20, 21, 22, 41, 100, 101, 1000])
+@pytest.mark.parametrize("infinite", [[INF], [-INF], [INF, INF], [-INF, -INF], [INF] * 3 + [-INF] * 2, [INF] * 60])
+def test_the_ranges_next_to_infinite_values(runs, infinite):
+    """
+    A percentile that falls on a value is that value, whatever is next to it. Between two values
+    of which one is infinite, it is infinite.
+    """
+    values = [*infinite, *range(1, 1001)][:runs]
+    column = np.random.default_rng(runs).permutation(values)
+    store  = store_of(column[:, None])
+    (median,), ((low,), (high,)) = store.get_series("a", "value"), store.get_band("a", "value")
+    expected = [exact_percentile(values, percent) for percent in (5, 50, 95)]
+    assert [low, median, high] == pytest.approx(expected, rel=1e-12, nan_ok=True)
+    if runs == 21 and infinite == [INF]:
+        assert [low, median, high] == [2, 11, 20]
 
 
 def test_one_run_has_no_band():
@@ -409,15 +442,15 @@ def test_stop_before_the_first_step():
 def test_stop_while_the_ranges_are_worked_out(monkeypatch):
     monkeypatch.setattr(results_module, "_AT_ONCE", 1)
     runner, worked_out = SimulationRunner(filled_store(), many(5)), []
-    percentile = np.percentile
+    of_a_part = results_module.median_and_range
 
-    def stop_after_two(*args, **kwargs):
+    def stop_after_two(rows):
         worked_out.append(1)
         if len(worked_out) == 2:
             runner.stop()
-        return percentile(*args, **kwargs)
+        return of_a_part(rows)
 
-    monkeypatch.setattr(np, "percentile", stop_after_two)
+    monkeypatch.setattr(results_module, "median_and_range", stop_after_two)
     with pytest.raises(SimulationAborted):
         runner.run()
     assert len(worked_out) == 2
@@ -429,6 +462,37 @@ def test_snapshots_are_those_of_the_first_run():
     alone = []
     run(filled_store(), many(1), debug_callback=lambda state, order, step: alone.append((state.run.run, step)))
     assert seen == alone and len(seen) > 5
+
+
+# ── Errors ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("runs, message", [
+    (1, "out of rain"), (5, "In run 3 of 5: out of rain"), (1000, "In run 3 of 1,000: out of rain")])
+def test_an_error_says_in_which_run_it_came_up(monkeypatch, runs, message):
+    failing, draw = 0 if runs == 1 else 2, RandomValue.compute
+
+    def fail(element, state, inputs):
+        if (state.run.run, state.step) == (failing, 7):
+            raise ValueError("out of rain")
+        draw(element, state, inputs)
+
+    monkeypatch.setattr(RandomValue, "compute", fail)
+    with pytest.raises(ValueError if runs == 1 else RunFailed) as failed:
+        run(filled_store(), many(runs))
+    assert str(failed.value) == message
+    if runs > 1:
+        assert isinstance(failed.value.__cause__, ValueError)
+
+
+def test_an_error_outside_the_runs_names_no_run(monkeypatch):
+    graph = filled_store()
+    with monkeypatch.context() as patch:
+        patch.setattr(RandomValue, "prepare_run", lambda *_: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            run(graph, many(5))
+    monkeypatch.setattr(results_module, "median_and_range", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        run(graph, many(5))
 
 
 # ── Warnings ──────────────────────────────────────────────────────────────────
@@ -452,9 +516,9 @@ def test_a_formula_that_fails_is_told_once_with_the_number_of_runs(caplog):
     count = int((runs_of(results, "Feed.value")[:, 0] < 1).sum())
     assert 30 < count < 70 and results.warnings == warnings(caplog)
     loss, pick = results.warnings
-    assert loss.startswith(f"Expression 'Loss' could not be worked out in {count} of 100 runs, and was 0 then: ")
+    assert loss.startswith(f"Expression 'Loss' could not be worked out in {count} of 100 runs, and was 0 in those steps: ")
     assert pick.startswith(f"Selector 'Pick', Otherwise could not be worked out in {count} of 100 runs, "
-                           "and was 0 then: ")
+                           "and was 0 in those steps: ")
     caplog.clear()
     alone = run(graph, many(1, steps=20, seed=next(
         seed for seed in range(50) if runs_of(run(graph, many(1, 1, seed=seed)), "Feed.value")[0, 0] < 1)))
