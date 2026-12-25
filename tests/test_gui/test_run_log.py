@@ -46,6 +46,11 @@ def test_the_log_reports_a_reservoir(qapp):
     ]
 
 
+def test_the_log_counts_many_steps(qapp):
+    lines = balance_lines(run_log(model(WaterStore("Lake", upper_bound=1), inflow=2), run_settings(1500)))
+    assert lines[1] == "[DEBUG]   Overflow in 1,500 of 1,500 steps (100.0%)"
+
+
 def test_the_log_counts_no_overflow_of_rounding_size(qapp):
     """0.1 + 0.2 is a hair more than 0.3."""
     for lake in (WaterStore("Lake", 0.1, upper_bound=0.3), Reservoir("Lake", 0.1, max_volume=0.3)):

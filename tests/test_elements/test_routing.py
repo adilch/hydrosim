@@ -606,6 +606,7 @@ def test_ports():
     (dict(method="muskingum", days=2), "2 days, Muskingum"),
     (dict(method="unit_hydrograph", shares=[[1]]), "unit hydrograph, 1 step"),
     (dict(method="unit_hydrograph", shares=[[1], [2]]), "unit hydrograph, 2 steps"),
+    (dict(method="unit_hydrograph", shares=[[1]] * 1000), "unit hydrograph, 1,000 steps"),
 ])
 def test_summary(parameters, text):
     assert Routing("Reach", **parameters).summary() == text

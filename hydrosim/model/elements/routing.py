@@ -15,7 +15,7 @@ from hydrosim.model.base import (
     exact_time,
 )
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field, days_text, number_text, step_text
+from hydrosim.model.fields import Field, days_text, number_text, step_text, steps_text
 
 # What is only rounding, each as a part of 1
 _WHOLE_STEPS   = 1e-9       # a delay this near to a whole number of steps is one
@@ -185,8 +185,7 @@ class Routing(FieldElement):
 
     def summary(self) -> str:
         if self.method == "unit_hydrograph":
-            count = len(self.shares) if isinstance(self.shares, list) else 0
-            return f"unit hydrograph, {count} {'step' if count == 1 else 'steps'}"
+            return f"unit hydrograph, {steps_text(len(self.shares) if isinstance(self.shares, list) else 0)}"
         if self.method == "reservoirs":
             reservoirs = "reservoir" if self.count == 1 else "reservoirs"
             return f"{days_text(self.days)}, {number_text(self.count)} {reservoirs}"

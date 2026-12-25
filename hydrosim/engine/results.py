@@ -5,7 +5,7 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 import numpy as np
 
@@ -173,15 +173,18 @@ class ResultsStore:
         """Return only the timesteps that were actually completed (handles early stop)."""
         return self.timesteps[: self.completed_steps]
 
-    def export_dataframe(self) -> "pd.DataFrame":  # type: ignore[name-defined]
+    def export_dataframe(
+        self, series: Iterable[tuple[str, str]] | None = None
+    ) -> "pd.DataFrame":  # type: ignore[name-defined]
         """
-        Export all tracked series as a Pandas DataFrame. Of several runs it has the median
-        under the name of the series, and the range with "_p5" and "_p95" after that name.
+        Export these series, given as (element_id, port_name), or all that are tracked as a
+        Pandas DataFrame. Of several runs it has the median under the name of the series, and
+        the range with "_p5" and "_p95" after that name.
         """
         import pandas as pd
         # No dict: an outlet can be called "Town_p5", next to one called "Town"
         names, columns = ["time_days"], [self.get_completed_timesteps()]
-        for eid, port in self._arrays:
+        for eid, port in self._arrays if series is None else series:
             name = f"{self.element_names.get(eid, eid)}.{port}"
             band = self.get_band(eid, port)
             for ending, values in (("", self.get_series(eid, port)), *zip(("_p5", "_p95"), band or ())):

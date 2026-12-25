@@ -164,7 +164,7 @@ class SimulationThread(QThread):
                 self._dbg(f"  This does not add up: {abs(balance.error):.3g} {units} {what}")
             overflow, n = balance.steps.get("overflow", 0), results.completed_steps
             if overflow:
-                self._dbg(f"  Overflow in {overflow} of {steps_text(n)} ({100 * overflow / n:.1f}%)")
+                self._dbg(f"  Overflow in {overflow:,} of {steps_text(n)} ({100 * overflow / n:.1f}%)")
 
     # ── Main run ──────────────────────────────────────────────────────────────
 

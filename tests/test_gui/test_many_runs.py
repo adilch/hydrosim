@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton
 from hydrosim.engine import results as results_module
 from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
+from hydrosim.gui.results.hydrograph_widget import _SeriesRow
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import Constant, Expression, RandomValue, TimeHistoryResult, WaterStore
@@ -189,10 +190,24 @@ def test_the_time_in_the_bottom_line(window):
         assert pill(window) == f"Complete — 1,000 runs of 3,650 steps in {shown}"
     single = ResultsStore(np.arange(3650.0), [], {})
     single.completed_steps = 3650
-    for seconds, shown in ((2.14, "2.14s"), (0.345, "345ms")):      # as it was
+    for seconds, shown in ((2.14, "2.14s"), (0.345, "345ms")):
         single.run_duration_s = seconds
         window.set_simulation_complete(single)
-        assert pill(window) == f"Complete — 3650 steps in {shown}"
+        assert pill(window) == f"Complete — 3,650 steps in {shown}"
+
+
+@pytest.mark.parametrize("runs", [1, 20])
+@pytest.mark.parametrize("steps, text", [(1, "1 step"), (1500, "1,500 steps")])
+def test_steps_are_counted_alike_everywhere(window, qtbot, runs, steps, text):
+    start(window, runs=runs, steps=steps)
+    run(window, qtbot)
+    whole = text if runs == 1 else f"20 runs of {text}"
+    assert bar(window) == f"Δt = 1 day · {text}" + (" · 20 runs" if runs > 1 else "")
+    assert pill(window).startswith(f"Complete — {whole} in ")
+    window._toolbar._btn_results.click()
+    assert f"  •  {whole}" in window._result_mgr._dashboard._status.currentMessage()
+    said = {steps for line in log(window) for steps in re.findall(r"[\d,]+ steps?\b", line)}
+    assert said == {text}
 
 
 def test_the_log_of_many_runs(window, qtbot):
@@ -475,17 +490,57 @@ def test_old_results_do_not_stay_in_memory(window, qtbot):
 
 
 def test_export_of_many_runs(window, qtbot, tmp_path, monkeypatch):
-    start(window, runs=20)
+    graph = lake_model()
+    editing.link(graph, "lake", "storage", "Rain_chart", "series_2")
+    start(window, runs=20, graph=graph)
     run(window, qtbot)
-    path = tmp_path / "out.csv"
+    window._result_mgr._dashboard._select_tab("Rain_chart")
+    head, *rows = export_current(window, monkeypatch, tmp_path / "out.csv")
+    assert head == ["time_days", "Rain.value", "Rain.value_p5", "Rain.value_p95",
+                    "Lake.storage", "Lake.storage_p5", "Lake.storage_p95"]
+    store = window._results_store
+    low, high = store.get_band("lake", "storage")
+    assert [row[4:] for row in rows] == [
+        [f"{value:.6f}" for value in values] for values in zip(store.get_series("lake", "storage"), low, high)]
+
+
+def export_current(window, monkeypatch, path):
+    """The rows of the file, with the head first."""
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
     window._result_mgr._dashboard._export_current_csv()
     with open(path, newline="") as file:
-        head, *rows = csv.reader(file)
-    assert head == ["time_days", "Lake.storage", "Lake.storage_p5", "Lake.storage_p95",
-                    "Rain.value", "Rain.value_p5", "Rain.value_p95"]
-    low, high = window._results_store.get_band("lake", "storage")
-    assert [row[2:4] for row in rows] == [[f"{a:.6f}", f"{b:.6f}"] for a, b in zip(low, high)]
+        return list(csv.reader(file))
+
+
+def test_each_export_has_the_series_of_its_chart(window, qtbot, boxes, folder, monkeypatch):
+    """In their order, each once, and also those that are hidden at the moment."""
+    graph = lake_model(charts=())
+    charts = {"Both": (("rain", "value"), ("lake", "overflow"), ("rain", "value"), ("lake", "storage")),
+              "Level": (("lake", "storage"),), "Empty": ()}
+    for name, series in charts.items():
+        chart = TimeHistoryResult(name, element_id=name)
+        editing.add(graph, chart)
+        for source, port in series:
+            editing.link(graph, source, port, name, chart.growing_inputs()[-1])
+    start(window, graph=graph)
+    run(window, qtbot)
+    dashboard, store = window._result_mgr._dashboard, window._results_store
+    dashboard._select_tab("Both")
+    for row in dashboard._current_tab()._series_panel.findChildren(_SeriesRow)[1:]:
+        row._cb.click()
+
+    boxes.replies = [OK]
+    export_all(window, monkeypatch, folder)
+    assert boxes.shown == [("Export Complete", f"Exported 3 file(s) to:\n{folder}")]
+    files = {name.removesuffix(".csv"): [line.split(",") for line in lines] for name, lines in files_in(folder).items()}
+    assert {name: rows[0] for name, rows in files.items()} == {
+        "Both": ["time_days", "Rain.value", "Lake.overflow", "Lake.storage"],
+        "Level": ["time_days", "Lake.storage"], "Empty": ["time_days"]}
+    for name, rows in files.items():
+        columns = [store.timesteps, *(store.get_series(*key) for key in dict.fromkeys(charts[name]))]
+        assert rows[1:] == [[f"{value:.6f}" for value in values] for values in zip(*columns)]
+        dashboard._select_tab(name)
+        assert export_current(window, monkeypatch, folder / "one.csv") == rows
 
 
 def export_all(window, monkeypatch, folder):

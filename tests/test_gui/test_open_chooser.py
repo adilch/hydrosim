@@ -281,7 +281,8 @@ def test_the_table_holds_what_was_on_screen(window, qtbot, second_run, tmp_path)
 def test_all_tables_hold_what_was_on_screen(window, qtbot, second_run, tmp_path):
     """The message after it still belongs to the old results, and counts their files."""
     dashboard, old, before = window._result_mgr._dashboard, window._results_store, seen(window)
-    dashboard._current_tab().export_csv(str(tmp_path / "before.csv"))
+    for tab in dashboard._tabs.values():
+        tab.export_csv(str(tmp_path / f"{tab.title}.csv"))
     folder, told = tmp_path / "all", []
     folder.mkdir()
 
@@ -305,7 +306,7 @@ def test_all_tables_hold_what_was_on_screen(window, qtbot, second_run, tmp_path)
     assert text.startswith("Exported 2 file(s) to:") and waiting == [True, True]
     assert {path.name for path in folder.iterdir()} == {"Lake_chart.csv", "Rain_chart.csv"}
     for path in folder.iterdir():
-        assert path.read_bytes() == (tmp_path / "before.csv").read_bytes()
+        assert path.read_bytes() == (tmp_path / path.name).read_bytes()
     assert_shown(window, qtbot, old)
 
 

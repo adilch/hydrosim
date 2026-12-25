@@ -508,6 +508,26 @@ def test_load_keeps_what_was_always_accepted(name, field, value):
     assert json.dumps(again) == json.dumps(data["elements"][index])
 
 
+@pytest.mark.parametrize("name, field, missing", [
+    ("RunoffCoeff", "units", "-"), ("Daily_Rainfall", "units", "-"), ("RunoffRate", "output_units", "-"),
+    ("SoilMoisture", "units", "m3"), ("Lake", "volume_units", "m3"), ("Lake", "flow_units", "m3/day"),
+    ("Storage_Plot", "title", ""), ("Storage_Plot", "y_axis_label", ""), ("Storage_Plot", "y_axis_units", "-"),
+])
+@pytest.mark.parametrize("value", [None, 5, True, ["m3"], {}], ids=str)
+def test_load_a_text_that_is_none(name, field, missing, value):
+    """It counts as missing. Most of such files always opened, and then the results window failed."""
+    data = _with(name, lambda element: _put(element, field, value))
+    before = json.dumps(data)
+    graph, settings, _ = ModelSerialiser.from_dict(data)
+    assert json.dumps(data) == before
+    shown = graph.get_element_by_name(name)
+    assert getattr(shown, field) == missing
+    assert all(isinstance(port.units, str) for port in shown.all_ports.values())
+    wanted = _with(name, lambda element: _put(element, field, missing))
+    assert ([e["parameters"] for e in ModelSerialiser.to_dict(graph, settings)["elements"]]
+            == [e["parameters"] for e in wanted["elements"]])
+
+
 def test_load_position_with_a_third_number():
     """It opened, but the first undo or edit after it failed."""
     data = _with("RunoffCoeff", lambda element: _put(element, "position", [10, 20, 30]))

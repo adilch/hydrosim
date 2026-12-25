@@ -357,6 +357,21 @@ def test_export_of_many_runs():
     assert list(run(filled_store(), many(1)).export_dataframe()) == ["time_days", "Lake.storage"]
 
 
+@pytest.mark.parametrize("runs", [1, 3])
+def test_export_of_some_series(runs):
+    graph = model(feed(), Pool("Dam", initial=50, outlets=[["Town", 1, 1]]), links=["Feed.value > Dam.inflow_1"],
+                  charts=["Dam.Town", "Dam.storage", "Feed.value"])
+    results = run(graph, many(runs))
+    whole   = results.export_dataframe()
+    ends    = ("", "_p5", "_p95") if runs > 1 else ("",)
+    assert list(whole) == ["time_days", *(name + end for name in ("Dam.Town", "Dam.storage", "Feed.value") for end in ends)]
+    some = results.export_dataframe([of(results, "Feed.value"), of(results, "Dam.Town")])
+    assert list(some) == ["time_days", *(name + end for name in ("Feed.value", "Dam.Town") for end in ends)]
+    assert some.equals(whole[list(some)])
+    none = results.export_dataframe([])
+    assert list(none) == ["time_days"] and len(none) == len(whole)
+
+
 def test_export_with_an_outlet_that_is_called_like_a_limit():
     """No column takes the place of another one."""
     pool = Pool("Dam", initial=50, outlets=[["Town", 1, 1], ["Town_p5", 1, 2]])

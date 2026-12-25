@@ -45,8 +45,9 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI,
     PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
+from hydrosim.model.elements.peak import Peak
 from hydrosim.model.elements.timehistory import TimeHistoryResult
-from hydrosim.model.fields import number_text, runs_text, step_text
+from hydrosim.model.fields import number_text, runs_text, step_text, steps_text
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -104,6 +105,7 @@ class SeriesConfig:
     colour:     str = ""       # hex, auto-assigned when empty
     visible:    bool = True
     units:      str = "-"
+    adds_up:    bool = True    # False for the highest value so far, whose sum means nothing
 
     unc_low:  np.ndarray | None = None
     unc_high: np.ndarray | None = None
@@ -957,10 +959,15 @@ class ResultTab(QWidget):
         self._x_untouched = (self._x_lo.value(), self._x_hi.value())
 
     def _steps_in_range(self) -> slice:
+        """
+        Both ends are included. A step is on one if it is less than a thousandth of a step away:
+        with steps of 0.1 day the one at day 0.3 is at 0.30000000000000004.
+        """
         times = self._results_store.get_completed_timesteps()
         low, high = self._x_range()
-        first = int(np.searchsorted(times, low))
-        return slice(first, max(first, int(np.searchsorted(times, high, side="right"))))
+        near  = self._results_store.dt / 1000
+        first = int(np.searchsorted(times, low - near))
+        return slice(first, max(first, int(np.searchsorted(times, high + near, side="right"))))
 
     def _apply_range(self) -> None:
         """Apply the X range to all three views, and the Y range to the chart."""
@@ -1016,7 +1023,7 @@ class ResultTab(QWidget):
                 except KeyError:
                     continue
                 self._summaries[key] = summarise(runs[:, steps], store.dt)
-            shown.series.append(SeriesStatistics(cfg.label, cfg.units, self._summaries[key]))
+            shown.series.append(SeriesStatistics(cfg.label, cfg.units, self._summaries[key], cfg.adds_up))
         return shown
 
     def _build_configs(self) -> None:
@@ -1034,6 +1041,7 @@ class ResultTab(QWidget):
                 label=label,
                 colour=_COLOURS[i % len(_COLOURS)],
                 units=src.output_ports[conn.from_port_name].units,
+                adds_up=not isinstance(src, Peak),
             )
             self._configs.append(cfg)
 
@@ -1098,8 +1106,13 @@ class ResultTab(QWidget):
         self.deleteLater()
 
     def write_csv(self, filepath: str) -> None:
-        """Raises an error if that fails."""
-        df = self._results_store.export_dataframe()
+        """
+        The time and the series of this chart, in its order and each once, also those that are
+        hidden. A chart without series gives the time alone. Raises an error if that fails.
+        """
+        store  = self._results_store
+        series = dict.fromkeys((cfg.element_id, cfg.port_name) for cfg in self._configs)
+        df = store.export_dataframe([key for key in series if key in store.tracked_ports])
         df.to_csv(filepath, index=False, float_format="%.6f")
 
     def export_csv(self, filepath: str) -> None:
@@ -1337,7 +1350,7 @@ class ResultsDashboard(QMainWindow):
             n   = results_store.completed_steps
             ms  = results_store.run_duration_s * 1000
             tab_n = self._tab_widget.count()
-            amount = (f"{n:,} step{'' if n == 1 else 's'}" if results_store.runs == 1
+            amount = (steps_text(n) if results_store.runs == 1
                       else f"{runs_text(results_store.runs, n)}, of which the median is shown")
             self._status.showMessage(
                 f"  Tab {self._tab_widget.currentIndex()+1} of {tab_n}  "

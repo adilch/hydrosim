@@ -159,13 +159,13 @@ def step_text(dt: float) -> str:
 
 
 def steps_text(steps: int) -> str:
-    """"1 step" or "365 steps"."""
-    return f"{steps} step{'' if steps == 1 else 's'}"
+    """"1 step" or "3,650 steps"."""
+    return f"{steps:,} step{'' if steps == 1 else 's'}"
 
 
 def runs_text(runs: int, steps: int) -> str:
     """How much is calculated in several runs: "1,000 runs of 365 steps"."""
-    return f"{runs:,} runs of {steps:,} step{'' if steps == 1 else 's'}"
+    return f"{runs:,} runs of {steps_text(steps)}"
 
 
 def _is_finite(value: float) -> bool:

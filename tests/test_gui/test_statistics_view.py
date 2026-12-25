@@ -1,6 +1,7 @@
 """The range of many runs in the charts, the statistics of each series, and the boxes above them."""
 import gc
 import io
+import json
 import weakref
 
 import matplotlib.image
@@ -18,8 +19,9 @@ from hydrosim.gui.results.hydrograph_widget import _COLOURS, ResultTab
 from hydrosim.gui.results.statistics_view import number_texts
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import Constant, Expression, RandomValue, TimeHistoryResult, WaterStore
+from hydrosim.model.elements import Constant, Expression, Peak, RandomValue, TimeHistoryResult, WaterStore
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.test_look import cut_off
 from tests.test_gui.test_many_runs import lake_model, set_runs, start
 from tests.test_gui.test_undo import run
@@ -105,13 +107,19 @@ def series_row(tab, name):
 
 
 def grid(tab):
-    """The table of the view with its headers, as it reads."""
+    """The table of the view with its headers, as it reads. What is in two lines is joined."""
     model = tab._statistics._view.model()
-    show, across, down = Qt.ItemDataRole.DisplayRole, Qt.Orientation.Horizontal, Qt.Orientation.Vertical
-    heads = [model.headerData(column, across, show) for column in range(model.columnCount())]
-    return {model.headerData(row, down, show): {
-                head: model.data(model.index(row, column), show) for column, head in enumerate(heads)}
+    down = Qt.Orientation.Vertical
+    return {model.headerData(row, down, Qt.ItemDataRole.DisplayRole): {
+                head: model.data(model.index(row, column)).replace("\n", " ")
+                for column, head in enumerate(heads(model))}
             for row in range(model.rowCount())}
+
+
+def heads(model):
+    """The names of the columns."""
+    return [model.headerData(column, Qt.Orientation.Horizontal).replace("\n", " ")
+            for column in range(model.columnCount())]
 
 
 def says(tab):
@@ -264,8 +272,9 @@ def test_statistics_of_many_runs(tab_of):
 
 
 @pytest.mark.parametrize("units, filled", [
-    ("mm/day", True), ("m3/day", True), ("m³ / Day", True), ("ML/day", True), ("m3", False), ("m", False),
-    ("m3/s", False), ("cfs", False), ("days", False), ("day", False), ("-", False), ("", False)])
+    ("mm/day", True), ("m3/day", True), ("m³ / Day", True), ("ML/day", True), ("m3/d", True), ("ML/d", True),
+    ("l / D", True), ("m3", False), ("m", False), ("m3/s", False), ("cfs", False), ("days", False), ("day", False),
+    ("d", False), ("m3/dd", False), ("m3/id", False), ("m3/d/km2", False), ("-", False), ("", False)])
 def test_a_total_only_for_what_is_per_day(tab_of, units, filled):
     tab = tab_of({"A": [1, 2]}, units={"A": units})
     button(tab, STATISTICS).click()
@@ -274,6 +283,28 @@ def test_a_total_only_for_what_is_per_day(tab_of, units, filled):
     model = tab._statistics._view.model()
     tip = model.data(model.index(0, 4), Qt.ItemDataRole.ToolTipRole)
     assert ("per day" in tip) != filled
+    if filled:
+        assert tip == f"In {units.split('/')[0].strip()}"
+    else:
+        assert "/day or /d" in tip
+
+
+def test_a_peak_has_no_total(window, qtbot):
+    """To add up the highest flow so far, once for each day, means nothing."""
+    graph = one_chart((Constant("Flow", 5, "m3/d", element_id="flow"), "value"),
+                      (Peak("Most", units="m3/d", element_id="most"), "value", "time"))
+    editing.link(graph, "flow", "value", "most", "input")
+    start(window, graph=graph)
+    run(window, qtbot)
+    tab = show_statistics(window)
+    assert {name: row["Total"] for name, row in grid(tab).items()} == {
+        "Flow.value": "150", "Most.value": "", "Most.time": ""}
+    assert grid(tab)["Most.value"]["Highest"] == "5"
+    model = tab._statistics._view.model()
+    tip = model.data(model.index(1, 4), Qt.ItemDataRole.ToolTipRole)
+    assert "highest or lowest value so far" in tip and "per day" not in tip
+    tab._statistics._copy_btn.click()
+    assert QApplication.clipboard().text().split("\n")[2] == "Most.value\t5\t5\t5\t5\t\t30"
 
 
 def test_a_store_has_the_units_that_its_outputs_say(window, qtbot):
@@ -395,6 +426,27 @@ def test_values_that_are_no_numbers(tab_of):
     assert "no number" not in says(tab)
 
 
+@pytest.mark.parametrize("wrong", [None, 5, 2.5, True, False, ["m3/day"], {}], ids=str)
+def test_a_file_with_texts_that_are_none(window, qtbot, home, wrong):
+    """It opens, as it always did. Units and titles that are no text are as good as missing."""
+    graph = one_chart((Constant("Flow", 5, "m3/day", element_id="flow"), "value"))
+    data  = ModelSerialiser.to_dict(graph, SimulationSettings(0.0, 30.0, 1.0, "elapsed", None))
+    for element in data["elements"]:
+        for key in {"units", "title", "y_axis_label", "y_axis_units"} & element["parameters"].keys():
+            element["parameters"][key] = wrong
+    path = home / "damaged.hydrosim"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    window._load_file(path)
+    run(window, qtbot)
+    dashboard, tab = results_window(window), show_statistics(window)
+    draw(tab)
+    assert grid(tab)["Flow.value"] == dict(zip(COLUMNS, ("5", "5", "5", "5", "", "30")))
+    assert tab._statistics._view.model().headerData(0, Qt.Orientation.Vertical, Qt.ItemDataRole.ToolTipRole) \
+        == "Flow.value"
+    assert dashboard._tab_widget.tabText(0) == "All"
+    assert (tab._plot.ax1.get_title(loc="left"), tab._plot.ax1.get_ylabel()) == ("All", "Value")
+
+
 # ── Which steps they are of ───────────────────────────────────────────────────
 
 def test_statistics_of_the_days_that_were_typed(tab_of):
@@ -422,6 +474,29 @@ def test_no_steps_in_the_days_that_were_typed(tab_of):
     assert tab._table._model.rowCount() == 0
 
 
+@pytest.mark.filterwarnings("ignore:Attempting to set identical")     # a chart of one day
+@pytest.mark.parametrize("low, high, days", [
+    (0, 0.3, [0, 0.1, 0.2, 0.3]), (0.3, 0.6, [0.3, 0.4, 0.5, 0.6]), (0.3, 0.3, [0.3]),
+    (0.8, 1.2, [0.8, 0.9, 1.0, 1.1, 1.2]), (0.31, 0.39, []), (0.301, 0.399, []), (0.29, 0.31, [0.3]), (0.4, 0.3, [])])
+def test_a_typed_day_is_that_of_its_step(tab_of, low, high, days):
+    """Though the computer has the step at day 0.3 at 0.30000000000000004, or a hair before."""
+    for hair in (1e-15, 0, -1e-15):
+        tab = tab_of({"Rain": np.arange(20.0)}, units={"Rain": "mm/d"}, dt=0.1)
+        tab._results_store.timesteps[1:] += hair
+        for box in (tab._x_lo, tab._x_hi):
+            box.setDecimals(3)
+        button(tab, TABLE).click()
+        set_range(tab, low, high)
+        model = tab._table._model
+        assert [float(model.data(model.index(row, 0))) for row in range(model.rowCount())] == days
+        button(tab, STATISTICS).click()
+        if days:
+            assert grid(tab)["Rain.value"]["Total"] == f"{sum(days):g}"
+            assert says(tab).startswith(f"Only of day {days[0]:g} to {days[-1]:g}, ") or days == [0.3]
+        else:
+            assert grid(tab) == {} and says(tab).startswith("The run has no step from day ")
+
+
 @pytest.mark.parametrize("begin", [0.6667, 0.04, 0.05, 12.0])
 def test_all_steps_are_there_until_a_range_is_typed(tab_of, begin):
     """The boxes have one decimal, so what they show can be after the first step or before the last."""
@@ -445,7 +520,12 @@ def test_all_steps_are_there_until_a_range_is_typed(tab_of, begin):
     ([82.1, 71.0, 97.3], 4, ["82.1", "71.0", "97.3"]),
     ([0.00012], 6, ["0.00012"]), ([12_345_678.0], 6, ["12,345,678"]), ([12_345_678.4], 6, ["12,345,678"]),
     ([1234.5678], 6, ["1,234.57"]), ([0.1 + 0.2], 6, ["0.3"]), ([0.0], 6, ["0"]), ([-0.0], 6, ["0"]),
-    ([-0.004, 0.0, 100.0], 4, ["0", "0", "100"]), ([999.96], 4, ["1,000"]), ([-1234.5], 6, ["-1,234.5"]),
+    ([-0.004, 0.0, 100.0], 4, ["-0.004", "0", "100"]), ([999.96], 4, ["1,000"]), ([-1234.5], 6, ["-1,234.5"]),
+    ([0.25, 0.0, 1000.0], 4, ["0.25", "0", "1,000"]), ([1 / 3, 2 / 3, 1000.0], 4, ["0.33", "1", "1,000"]),
+    ([0.0, 0.0, 1000.0], 4, ["0", "0", "1,000"]), ([-0.0, 0.0, 1000.0], 4, ["0", "0", "1,000"]),
+    ([0.0004, 0.0, 1.5], 4, ["0.0004", "0.0", "1.5"]), ([3.725e-9, 0.0, 2e7], 4, ["3.7e-09", "0", "20,000,000"]),
+    ([0.5, 1e-300, 1e14], 4, ["0.5", "1e-300", "100,000,000,000,000"]), ([0.25, -INF, INF], 4, ["0.25", "-infinite", "infinite"]),
+    ([0.25, 0.0, 2e20], 4, ["0.25", "0", "2e+20"]), ([1e-9, 0.0, 2e-7], 4, ["1e-09", "0", "2e-07"]),
     ([0.00012, 0.0001, 0.000136], 4, ["0.000120", "0.000100", "0.000136"]),
     ([12_345_678, 10_000_000, 14_567_890.4], 4, ["12,345,678", "10,000,000", "14,567,890"]),
     ([1000.001, 1000.0, 1000.002], 4, ["1,000.001", "1,000.000", "1,000.002"]),      # which tells them apart
@@ -455,6 +535,76 @@ def test_all_steps_are_there_until_a_range_is_typed(tab_of, begin):
 ], ids=str)
 def test_numbers_can_be_read(values, digits, texts):
     assert number_texts(values, digits) == texts
+
+
+@pytest.mark.parametrize("digits", [4, 6])
+def test_only_0_reads_as_0(digits):
+    sizes = [0.0, *(sign * part * 10.0 ** power for power in range(-12, 18, 2) for part in (1, 4.9999, 7)
+                    for sign in (1, -1))]
+    for values in ([a, b, c] for a in sizes for b in sizes[::5] for c in sizes[::7]):
+        texts = number_texts(values, digits)
+        assert [not text.strip("0.") for text in texts] == [value == 0 for value in values], (values, texts)
+        assert [text.startswith("-") for text in texts] == [value < 0 for value in values], (values, texts)
+
+
+def test_a_small_value_in_the_view(tab_of):
+    """The mean of 0.25 beside a run with 1,000. Copy gives it as it is."""
+    tab = tab_of({"Flow": [[0.123456789, 0.123456789]] * 3 + [[0, 0]] * 3 + [[1000, 1000]] * 2})
+    button(tab, STATISTICS).click()
+    assert grid(tab)["Flow.value"]["Mean"] == "0.12 (0 to 1,000)"
+    tab._statistics._copy_btn.click()
+    assert QApplication.clipboard().text().split("\n")[1].split("\t")[7] == "0.123456789"
+
+
+def test_rounding_that_counts_as_a_day_can_be_seen(tab_of):
+    """What a formula with flows of 2e7 L/day can leave in place of 0."""
+    tab = tab_of({"Left": [0, 3.7252902984619e-09, 0]}, units={"Left": "L/day"})
+    button(tab, STATISTICS).click()
+    row = grid(tab)["Left.value"]
+    assert (row["Days above 0"], row["Highest"]) == ("1", "3.72529e-09")
+
+
+def test_all_columns_are_in_sight(look, window, qtbot):
+    """At the usual width of the window, with many runs and ordinary names and numbers."""
+    start(window, runs=100, graph=one_chart(
+        (WaterStore("Dam", initial_storage=60, upper_bound=80), "storage", "overflow"),
+        (RandomValue("Inflow", low=0, high=3000, units="m3/day", drawn="step"), "value"),
+        (RandomValue("Demand", low=0.5, high=1.5, units="ML/d", drawn="step"), "value")), steps=365)
+    run(window, qtbot)
+    dashboard, tab = results_window(window), show_statistics(window)
+    dashboard.resize(1140, 700)
+    qtbot.wait(20)
+    view = tab._statistics._view
+    assert "(" in grid(tab)["Demand.value"]["Days above 0"]
+    all_can_be_read(view)
+    model, down, across = view.model(), view.verticalHeader(), view.horizontalHeader()
+    rows, columns = range(model.rowCount()), range(model.columnCount())
+    sizes = [(down.width(), [model.headerData(row, Qt.Orientation.Vertical) for row in rows]),
+             *((across.sectionSize(n), "\n".join(model.data(model.index(row, n)) for row in rows).split("\n"))
+               for n in columns)]
+    # The offscreen platform has no fonts, and a box of 13 pixels for each character. In the font
+    # on Windows this range takes 108 pixels, so the texts are counted as that much narrower.
+    advance = view.fontMetrics().horizontalAdvance
+    part    = 108 / advance("(0.5002 to 0.5074)")
+    taken   = sum(size - (1 - part) * max(map(advance, texts)) for size, texts in sizes)
+    assert taken <= view.width()
+
+
+def all_can_be_read(view):
+    """Nothing is cut off, in the cells and in the headers."""
+    model, across, down = view.model(), view.horizontalHeader(), view.verticalHeader()
+
+    def needs(metrics, text):
+        lines = text.split("\n")
+        return max(map(metrics.horizontalAdvance, lines)), metrics.height() * len(lines)
+
+    for column in range(model.columnCount()):
+        width, height = needs(across.fontMetrics(), model.headerData(column, Qt.Orientation.Horizontal))
+        assert across.sectionSize(column) >= width + 8 and across.height() >= height
+        for row in range(model.rowCount()):
+            text = model.data(model.index(row, column))
+            width, height = needs(view.fontMetrics(), text)
+            assert across.sectionSize(column) >= width + 8 and down.sectionSize(row) >= height + 8, text
 
 
 def test_the_statistics_fit_the_smallest_window(look, window, qtbot):
@@ -471,13 +621,10 @@ def test_the_statistics_fit_the_smallest_window(look, window, qtbot):
     qtbot.wait(20)
     assert (dashboard.width(), dashboard.height()) == (760, 520)
     view = tab._statistics._view
-    model, across, down = view.model(), view.horizontalHeader(), view.verticalHeader()
+    model, down = view.model(), view.verticalHeader()
+    all_can_be_read(view)
     for column in range(model.columnCount()):
-        head = model.headerData(column, Qt.Orientation.Horizontal)
-        assert across.sectionSize(column) >= across.fontMetrics().horizontalAdvance(head) + 12
         for row in range(model.rowCount()):
-            text = model.data(model.index(row, column))
-            assert across.sectionSize(column) >= view.fontMetrics().horizontalAdvance(text) + 12, text
             assert model.data(model.index(row, column), Qt.ItemDataRole.TextAlignmentRole) \
                 & Qt.AlignmentFlag.AlignRight.value
     assert view.horizontalScrollBar().maximum() > 0     # the rest can be scrolled to
@@ -498,11 +645,11 @@ def test_the_columns_say_what_they_are(tab_of):
     tab = tab_of({"Rain": [1, 2]})
     button(tab, STATISTICS).click()
     model = tab._statistics._view.model()
-    tips = {model.headerData(column, Qt.Orientation.Horizontal):
-            model.headerData(column, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole)
-            for column in range(model.columnCount())}
+    tips = {head: model.headerData(column, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole)
+            for column, head in enumerate(heads(model))}
     assert list(tips) == COLUMNS and all(tip.endswith(".") for tip in tips.values())
-    assert all(word in tips["Days above 0"] for word in ("overflow", "shortage", "pumping"))
+    assert all(word in tips["Days above 0"] for word in ("overflow", "shortage", "pumping", "very large flows"))
+    assert "/day or /d" in tips["Total"] and "Peak" in tips["Total"]
 
 
 def test_copied_statistics_have_a_number_in_each_cell(tab_of):

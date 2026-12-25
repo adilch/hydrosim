@@ -249,8 +249,7 @@ class _Toolbar(QWidget):
         self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
 
     def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
-        amount = (steps_text(n_steps) if runs == 1
-                  else f"{n_steps:,} step{'' if n_steps == 1 else 's'} · {runs:,} runs")
+        amount = steps_text(n_steps) if runs == 1 else f"{steps_text(n_steps)} · {runs:,} runs"
         self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
 
     def resizeEvent(self, event) -> None:

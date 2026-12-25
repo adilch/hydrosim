@@ -23,14 +23,21 @@ _HELP = {
     "Mean":         "The mean of the values of all steps.",
     "Last":         "The value of the last step.",
     "Total":        "All values times the days in a step, added up: the rain in mm from mm/day, "
-                    "or the volume in m3 from m3/day. Only for outputs with units that end in /day.",
+                    "or the volume in m3 from m3/day. Only for outputs with units that end in /day or /d, "
+                    "and not for those of a Peak.",
     "Days above 0": "The days with a value above 0, for days of overflow, shortage or pumping. "
-                    "What is only a rounding error does not count.",
+                    "What is only a rounding error does not count. With very large flows rounding can count "
+                    "all the same, and “Highest” then shows how small it is.",
 }
 
 # A cell shows so many digits, or more where the runs would look the same with these
-_DIGITS_OF_ONE  = 6
-_DIGITS_OF_MANY = 4
+_DIGITS_OF_ONE   = 6
+_DIGITS_OF_MANY  = 4
+# and so many of a number that is too small for the decimals of the others
+_DIGITS_OF_SMALL = 2
+
+# How high a row is, by the lines in a cell: one for one run, and two for many
+_ROW_HEIGHTS = {1: 26, 2: 42}
 
 # The names of the series take at most so many pixels, so that some columns fit beside them
 _WIDEST_NAME  = 200
@@ -39,7 +46,7 @@ _NAME_PADDING = 8       # at each side
 
 def is_per_day(units: str) -> bool:
     """Whether to add up the days makes sense: not for a level, a volume or a flow in m3/s."""
-    return units.replace(" ", "").lower().endswith("/day")
+    return units.replace(" ", "").lower().endswith(("/day", "/d"))
 
 
 @dataclass
@@ -47,6 +54,11 @@ class SeriesStatistics:
     name:   str
     units:  str
     values: dict[str, tuple[float, float | None, float | None]]     # as summarise() gives them
+    adds_up: bool = True    # False if a sum of the values means nothing, whatever the units are
+
+    @property
+    def has_total(self) -> bool:
+        return self.adds_up and is_per_day(self.units)
 
 
 @dataclass
@@ -61,6 +73,7 @@ def number_texts(values: list[float], digits: int) -> list[str]:
     """
     Numbers that belong together, all with the same decimals: enough for `digits` digits of the
     largest, and to tell the lowest from the highest. Zeros that all have at the end are left out.
+    Only 0 reads as 0. What would be rounded to it has decimals of its own: 0.25 beside 1,000.
     """
     finite   = [value for value in values if math.isfinite(value)]
     size     = max(map(abs, finite), default=0.0)
@@ -81,8 +94,8 @@ def number_texts(values: list[float], digits: int) -> list[str]:
             texts[n] = "no number"
         elif math.isinf(value):
             texts[n] = "infinite" if value > 0 else "-infinite"
-        elif not texts[n].strip("-0.,"):    # rounded to 0
-            texts[n] = texts[n].lstrip("-")
+        elif not texts[n].strip("-0.,"):    # it reads as 0
+            texts[n] = number_texts([value], _DIGITS_OF_SMALL)[0] if value else texts[n].lstrip("-")
     return texts
 
 
@@ -116,7 +129,7 @@ class _StatisticsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return self._RIGHT if across else self._LEFT
         if across and role == Qt.ItemDataRole.DisplayRole:
-            return self._names[section]
+            return self._names[section].replace(" ", "\n", 1)    # "Days above 0" in two lines
         if across and role == Qt.ItemDataRole.ToolTipRole:
             return _HELP[self._names[section]]
         if role == Qt.ItemDataRole.DisplayRole:
@@ -137,10 +150,12 @@ class _StatisticsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ForegroundRole:
             return self._FG
         if role == Qt.ItemDataRole.ToolTipRole and name == "Total":
-            if is_per_day(series.units):
+            if series.has_total:
                 return f"In {series.units[:series.units.rindex('/')].strip()}"
-            return ("Only for values per day, such as mm/day or m3/day. To add up a level, a volume or "
-                    "a flow in m3/s day by day means nothing.")
+            if not series.adds_up:
+                return "To add up the highest or lowest value so far day by day means nothing."
+            return ("Only for values per day, with units that end in /day or /d, such as mm/day or ML/d. "
+                    "To add up a level, a volume or a flow in m3/s day by day means nothing.")
         return None
 
     def copied(self) -> str:
@@ -160,7 +175,7 @@ class _StatisticsModel(QAbstractTableModel):
     @staticmethod
     def _values(series: SeriesStatistics, name: str) -> list[float]:
         """The value of one run, or the median and the ends of the range. Nothing if it makes no sense."""
-        if name == "Total" and not is_per_day(series.units):
+        if name == "Total" and not series.has_total:
             return []
         return [value for value in series.values[name] if value is not None]
 
@@ -169,7 +184,7 @@ class _StatisticsModel(QAbstractTableModel):
         texts = number_texts(values, _DIGITS_OF_ONE if len(values) == 1 else _DIGITS_OF_MANY)
         if len(texts) < 3 or all(map(math.isnan, values)):
             return texts[0] if texts else ""
-        return "{} ({} to {})".format(*texts)
+        return "{}\n({} to {})".format(*texts)      # in two lines, so that all columns are in sight
 
 
 class StatisticsWidget(QWidget):
@@ -231,16 +246,15 @@ class StatisticsWidget(QWidget):
         self._view.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self._view.setHorizontalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
         across, down = self._view.horizontalHeader(), self._view.verticalHeader()
-        across.setMinimumSectionSize(80)
+        across.setMinimumSectionSize(72)
         across.setHighlightSections(False)
-        down.setDefaultSectionSize(26)
         down.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         down.setHighlightSections(False)
         down.setMaximumWidth(_WIDEST_NAME)
         self._view.setStyleSheet(
             f"QTableView {{ border: none; border-top: 1px solid {BORDER_SUBTLE}; background: white; "
             f"color: {TEXT_PRIMARY}; alternate-background-color: #F9FAFB; gridline-color: #F0F1F5; }}"
-            f"QTableView::item {{ color: {TEXT_PRIMARY}; padding: 0px 6px; }}"
+            f"QTableView::item {{ color: {TEXT_PRIMARY}; padding: 0px 4px; }}"
             f"QHeaderView {{ background: #F5F6FA; }}"
             f"QHeaderView::section {{ background: #F5F6FA; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; border: none; "
@@ -279,6 +293,7 @@ class StatisticsWidget(QWidget):
         self._view.setModel(_StatisticsModel(shown, self._shorten, self._view))
         if old is not None:
             old.deleteLater()
+        self._view.verticalHeader().setDefaultSectionSize(_ROW_HEIGHTS[1 if shown.runs == 1 else 2])
         self._view.resizeColumnsToContents()
 
     def _shorten(self, name: str) -> str:
