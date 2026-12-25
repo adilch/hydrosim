@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
-    CONN_CTRL_OFFSET, CONN_STROKE_OPACITY, CONN_STROKE_W,
+    CONN_STROKE_OPACITY, CONN_STROKE_W,
     CONN_SELECTED_W, CONN_ENDPOINT_R, SEL_BLUE, ARROW_SIZE,
 )
 from hydrosim.model.base import Connection

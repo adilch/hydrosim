@@ -114,10 +114,6 @@ CARD_WIDTH         = 200
 CARD_CORNER_R      = 10
 CARD_TOP_BAR_H     = 4
 CARD_PADDING_H     = 12
-CARD_PADDING_V     = 10
-CARD_DIVIDER_H     = 1
-CARD_HEAD_HEIGHT   = 50   # icon + name + id area
-CARD_MIN_HEIGHT    = 80
 # The soft shadow: rounded rectangles on top of each other, each this much larger
 # than the card on every side, in this colour with this opacity (of 255)
 CARD_SHADOW        = "#000000"
@@ -128,43 +124,18 @@ CARD_SHADOW_DROP   = 4    # how far the shadow lies below the card
 PORT_DIAMETER    = 10
 PORT_HOVER_D     = 14
 PORT_ROW_HEIGHT  = 20
-PORT_OFFSET_X    = 6
 
 # ── Connections ────────────────────────────────────────────────────────────────
 CONN_STROKE_W      = 2.2
 CONN_STROKE_OPACITY = 0.92
 CONN_SELECTED_W    = 3.2
-CONN_CTRL_OFFSET   = 80    # base value; actual offset is adaptive (see connection_item.py)
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end
 
-# ── Canvas limits ──────────────────────────────────────────────────────────────
-CANVAS_LOGICAL_W = 4000
-CANVAS_LOGICAL_H = 3000
+# ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0
 ZOOM_STEP        = 0.1
-
-# ── Dialogs ────────────────────────────────────────────────────────────────────
-DIALOG_RADIUS    = 14
-DIALOG_HEAD_PAD  = 18
-DIALOG_BODY_PAD  = 20
-DIALOG_FOOT_PAD_V = 14
-DIALOG_ICON_SIZE = 34
-DIALOG_ICON_R    = 9
-FIELD_GRID_COLS  = 2
-FIELD_GRID_GAP   = 14
-FIELD_ROW_GAP    = 16
-
-# ── Buttons ────────────────────────────────────────────────────────────────────
-BTN_RADIUS      = 6
-BTN_PAD_V       = 8
-BTN_PAD_H       = 16
-
-# ── Form fields ────────────────────────────────────────────────────────────────
-FIELD_RADIUS    = 6
-FIELD_PAD_V     = 9
-FIELD_PAD_H     = 11
 
 # ── Forms drawn from the fields of an element ──────────────────────────────────
 FORM_FIELD_GAP   = 10   # between two fields
@@ -172,32 +143,7 @@ FORM_LABEL_GAP   = 3    # between a value and its label or help
 FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
 
-# ── Chips (Available Elements in Expression dialog) ────────────────────────────
-CHIP_RADIUS  = 20
-CHIP_PAD_V   = 6
-CHIP_PAD_H   = 11
-CHIP_DOT_SIZE = 8
-
-# ── Result viewer window ───────────────────────────────────────────────────────
-WIN_WIDTH    = 800
-WIN_HEIGHT   = 500
-WIN_RADIUS   = 12
-
-# ── Animations ─────────────────────────────────────────────────────────────────
-TRANSITION_FAST = 120
-TRANSITION_MED  = 160
-OVERLAY_FADE    = 140
-DIALOG_ENTER_DUR = 160
-PULSE_DUR       = 1000
-PROGRESS_TRANSITION = 100
-
-# ── Status pills ───────────────────────────────────────────────────────────────
-PILL_RADIUS    = 20
-PILL_DOT_SIZE  = 7
-
 # ── Storage indicator (WaterStore dialog) ──────────────────────────────────────
-STORAGE_TRACK_HEIGHT = 30
-STORAGE_TRACK_RADIUS = 8
 STORAGE_FILL_TOP     = "#4AA3DA"   # the light end of the fill, which goes on to CAT_STOCK
 
 
