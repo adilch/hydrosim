@@ -83,19 +83,22 @@ def test_no_water_is_created_or_lost(runs):
 
 def test_the_numbers_are_unchanged(runs):
     stored, short = (runs[key][:, -1] for key in (("Dam", "storage"), ("Shortage", "total")))
-    assert np.median(stored) == pytest.approx(2041.0595571078034, rel=1e-9)
+    assert np.median(stored) == pytest.approx(2957.410679899519, rel=1e-9)
     assert np.median(short) == 0
-    assert short.max() == pytest.approx(717.4470139545698, rel=1e-9)    # the driest year
+    assert short.max() == pytest.approx(682.7528906988904, rel=1e-9)    # the largest of all runs
 
 
-def test_dry_years_are_not_like_the_usual_one(runs):
-    """That is what the example is there to show. The farm is cut before the borehole starts."""
+def test_only_dry_years_run_short(runs):
+    """
+    That is what the example is there to show: in a usual year everybody gets what they ask for.
+    In a dry one the farm is cut, then the borehole starts, and still some water is missing.
+    """
     short     = runs["Shortage", "total"][:, -1] > 0
     pump_days = runs["Pump", "on"].sum(axis=1)
     cut_days  = (runs["Farm_need", "value"] < runs["Farm_need", "value"].max()).sum(axis=1)
-    assert 10 <= short.sum() <= 25
-    assert np.median(pump_days) == 0 and pump_days[short].min() > 30
-    assert np.median(cut_days) < 30 and cut_days[short].min() > 60
-    assert (cut_days >= pump_days).all()
-    rain = runs["Rain", "value"].sum(axis=1)
+    rain      = runs["Rain", "value"].sum(axis=1)
+    usual     = np.argsort(np.abs(rain - np.median(rain)))[:20]
+    assert not short[usual].any() and np.median(cut_days[usual]) <= 2
+    assert 8 <= short.sum() <= 15
+    assert (pump_days[short] > 0).all() and (cut_days >= pump_days).all()
     assert np.median(rain[short]) < np.median(rain)

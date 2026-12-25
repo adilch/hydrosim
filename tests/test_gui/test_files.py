@@ -585,8 +585,15 @@ def test_an_autosave_that_fails_is_silent(window, home, boxes):
 # ── The examples ──────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def example_files():
-    """The files that come with HydroSim, by the name of the example. None of them may change."""
+def example_files(monkeypatch, tmp_path):
+    """
+    The files that come with HydroSim, by the name of the example. None of them may change.
+    They are a copy of the folder, so that a test that fails does no harm to the real ones.
+    """
+    folder = Path(shutil.copytree(examples.FOLDER, tmp_path.resolve() / "examples"))
+    for name, path in examples.EXAMPLES.items():
+        monkeypatch.setitem(examples.EXAMPLES, name, folder / path.name)
+    monkeypatch.setattr(examples, "FOLDER", folder)
     before = {path: path.read_bytes() for path in examples.FOLDER.iterdir()}
     yield examples.EXAMPLES
     assert {path: path.read_bytes() for path in examples.FOLDER.iterdir()} == before

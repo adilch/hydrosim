@@ -25,7 +25,7 @@ EXAMPLES = {   # (element, output): (sum over the run, last value). Of several r
         ("SoilMoisture", "storage"): (52885.8, 150.0),
     },
     ROOT / "hydrosim/resources/examples/water_supply_system.hydrosim": {
-        ("Dam", "storage"): (673157.0932848444, 2041.0595571078034),
+        ("Dam", "storage"): (952376.6447317355, 2957.410679899519),
     },
 }
 # From before the elements for water supply and several runs, and saved as they always were

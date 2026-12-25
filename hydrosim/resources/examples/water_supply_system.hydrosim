@@ -6,7 +6,7 @@
     "description": "",
     "author": "",
     "created": "2026-12-25T03:49:36.940904+00:00",
-    "modified": "2026-12-25T03:49:36.940904+00:00"
+    "modified": "2026-12-25T04:16:44.607551+00:00"
   },
   "simulation_settings": {
     "start_time": 0.0,
@@ -97,13 +97,13 @@
       "id": "acfc102b-13d1-5a49-9a5a-52e37c136369",
       "type": "Constant",
       "name": "Catchment",
-      "description": "The area that drains to the dam. 1 mm of water on 1 km2 is 1 ML.",
+      "description": "The area that drains to the dam. It gives about 6,900 ML in a usual year, a little more than the 5,860 ML that are asked for. 1 mm of water on 1 km2 is 1 ML.",
       "position": [
         40.0,
         480.0
       ],
       "parameters": {
-        "value": 40,
+        "value": 45,
         "units": "km2"
       }
     },
@@ -111,7 +111,7 @@
       "id": "5d6fb9b8-84d0-53d5-b762-3321c569ea94",
       "type": "Expression",
       "name": "Runoff",
-      "description": "The first 10 mm of rain in a day soak in. Of the rest, 60% runs off.",
+      "description": "The first 10 mm of rain in a day soak in. Of the rest, 60% runs off. That is about a fifth of the rain of a year.",
       "position": [
         310.0,
         260.0
@@ -125,14 +125,14 @@
       "id": "97541242-88de-5759-9fe7-b1f65263e9e1",
       "type": "Routing",
       "name": "Creek",
-      "description": "The runoff needs 3 days on average to reach the dam, and floods get flatter on the way.",
+      "description": "The runoff needs about a day to reach the dam from a catchment of this size, and floods get flatter on the way.",
       "position": [
         580.0,
         260.0
       ],
       "parameters": {
         "method": "reservoirs",
-        "days": 3,
+        "days": 1,
         "count": 2,
         "x": 0.2,
         "shares": [],
@@ -144,7 +144,7 @@
       "id": "cb33f7a4-c9da-595f-8a40-0f317302c55c",
       "type": "Constant",
       "name": "Spring",
-      "description": "A spring that gives the same all year, also in a drought.",
+      "description": "A spring that gives the same all year, also in a drought. Without the dam, the river would have this flow in dry weather.",
       "position": [
         580.0,
         480.0
@@ -171,7 +171,7 @@
       "id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
       "type": "Pool",
       "name": "Dam",
-      "description": "A small dam for 3000 ML, two thirds full at the start. The last 100 ML lie below the outlet. The town is served first, then the river, then the farm.",
+      "description": "A small dam for 4,000 ML, half full at the start. The last 100 ML lie below the outlet. The town is served first, then the river, which must keep the 1.5 ML/day that the spring alone would give it, then the farm. Evaporation and seepage are left out: up to about 1,000 ML a year from 60 ha of water, beside the 5,860 ML that are asked for.",
       "position": [
         1120.0,
         480.0
@@ -179,7 +179,7 @@
       "parameters": {
         "initial": 2000,
         "lower": 100,
-        "upper": 3000,
+        "upper": 4000,
         "outlets": [
           [
             "Town",
@@ -271,7 +271,7 @@
       "id": "79fa3a3f-acec-54b3-add7-5e790b932c1b",
       "type": "Selector",
       "name": "Farm_need",
-      "description": "The farm asks for 6 ML/day. When the dam is below 600 ML, it has to do with 3 ML/day.",
+      "description": "The farm asks for 6 ML/day. When the dam is below 600 ML, about four weeks of water in summer, it has to do with 3 ML/day, so that the town is safe for longer.",
       "position": [
         850.0,
         40.0
@@ -291,7 +291,7 @@
       "id": "487c6032-4452-5a75-a6d5-af59293a39d9",
       "type": "Switch",
       "name": "Pump",
-      "description": "Starts the borehole when the dam falls below 400 ML, and stops it when there are 600 ML again.",
+      "description": "Starts the borehole when the dam is down to 400 ML, about three weeks of water in summer with the farm cut. Stops it above 600 ML, when the farm is not cut any more, so that the pump does not start and stop every few days.",
       "position": [
         1120.0,
         40.0
@@ -307,7 +307,7 @@
       "id": "a998e784-8d95-5420-8f28-167d409a8b83",
       "type": "Expression",
       "name": "Borehole",
-      "description": "The borehole gives 3 ML/day while the pump is on.",
+      "description": "The borehole gives 3 ML/day while the pump is on. That is 35 l/s, as much as one good borehole can give, and a quarter of what the town needs in summer.",
       "position": [
         1390.0,
         40.0
@@ -321,7 +321,7 @@
       "id": "345424b6-1dc9-5dc3-b01e-ab895d99ac08",
       "type": "Splitter",
       "name": "Network",
-      "description": "Divides the water of the town: 70% is for houses and 30% for industry.",
+      "description": "Divides the water of the town: 70% is for houses and 30% for industry. This is assumed; for a real town the water bills show it.",
       "position": [
         1390.0,
         260.0
