@@ -8,6 +8,7 @@ FOLDER = Path(__file__).resolve().parents[1] / "resources" / "examples"
 # In the order of the menu. An opened example has its name until it is saved
 EXAMPLES: dict[str, Path] = {
     "Simple water balance": FOLDER / "simple_water_balance.hydrosim",
+    "Water supply system": FOLDER / "water_supply_system.hydrosim",
 }
 
 # What the first start offers: small enough to be understood at a glance

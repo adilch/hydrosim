@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QTableWidget
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.canvas.connection_item import TempConnectionItem
@@ -280,25 +280,25 @@ def test_numbers_look_the_same_after_an_undo(window, qtbot, path):
     """An undo turns 80 into 80.0."""
     open_example(window, path.stem)
 
-    def tables():
+    def forms():
         shown = {}
         for shown_element in window._graph.elements.values():
             def read(dialog, name=shown_element.name):
-                table = getattr(dialog, "_table", None)
-                if table is not None:
-                    shown[name] = [
-                        table.item(row, column).text()
-                        for row in range(table.rowCount())
-                        for column in range(table.columnCount())]
+                shown[name] = [line.text() for line in dialog.findChildren(QLineEdit)], [
+                    table.item(row, column).text()
+                    for table in dialog.findChildren(QTableWidget)
+                    for row in range(table.rowCount())
+                    for column in range(table.columnCount())]
             in_dialog(lambda: window._open_property_dialog(shown_element), read)
         return shown, window._toolbar._meta_label.text()
 
-    before = tables()
-    assert before[0] and before[1] == "Δt = 1 day · 365 steps"
+    before = forms()
+    assert any(cells for _, cells in before[0].values())
+    assert before[1].startswith("Δt = 1 day · 365 steps")
     window._canvas.zoom_to_fit()
     drag(window, qtbot, next(iter(window._scene.element_items.values())), 20)
     undo(window, qtbot)
-    assert tables() == before
+    assert forms() == before
 
 
 def test_whole_numbers_of_a_series_look_the_same_after_an_undo(window, qtbot):

@@ -89,7 +89,7 @@ def model_with_outlets():
 
 def start_model(rng):
     """One of the example models, one with outlets, or an empty one."""
-    path = rng.choice([None, "outlets", "outlets", *EXAMPLES])
+    path = rng.choice([None, *["outlets"] * 3, *EXAMPLES])
     if path in (None, "outlets"):
         graph = model_with_outlets() if path else ModelGraph()
         if rng.random() < 0.5:
@@ -409,7 +409,8 @@ def change_reading(rng, graph, table):
     if rng.random() < 0.5:
         values["points"] = rng.choice(POINTS)
     points  = values.get("points", table.points)
-    is_good = points in POINTS[:2] or (points == POINTS[2] and values["read_with"] in ("input", "elapsed"))
+    last    = {"month": 12, "day_of_year": 366}.get(values["read_with"])
+    is_good = bool(points) and (last is None or all(1 <= at <= last for at, _ in points))
     lost    = {} if values["read_with"] == "input" else {
         link: ends for link, ends in links.items() if ends[2] == table.id}
     try:

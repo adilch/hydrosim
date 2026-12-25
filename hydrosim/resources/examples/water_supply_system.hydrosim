@@ -1,0 +1,549 @@
+{
+  "hydrosim_version": "1.0",
+  "file_format_version": "2",
+  "metadata": {
+    "name": "Water supply system",
+    "description": "",
+    "author": "",
+    "created": "2026-12-25T03:49:36.940904+00:00",
+    "modified": "2026-12-25T03:49:36.940904+00:00"
+  },
+  "simulation_settings": {
+    "start_time": 0.0,
+    "end_time": 365.0,
+    "dt": 1.0,
+    "time_mode": "calendar",
+    "start_date": "2020-07-01",
+    "runs": 100
+  },
+  "elements": [
+    {
+      "id": "034e4b1f-f832-5d0d-878f-4dd6177ce81b",
+      "type": "RainGenerator",
+      "name": "Rain",
+      "description": "Daily rain, made up anew for each run. It is wet from May to September and dry in summer, with about 800 mm in a usual year.",
+      "position": [
+        40.0,
+        260.0
+      ],
+      "parameters": {
+        "months": [
+          [
+            0.08,
+            0.35,
+            6
+          ],
+          [
+            0.08,
+            0.35,
+            6
+          ],
+          [
+            0.12,
+            0.4,
+            6
+          ],
+          [
+            0.2,
+            0.5,
+            7
+          ],
+          [
+            0.28,
+            0.6,
+            8
+          ],
+          [
+            0.35,
+            0.65,
+            9
+          ],
+          [
+            0.35,
+            0.65,
+            9
+          ],
+          [
+            0.33,
+            0.62,
+            8
+          ],
+          [
+            0.28,
+            0.55,
+            7
+          ],
+          [
+            0.2,
+            0.48,
+            6
+          ],
+          [
+            0.14,
+            0.42,
+            6
+          ],
+          [
+            0.1,
+            0.38,
+            6
+          ]
+        ],
+        "shape": 0.75,
+        "units": "mm/day"
+      }
+    },
+    {
+      "id": "acfc102b-13d1-5a49-9a5a-52e37c136369",
+      "type": "Constant",
+      "name": "Catchment",
+      "description": "The area that drains to the dam. 1 mm of water on 1 km2 is 1 ML.",
+      "position": [
+        40.0,
+        480.0
+      ],
+      "parameters": {
+        "value": 40,
+        "units": "km2"
+      }
+    },
+    {
+      "id": "5d6fb9b8-84d0-53d5-b762-3321c569ea94",
+      "type": "Expression",
+      "name": "Runoff",
+      "description": "The first 10 mm of rain in a day soak in. Of the rest, 60% runs off.",
+      "position": [
+        310.0,
+        260.0
+      ],
+      "parameters": {
+        "formula": "max(0, Rain - 10) * 0.6 * Catchment",
+        "output_units": "ML/day"
+      }
+    },
+    {
+      "id": "97541242-88de-5759-9fe7-b1f65263e9e1",
+      "type": "Routing",
+      "name": "Creek",
+      "description": "The runoff needs 3 days on average to reach the dam, and floods get flatter on the way.",
+      "position": [
+        580.0,
+        260.0
+      ],
+      "parameters": {
+        "method": "reservoirs",
+        "days": 3,
+        "count": 2,
+        "x": 0.2,
+        "shares": [],
+        "starting_flow": 0,
+        "units": "ML"
+      }
+    },
+    {
+      "id": "cb33f7a4-c9da-595f-8a40-0f317302c55c",
+      "type": "Constant",
+      "name": "Spring",
+      "description": "A spring that gives the same all year, also in a drought.",
+      "position": [
+        580.0,
+        480.0
+      ],
+      "parameters": {
+        "value": 1.5,
+        "units": "ML/day"
+      }
+    },
+    {
+      "id": "1b782cd3-d63a-563e-b80a-11f0987522d1",
+      "type": "Sum",
+      "name": "Inflow",
+      "description": "All water that reaches the dam: creek, spring and borehole.",
+      "position": [
+        850.0,
+        480.0
+      ],
+      "parameters": {
+        "units": "ML/day"
+      }
+    },
+    {
+      "id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "type": "Pool",
+      "name": "Dam",
+      "description": "A small dam for 3000 ML, two thirds full at the start. The last 100 ML lie below the outlet. The town is served first, then the river, then the farm.",
+      "position": [
+        1120.0,
+        480.0
+      ],
+      "parameters": {
+        "initial": 2000,
+        "lower": 100,
+        "upper": 3000,
+        "outlets": [
+          [
+            "Town",
+            1,
+            0
+          ],
+          [
+            "River",
+            2,
+            1.5
+          ],
+          [
+            "Farm",
+            3,
+            0
+          ]
+        ],
+        "sharing": "equal",
+        "units": "ML"
+      }
+    },
+    {
+      "id": "51ed899a-6441-5bef-857e-dfc1566beb0b",
+      "type": "LookupTable",
+      "name": "Town_need",
+      "description": "What the town asks for in each month. In summer it is twice as much, for the gardens.",
+      "position": [
+        850.0,
+        700.0
+      ],
+      "parameters": {
+        "read_with": "month",
+        "points": [
+          [
+            1,
+            12
+          ],
+          [
+            2,
+            12
+          ],
+          [
+            3,
+            10
+          ],
+          [
+            4,
+            8
+          ],
+          [
+            5,
+            7
+          ],
+          [
+            6,
+            6
+          ],
+          [
+            7,
+            6
+          ],
+          [
+            8,
+            6
+          ],
+          [
+            9,
+            7
+          ],
+          [
+            10,
+            8
+          ],
+          [
+            11,
+            10
+          ],
+          [
+            12,
+            11
+          ]
+        ],
+        "between": "previous",
+        "outside": "hold",
+        "units": "ML/day"
+      }
+    },
+    {
+      "id": "79fa3a3f-acec-54b3-add7-5e790b932c1b",
+      "type": "Selector",
+      "name": "Farm_need",
+      "description": "The farm asks for 6 ML/day. When the dam is below 600 ML, it has to do with 3 ML/day.",
+      "position": [
+        850.0,
+        40.0
+      ],
+      "parameters": {
+        "cases": [
+          [
+            "Dam < 600",
+            "3"
+          ]
+        ],
+        "otherwise": "6",
+        "units": "ML/day"
+      }
+    },
+    {
+      "id": "487c6032-4452-5a75-a6d5-af59293a39d9",
+      "type": "Switch",
+      "name": "Pump",
+      "description": "Starts the borehole when the dam falls below 400 ML, and stops it when there are 600 ML again.",
+      "position": [
+        1120.0,
+        40.0
+      ],
+      "parameters": {
+        "turns_on": "below",
+        "on_at": 400,
+        "off_at": 600,
+        "on_at_start": false
+      }
+    },
+    {
+      "id": "a998e784-8d95-5420-8f28-167d409a8b83",
+      "type": "Expression",
+      "name": "Borehole",
+      "description": "The borehole gives 3 ML/day while the pump is on.",
+      "position": [
+        1390.0,
+        40.0
+      ],
+      "parameters": {
+        "formula": "Pump * 3",
+        "output_units": "ML/day"
+      }
+    },
+    {
+      "id": "345424b6-1dc9-5dc3-b01e-ab895d99ac08",
+      "type": "Splitter",
+      "name": "Network",
+      "description": "Divides the water of the town: 70% is for houses and 30% for industry.",
+      "position": [
+        1390.0,
+        260.0
+      ],
+      "parameters": {
+        "mode": "share",
+        "outlets": [
+          [
+            "Houses",
+            0.7
+          ],
+          [
+            "Industry",
+            0.3
+          ]
+        ],
+        "units": "ML/day"
+      }
+    },
+    {
+      "id": "5a9f1263-e4fd-5431-a8b6-531bdf4df543",
+      "type": "RunningTotal",
+      "name": "Shortage",
+      "description": "Adds up the water that was asked for and not delivered. The cut of the farm is not in it, because the farm asks for less then.",
+      "position": [
+        1390.0,
+        700.0
+      ],
+      "parameters": {
+        "starting_value": 0,
+        "units": "ML"
+      }
+    },
+    {
+      "id": "62a732b4-0625-5744-ab85-645917dd4b6c",
+      "type": "TimeHistoryResult",
+      "name": "Storage_chart",
+      "description": "The water in the dam, and the shortage added up since the start.",
+      "position": [
+        1660.0,
+        480.0
+      ],
+      "parameters": {
+        "title": "Water in the dam",
+        "y_axis_label": "Volume",
+        "y_axis_units": "ML",
+        "show_grid": true,
+        "y_min": null,
+        "y_max": null
+      }
+    },
+    {
+      "id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "type": "TimeHistoryResult",
+      "name": "Deliveries_chart",
+      "description": "Who gets how much water, and what the borehole gives.",
+      "position": [
+        1660.0,
+        260.0
+      ],
+      "parameters": {
+        "title": "Deliveries",
+        "y_axis_label": "Flow",
+        "y_axis_units": "ML/day",
+        "show_grid": true,
+        "y_min": null,
+        "y_max": null
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "2d6f7c96-4ead-41a3-aaa5-c37658dce617",
+      "from_element_id": "034e4b1f-f832-5d0d-878f-4dd6177ce81b",
+      "from_port_name": "value",
+      "to_element_id": "5d6fb9b8-84d0-53d5-b762-3321c569ea94",
+      "to_port_name": "Rain"
+    },
+    {
+      "id": "51921581-5846-4cd0-a756-373b548f6daa",
+      "from_element_id": "acfc102b-13d1-5a49-9a5a-52e37c136369",
+      "from_port_name": "value",
+      "to_element_id": "5d6fb9b8-84d0-53d5-b762-3321c569ea94",
+      "to_port_name": "Catchment"
+    },
+    {
+      "id": "447f72d9-bf56-4fcd-9e18-50bd2b5be5a8",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "storage",
+      "to_element_id": "79fa3a3f-acec-54b3-add7-5e790b932c1b",
+      "to_port_name": "Dam"
+    },
+    {
+      "id": "dfad0f12-ca7c-4ba5-8f04-c7d07ecabf27",
+      "from_element_id": "487c6032-4452-5a75-a6d5-af59293a39d9",
+      "from_port_name": "on",
+      "to_element_id": "a998e784-8d95-5420-8f28-167d409a8b83",
+      "to_port_name": "Pump"
+    },
+    {
+      "id": "4c9d4404-f484-45f5-bc8b-d2ba8f985b74",
+      "from_element_id": "5d6fb9b8-84d0-53d5-b762-3321c569ea94",
+      "from_port_name": "value",
+      "to_element_id": "97541242-88de-5759-9fe7-b1f65263e9e1",
+      "to_port_name": "inflow"
+    },
+    {
+      "id": "0287d159-d4e6-460b-99b5-cf0fc1028859",
+      "from_element_id": "a998e784-8d95-5420-8f28-167d409a8b83",
+      "from_port_name": "value",
+      "to_element_id": "1b782cd3-d63a-563e-b80a-11f0987522d1",
+      "to_port_name": "in_1"
+    },
+    {
+      "id": "0b83124e-0917-4906-ab9e-b6a9998f1c4f",
+      "from_element_id": "97541242-88de-5759-9fe7-b1f65263e9e1",
+      "from_port_name": "outflow",
+      "to_element_id": "1b782cd3-d63a-563e-b80a-11f0987522d1",
+      "to_port_name": "in_2"
+    },
+    {
+      "id": "ef0c5e7c-f672-4819-a9c7-05cf84a8b93f",
+      "from_element_id": "cb33f7a4-c9da-595f-8a40-0f317302c55c",
+      "from_port_name": "value",
+      "to_element_id": "1b782cd3-d63a-563e-b80a-11f0987522d1",
+      "to_port_name": "in_3"
+    },
+    {
+      "id": "4d85735a-ece3-46ea-b5ac-54b83ba1b4d7",
+      "from_element_id": "1b782cd3-d63a-563e-b80a-11f0987522d1",
+      "from_port_name": "total",
+      "to_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "to_port_name": "inflow_1"
+    },
+    {
+      "id": "ac4e6006-d1b0-4aea-bc00-308282118239",
+      "from_element_id": "51ed899a-6441-5bef-857e-dfc1566beb0b",
+      "from_port_name": "value",
+      "to_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "to_port_name": "Town_demand"
+    },
+    {
+      "id": "7b56c16b-4c94-4331-b5a3-c0a1078c5443",
+      "from_element_id": "79fa3a3f-acec-54b3-add7-5e790b932c1b",
+      "from_port_name": "value",
+      "to_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "to_port_name": "Farm_demand"
+    },
+    {
+      "id": "6c88354a-4040-4844-99c7-e8b344e42bd0",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "storage",
+      "to_element_id": "487c6032-4452-5a75-a6d5-af59293a39d9",
+      "to_port_name": "level"
+    },
+    {
+      "id": "ff92a2de-f00f-4b63-84f1-42cb897cf148",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "Town",
+      "to_element_id": "345424b6-1dc9-5dc3-b01e-ab895d99ac08",
+      "to_port_name": "inflow"
+    },
+    {
+      "id": "26323ff6-123c-4460-87fe-dd2a950edb86",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "unmet",
+      "to_element_id": "5a9f1263-e4fd-5431-a8b6-531bdf4df543",
+      "to_port_name": "rate"
+    },
+    {
+      "id": "be4883f3-e8d4-45e1-8123-7135887dff90",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "storage",
+      "to_element_id": "62a732b4-0625-5744-ab85-645917dd4b6c",
+      "to_port_name": "series_1"
+    },
+    {
+      "id": "0c9b9784-a3e0-4b93-92d4-b742808404f9",
+      "from_element_id": "5a9f1263-e4fd-5431-a8b6-531bdf4df543",
+      "from_port_name": "total",
+      "to_element_id": "62a732b4-0625-5744-ab85-645917dd4b6c",
+      "to_port_name": "series_2"
+    },
+    {
+      "id": "9fa395f7-361e-440a-8ab0-ebcdff21aa86",
+      "from_element_id": "a998e784-8d95-5420-8f28-167d409a8b83",
+      "from_port_name": "value",
+      "to_element_id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "to_port_name": "series_1"
+    },
+    {
+      "id": "6044f370-f138-415e-90d5-feba91b70923",
+      "from_element_id": "345424b6-1dc9-5dc3-b01e-ab895d99ac08",
+      "from_port_name": "Houses",
+      "to_element_id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "to_port_name": "series_2"
+    },
+    {
+      "id": "9c0b2255-78dc-4c0c-a39f-b144427cd31d",
+      "from_element_id": "345424b6-1dc9-5dc3-b01e-ab895d99ac08",
+      "from_port_name": "Industry",
+      "to_element_id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "to_port_name": "series_3"
+    },
+    {
+      "id": "205ad463-0699-497e-914a-23e7c2c034df",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "River",
+      "to_element_id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "to_port_name": "series_4"
+    },
+    {
+      "id": "c8bf540f-273a-4642-8a05-b661db43c7b8",
+      "from_element_id": "55ddf24b-3e14-56c3-b2f4-fe4d2881e510",
+      "from_port_name": "Farm",
+      "to_element_id": "c9b50fa6-89f2-507a-8317-699f2aec15ca",
+      "to_port_name": "series_5"
+    }
+  ],
+  "canvas_state": {
+    "zoom": 1.0,
+    "pan_x": 0.0,
+    "pan_y": 0.0
+  }
+}

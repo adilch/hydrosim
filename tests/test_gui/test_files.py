@@ -594,7 +594,7 @@ def example_files():
 
 def test_the_menu_lists_every_example(window, example_files):
     names_in_menu = [entry.text() for entry in window._example_menu.actions()]
-    assert names_in_menu == list(example_files) and names_in_menu[0] == SIMPLE
+    assert names_in_menu == [SIMPLE, "Water supply system"]
     assert set(example_files.values()) == set(examples.FOLDER.iterdir())
     assert window._example_menu.title() == "Open Example"
     file_menu = window.menuBar().actions()[0].menu()

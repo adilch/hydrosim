@@ -22,7 +22,7 @@ from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model import snapshot
 from hydrosim.model.elements import ELEMENT_TYPES, Sum
-from tests.test_model.test_examples import EXAMPLES
+from tests.test_model.test_examples import OLD_EXAMPLES
 
 
 def _conn(a, ap, b, bp):
@@ -328,7 +328,7 @@ def _several(runs=1, seed=1):
     return SimulationSettings(0.0, 365.0, 1.0, "elapsed", None, runs=runs, seed=seed)
 
 
-@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", OLD_EXAMPLES, ids=lambda p: p.stem)
 def test_file_version_of_the_examples(path):
     """Without anything new, the file is the one that an earlier version of HydroSim can open."""
     graph, settings, metadata = ModelSerialiser.load(path)

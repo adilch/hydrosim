@@ -8,7 +8,7 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model.serialiser import ModelSerialiser
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = {   # (element, output): (sum over the run, last value), from before this work
+EXAMPLES = {   # (element, output): (sum over the run, last value). Of several runs it is the median
     ROOT / "Hawkesbury_Water_Balance_2020.hydrosim": {
         ("SoilMoisture", "storage"): (70834.925, 200.0),
         ("SoilMoisture", "overflow"): (443.9, 0.29),
@@ -24,7 +24,12 @@ EXAMPLES = {   # (element, output): (sum over the run, last value), from before 
     ROOT / "hydrosim/resources/examples/simple_water_balance.hydrosim": {
         ("SoilMoisture", "storage"): (52885.8, 150.0),
     },
+    ROOT / "hydrosim/resources/examples/water_supply_system.hydrosim": {
+        ("Dam", "storage"): (673157.0932848444, 2041.0595571078034),
+    },
 }
+# From before the elements for water supply and several runs, and saved as they always were
+OLD_EXAMPLES = [path for path in EXAMPLES if path.stem != "water_supply_system"]
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
