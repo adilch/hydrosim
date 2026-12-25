@@ -18,8 +18,8 @@ from hydrosim.gui.canvas.scene import HydroScene
 from hydrosim.model import editing
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, element, element_button, in_dialog, item,
-    move_mouse_to, open_example, place, press, state,
+    LEFT, add_by_click, assert_in_step, click_in_menu, element, element_button, in_dialog, item,
+    move_mouse_to, open_example, place, press, state, text_field,
 )
 from tests.test_gui.test_look import colour_of
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
@@ -78,6 +78,14 @@ def wide(real_font, window):
     window.resize(2400, 900)
     window._ribbon.show_tab("Build")
     assert len(row(window)) == len(catalogue.ENTRIES)
+    return window
+
+
+@pytest.fixture
+def usual(real_font, window):
+    """The window as it opens, with the look of the app: some groups have their buttons, others are folded."""
+    window._ribbon.show_tab("Build")
+    assert element_button(window, "Constant") and folded(window)
     return window
 
 
@@ -175,104 +183,125 @@ def test_a_click_adds_the_element(wide, qtbot):
     assert state(wide) == after
 
 
-def test_ok_in_the_dialog_is_a_step_of_its_own(window, qtbot):
+def test_ok_in_the_dialog_is_a_step_of_its_own(usual, qtbot):
     def change(dialog):
         dialog._value_spin.setValue(7.0)
         qtbot.mouseClick(dialog._ok_btn, LEFT)
 
-    assert add_by_click(window, "Constant", change).value == 7.0
-    undo(window, qtbot)
-    assert element(window, "Constant_1").value != 7.0
-    undo(window, qtbot)
-    assert window._graph.element_count == 0 and not window._act_undo.isEnabled()
+    assert add_by_click(usual, "Constant", change).value == 7.0
+    undo(usual, qtbot)
+    assert element(usual, "Constant_1").value != 7.0
+    undo(usual, qtbot)
+    assert usual._graph.element_count == 0 and not usual._act_undo.isEnabled()
 
 
-def test_the_new_element_alone_is_selected(window, qtbot):
-    open_example(window, HAWKESBURY)
-    for card in cards(window):
+def test_the_new_element_alone_is_selected(usual, qtbot):
+    """And the canvas has the keyboard, wherever that was."""
+    open_example(usual, HAWKESBURY)
+    for card in cards(usual):
         card.setSelected(True)
-    next(iter(window._scene.connection_items.values())).setSelected(True)
-    new, count = add_by_click(window, "Pool"), window._graph.element_count
-    assert window._scene.selectedItems() == [item(window, new.name)]
-    assert QApplication.focusWidget() is window._canvas
+    next(iter(usual._scene.connection_items.values())).setSelected(True)
+    text_field(usual)
+    new, count = add_by_click(usual, "Pool"), usual._graph.element_count
+    assert usual._scene.selectedItems() == [item(usual, new.name)]
+    assert QApplication.focusWidget() is usual._canvas
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
-    assert element(window, new.name) is None and window._graph.element_count == count - 1
+    assert element(usual, new.name) is None and usual._graph.element_count == count - 1
 
 
-def test_the_window_ends_well_with_an_element_selected(window, qtbot):
+def test_the_window_ends_well_with_an_element_selected(usual, qtbot):
     """The scene is deleted after the window was closed, and then still tells that its selection has changed."""
-    add_by_click(window, "Constant")
-    window._saved_state = window._history.current
+    add_by_click(usual, "Constant")
+    usual._saved_state = usual._history.current
     with qtbot.capture_exceptions() as errors:
-        assert window.close()
-        sip.delete(window._scene)
+        assert usual.close()
+        sip.delete(usual._scene)
     assert errors == []
 
 
 @pytest.mark.parametrize("zoom", [0.4, 1.0, 2.0])
-def test_ten_clicks_give_ten_cards_that_do_not_touch(window, zoom):
-    window._canvas._zoom_by(zoom)
+def test_ten_clicks_give_ten_cards_that_do_not_touch(usual, zoom):
+    usual._canvas._zoom_by(zoom)
     for n in range(1, 11):
-        new = add_by_click(window, "Constant")
-        assert len(cards(window)) == n
-        assert not touching(map(outline, cards(window)))
-        assert seen(window).contains(outline(item(window, new.name)))
-        assert window._canvas.transform().m11() == pytest.approx(zoom)
-    assert all(card.x() % 20 == card.y() % 20 == 0 for card in cards(window))
-    assert_in_step(window)
+        new = add_by_click(usual, "Constant")
+        assert len(cards(usual)) == n
+        assert not touching(map(outline, cards(usual)))
+        assert seen(usual).contains(outline(item(usual, new.name)))
+        assert usual._canvas.transform().m11() == pytest.approx(zoom)
+    assert all(card.x() % 20 == card.y() % 20 == 0 for card in cards(usual))
+    assert_in_step(usual)
 
 
-def test_every_kind_of_card_finds_its_place(window):
+def test_every_kind_of_card_finds_its_place(usual):
     """Their heights are not the same. The example has cards that lie off the grid as well."""
-    open_example(window, HAWKESBURY)
-    window._canvas.zoom_to_fit()
-    item(window, "PET").element.position = (-333.25, 87.5)
-    window._after_edit()
-    before = len(touching(map(outline, cards(window))))
+    open_example(usual, HAWKESBURY)
+    usual._canvas.zoom_to_fit()
+    item(usual, "PET").element.position = (-333.25, 87.5)
+    usual._after_edit()
+    before = len(touching(map(outline, cards(usual))))
     for kind in ELEMENT_TYPES:
-        new = item(window, add_by_click(window, kind).name)
+        new = item(usual, add_by_click(usual, kind).name)
         assert card_size(new.element) == outline(new).size()
-        assert len(touching(map(outline, cards(window)))) == before, kind
-    assert len({outline(card).height() for card in cards(window)}) >= 4
+        assert len(touching(map(outline, cards(usual)))) == before, kind
+    assert len({outline(card).height() for card in cards(usual)}) >= 4
 
 
-def test_the_view_stays_where_it_is_if_the_card_can_be_seen(window):
-    window._canvas.centerOn(-700, 420)
-    before = seen(window)
+def test_the_view_stays_where_it_is_if_the_card_can_be_seen(usual):
+    usual._canvas.centerOn(-700, 420)
+    before = seen(usual)
     for _ in range(3):
-        add_by_click(window, "Constant")
-    assert seen(window) == before
+        add_by_click(usual, "Constant")
+    assert seen(usual) == before
+
+
+def dialogs_opened_by(act):
+    """How many dialogs open during act() and just after it. Each is cancelled, or act() would never end."""
+    opened = []
+
+    def cancel():
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None:
+            opened.append(dialog)
+            dialog.reject()
+
+    window, timer = QApplication.activeWindow(), QTimer()
+    timer.timeout.connect(cancel)
+    timer.start(0)
+    act()
+    QTest.qWait(20)
+    timer.stop()
+    window.activateWindow()     # as in in_dialog()
+    return len(opened)
 
 
 def test_a_double_click_adds_one_element(wide):
     """As it was needed in the list that the tab has replaced."""
-    in_dialog(lambda: click(element_button(wide, "Sum"), double=True), lambda dialog: dialog.reject())
-    QTest.qWait(20)
+    assert dialogs_opened_by(lambda: click(element_button(wide, "Sum"), double=True)) == 1
     assert [card.element.name for card in cards(wide)] == ["Sum_1"]
     add_by_click(wide, "Sum")       # the next click counts again
     assert len(cards(wide)) == 2
 
 
-def test_the_space_bar_adds_the_element(window, qtbot):
-    button = element_button(window, "Reservoir")
-    button.setFocus()
-    in_dialog(lambda: qtbot.keyClick(button, Qt.Key.Key_Space), lambda dialog: dialog.reject())
-    assert [card.element.name for card in window._scene.selectedItems()] == ["Reservoir_1"]
-    assert QApplication.focusWidget() is window._canvas
+def test_the_space_bar_adds_the_element(wide, qtbot):
+    element_button(wide, "Reservoir").setFocus()
+    assert QApplication.focusWidget() is element_button(wide, "Reservoir")
+    in_dialog(lambda: qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space), lambda dialog: dialog.reject())
+    assert [card.element.name for card in wide._scene.selectedItems()] == ["Reservoir_1"]
+    assert QApplication.focusWidget() is wide._canvas
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
-    assert window._graph.element_count == 0
+    assert wide._graph.element_count == 0
 
 
-def test_elements_can_be_added_during_a_run(window, qtbot, held_run):
-    open_example(window, HAWKESBURY)
-    count = window._graph.element_count
-    press(window, qtbot, Qt.Key.Key_F5)
-    assert window._sim_thread is not None
-    assert add_by_click(window, "Peak").name == "Peak_1"
-    assert window._sim_thread is not None and window._graph.element_count == count + 1
+def test_elements_can_be_added_during_a_run(usual, qtbot, held_run):
+    open_example(usual, HAWKESBURY)
+    count = usual._graph.element_count
+    press(usual, qtbot, Qt.Key.Key_F5)
+    assert usual._sim_thread is not None
+    assert add_by_click(usual, "Peak").name == "Peak_1"
+    assert usual._sim_thread is not None and usual._graph.element_count == count + 1
     held_run.set()
-    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert window._graph.element_count == count + 1 and window._stale_banner.isVisible()
+    qtbot.waitUntil(usual._act_run.isEnabled, timeout=20_000)
+    assert usual._graph.element_count == count + 1 and usual._stale_banner.isVisible()
 
 
 # ── In the smallest window ────────────────────────────────────────────────────
@@ -297,10 +326,9 @@ def test_a_folded_group(narrow, qtbot):
     """It has the icon of its first element, and both have the colour of the category."""
     for button in folded(narrow):
         entries = [entry for entry in catalogue.ENTRIES if entry.group == button.text()]
-        first = element_button(narrow, entries[0].type_name)
-        assert button.icon().pixmap(40, 40).toImage() == first.icon().pixmap(40, 40).toImage()
         assert drawn_in(button.icon()) == COLOURS[entries[0].type_name]
         menu = menu_opened_by(lambda: click(button), qtbot)
+        assert button.icon().pixmap(40, 40).toImage() == menu.actions()[0].icon().pixmap(40, 40).toImage()
         assert [(entry.text(), entry.toolTip()) for entry in menu.actions()] == [
             (entry.label, entry.description) for entry in entries]
         assert menu.toolTipsVisible()
@@ -308,22 +336,14 @@ def test_a_folded_group(narrow, qtbot):
             COLOURS[entry.type_name] for entry in entries]
 
 
-def test_a_click_in_the_menu_of_a_folded_group(narrow, qtbot):
+def test_a_click_in_the_menu_of_a_folded_group(narrow):
     """It does the same as a click on the button."""
-    button = next(button for button in folded(narrow) if button.text() == "Formulas and logic")
+    group  = next(button for button in folded(narrow) if button.text() == "Formulas and logic")
+    switch = next(entry for entry in group.action.menu().actions() if entry.text() == "Switch")
     middle = middle_of_view(narrow)
-
-    def choose():
-        menu  = QApplication.activePopupWidget()
-        entry = next(entry for entry in menu.actions() if entry.text() == "Switch")
-        QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(entry).center())
-
-    def open_and_choose():
-        QTimer.singleShot(30, choose)
-        click(button)
-        qtbot.waitUntil(lambda: bool(cards(narrow)))    # the menu may still be open here
-
-    in_dialog(open_and_choose, lambda dialog: dialog.reject())
+    group.setFocus()        # as after a way with the Tab key
+    assert group.hasFocus()
+    in_dialog(lambda: click_in_menu(group, switch), lambda dialog: dialog.reject())
     (card,) = cards(narrow)
     assert card.element.name == "Switch_1" and card.isSelected()
     centre = outline(card).center()
@@ -389,10 +409,12 @@ def test_a_drop_puts_the_element_where_the_mouse_lets_go(wide, qtbot, drags, on_
     drags.goal = wide._canvas.mapFromScene(-287.0, -61.0)
     assert wide._canvas.viewport().rect().contains(drags.goal)
     place = wide._canvas.mapToScene(drags.goal)
+    text_field(wide)        # it has the keyboard until the drop
     in_dialog(lambda: drag_away(element_button(wide, "Pool")), lambda dialog: dialog.reject())
     new = item(wide, "Pool_1")
     assert new.pos() == place and len(cards(wide)) == 1 + on_a_card
-    assert wide._scene.selectedItems() == [new] and QApplication.focusWidget() is wide._canvas
+    assert wide._scene.selectedItems() == [new]
+    assert QApplication.focusWidget() is wide._canvas
     assert_in_step(wide)
     undo(wide, qtbot)
     assert state(wide) == before and not wide._act_undo.isEnabled()
@@ -500,17 +522,17 @@ def test_a_place_can_be_found_on_a_full_canvas(qapp):
     assert scene.free_place(QPointF(7, 13), QSizeF(200, 100)) == QPointF(-100, -40)
 
 
-def test_the_view_moves_to_a_card_that_would_not_be_seen(window):
+def test_the_view_moves_to_a_card_that_would_not_be_seen(usual):
     """It does not zoom."""
-    window._canvas.zoom_reset()
-    middle = middle_of_view(window)
+    usual._canvas.zoom_reset()
+    middle = middle_of_view(usual)
     for n, (x, y) in enumerate(itertools.product(range(-1100, 1101, 210), range(-700, 701, 110))):
-        editing.add(window._graph, Constant(f"C{n}", position=(middle.x() + x, middle.y() + y)))
-    window._after_edit()
-    before = seen(window)
-    new = outline(item(window, add_by_click(window, "Constant").name))
-    assert not before.intersects(new) and seen(window).contains(new)
-    assert seen(window).size() == before.size() and window._statusbar._zoom_pct_lbl.text() == "100%"
+        editing.add(usual._graph, Constant(f"C{n}", position=(middle.x() + x, middle.y() + y)))
+    usual._after_edit()
+    before = seen(usual)
+    new = outline(item(usual, add_by_click(usual, "Constant").name))
+    assert not before.intersects(new) and seen(usual).contains(new)
+    assert seen(usual).size() == before.size() and usual._statusbar._zoom_pct_lbl.text() == "100%"
 
 
 def test_the_name_is_seen_in_a_view_that_is_lower_than_the_card(wide):

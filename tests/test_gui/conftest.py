@@ -21,9 +21,9 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 import matplotlib
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette, QWindow
+from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit, QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit, QMessageBox, QToolButton, QWidget
 
 from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
@@ -296,7 +296,16 @@ def click_command(window: MainWindow, command: Command) -> None:
 
 
 def element_button(window: MainWindow, type_name: str) -> ElementButton:
-    """The button for a type of element, given the name of its class, in the Build tab, which is shown."""
+    """
+    The button for a type of element, given the name of its class, in the Build tab, which is
+    shown. Fails if the window is so narrow that the button stands in the menu of its group.
+    """
+    button = _any_element_button(window, type_name)
+    assert button.isVisible() and button.isEnabled(), f"The button of {type_name} cannot be clicked"
+    return button
+
+
+def _any_element_button(window: MainWindow, type_name: str) -> ElementButton:
     window._ribbon.show_tab("Build")
     return next(button for button in window._ribbon.findChildren(ElementButton)
                 if button.entry.type_name == type_name)
@@ -304,11 +313,47 @@ def element_button(window: MainWindow, type_name: str) -> ElementButton:
 
 def add_by_click(window: MainWindow, type_name: str,
                  act: Callable[[QDialog], None] = lambda dialog: dialog.reject()) -> ElementBase:
-    """Click the button of an element, and run act on the dialog that opens. Returns the new element."""
-    known = set(window._graph.elements)
-    in_dialog(lambda: QTest.mouseClick(element_button(window, type_name), LEFT), act)
+    """
+    Click an element in the Build tab, as a user does: its button or, if that has no room, the
+    button of its group and then the element in the menu. Runs act on the dialog that opens.
+    Returns the new element.
+    """
+    known, button = set(window._graph.elements), _any_element_button(window, type_name)
+    if button.isVisible():
+        in_dialog(lambda: QTest.mouseClick(button, LEFT), act)
+    else:
+        group = next(shown for shown in window._ribbon._rows["Build"].widgets
+                     if shown.isVisible() and shown.action.menu() is not None
+                     and button.action in shown.action.menu().actions())
+        in_dialog(lambda: click_in_menu(group, button.action), act)
     (new,) = set(window._graph.elements) - known
     return window._graph.get_element(new)
+
+
+def click_in_menu(button: QToolButton, entry: QAction) -> None:
+    """Open the menu of a button and click an entry of it, with the mouse."""
+    assert button.isVisible() and button.isEnabled()
+    errors: list[BaseException] = []
+    ended:  list[bool] = []
+
+    def choose() -> None:
+        menu = QApplication.activePopupWidget()
+        try:
+            assert menu is button.action.menu() and entry.isVisible() and entry.isEnabled()
+            QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(entry).center())
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            if menu is not None:
+                menu.close()        # else the click below may never end
+            ended.append(True)
+
+    QTimer.singleShot(0, choose)
+    QTest.mouseClick(button, LEFT)
+    while not ended:        # Qt may go on before the menu is closed
+        QApplication.processEvents()
+    if errors:
+        raise errors[0]
 
 
 def text_field(window: MainWindow) -> QLineEdit:

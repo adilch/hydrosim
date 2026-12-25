@@ -281,6 +281,7 @@ def test_the_text_is_segoe_ui(windows_fonts, window, qtbot):
 def test_formulas_are_violet(window, qtbot):
     violet = theme.CAT_EXPR.lower()
     assert violet == "#7650be"
+    window.resize(3000, 900)    # with room for the button of an expression
     open_example(window, HAWKESBURY)
     window._canvas.zoom_reset()
     card = item(window, "RunoffRate")
