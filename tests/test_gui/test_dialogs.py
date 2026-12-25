@@ -526,6 +526,19 @@ def test_a_very_long_formula_has_no_colours(dialog_of, qtbot, monkeypatch):
     assert drawn == [] and coloured() == [False, False]
 
 
+def test_a_function_with_too_few_values_is_named_by_test_and_by_ok(dialog_of):
+    """Also in the side of an if_() that Test, with 0 for every element, does not work out."""
+    dialog  = dialog_of(Expression("A", formula="Dam"), Constant("Dam"))
+    message = "if_() needs 3 values: condition, value if true, value if not. It has 2 here."
+    dialog._formula_edit.setPlainText("if_(Dam < 300, 3, if_(Dam < 600, 4))")
+    dialog._run_test()
+    assert dialog._test_result.text() == f"Error: {message}"
+    assert dialog._formula_err.text() == message and not dialog._ok_btn.isEnabled()
+    dialog._formula_edit.setPlainText("if_(Dam < 300, 3, if_(Dam < 600, 4, 5))")
+    dialog._run_test()
+    assert dialog._test_result.text().startswith("= 3") and dialog._ok_btn.isEnabled()
+
+
 def test_an_unknown_output_in_an_old_formula_is_only_shown(dialog_of):
     dialog = dialog_of(Expression("A", formula="Soil.nope"), WaterStore("Soil"))
     assert dialog._reason.text() == "'Soil' has no output 'nope'"

@@ -109,11 +109,11 @@ class TimeSeries(ElementBase):
             return
 
         rows = [(row[0], row[1]) for row in self.data]
-        is_stepped, ahead = self.interpolation == InterpolationType.STEP, POINT_TOLERANCE
+        is_stepped, late = self.interpolation == InterpolationType.STEP, 0.0
         if is_stepped and settings is not None:
             exact  = settings.exact_points([time for time, _ in rows])
             rows   = list(dict(zip(exact, (value for _, value in rows))).items())   # the later one holds
-            ahead += settings.typed_late
+            late   = settings.typed_late
         times  = np.array([time for time, _ in rows], dtype=np.float64)
         values = np.array([value for _, value in rows], dtype=np.float64)
 
@@ -123,7 +123,7 @@ class TimeSeries(ElementBase):
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
-        self._interpolator = (lambda t: read(t + ahead)) if is_stepped else read
+        self._interpolator = (lambda t: read(t + POINT_TOLERANCE + late)) if is_stepped else read
         self._prepared = True
 
     def prepare_run(self, run: RunInfo) -> None:

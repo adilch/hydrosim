@@ -155,19 +155,25 @@ class SimulationSettings:
         The exact times of the rows of a table, given from the first to the last. They stay in
         this order. If two become the same time, the later one holds.
 
+        A row is only ever moved to an earlier time. One that was rounded down is read on time as
+        it is. If it were moved to a later time, it could miss its step: in a run from 0.0104 on
+        in steps of a quarter hour, 0.0208 belongs to the step at 0.020817, which is before 1/48.
+
         A row with six decimals or more stays as it was typed. The steps read it on time anyway,
         see POINT_TOLERANCE, and data by seconds have rows beside each hour that exact_time()
-        would take for it. By chance some of those have fewer decimals: 3602 seconds are 0.04169
-        days. So a whole second stays too. That leaves out nothing: a time that comes late since
-        it was rounded up to four or five decimals is never a whole second.
+        would take for it. By chance some of those have five decimals: 3602 seconds are 0.04169
+        days. So a row is moved by half of its last decimal at the most, which is all that
+        rounding can have added: 1/24 with five decimals is 0.04167.
         """
         # The start is looked at once, since a table can have many rows
         exact_one = exact_time if self.exact_start == self.start_time else self.exact_point
         exact: list[float] = []
         after = math.inf
         for t in reversed(times):
-            if round(t, 5) == t and round(round(t * 86_400) / 86_400, 6) != t:
-                t = exact_one(t)
+            if round(t, 5) == t:
+                earlier = min(t, exact_one(t))
+                if t - earlier <= (5e-5 if round(t, 4) == t else 5e-6):
+                    t = earlier
             after = min(t, after)
             exact.append(after)
         return exact[::-1]

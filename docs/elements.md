@@ -64,8 +64,9 @@ All times are in days. An hour is 1/24 of a day, and a minute is 1/1440.
 
 Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing. It also holds for the times in a table that is read step by step: a [Time Series](#time-series) with *Step*, and a [Lookup Table](#lookup-table) that is read with *Days since the start* and *Previous value*. It does not hold in formulas.
 
-- **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for 1/2, 1/3 and so on up to 1/24 of the first day: 0.1429 is taken as 1/7, but 0.7143 not as 5/7. And they are enough in a table whose rows are a whole number of steps after a start that is typed in the same way: 0.0556, 1.0556, 2.0556.
+- **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for 1/2, 1/3 and so on up to 1/24 of the first day: 0.1429 is taken as 1/7, but 0.7143 not as 5/7.
 - **All other times need six decimals**, such as quarter hours and minutes. A time with six decimals stays as it is typed.
+- **Let a run start at a whole or half hour.** The box for the start has only four decimals. With 0.0104 for 0:15, all steps begin a little too early, and a row can come one step late, also with six decimals. Rows that are whole days after the start are right all the same, if they are typed like it: 0.0104, 1.0104, 2.0104.
 
 A quarter hour with four decimals can be a little too late. Then the step that begins there still gets the row before it, and no message says so. Here the value of each row is the number of its quarter hour:
 
@@ -572,21 +573,25 @@ The run begins with the *Initial storage*. What goes in is always what comes out
 
 **What to know.** Evaporation and seepage have no input of their own. Link them as a negative inflow. The *Lower limit* holds for the users and not for losses, as a dam goes on drying up below its outlet. The users then wait until inflow has filled it up again.
 
-**A loss has to stop by itself when the store is empty.** The Pool takes out all that you link, also from an empty store. Then the storage falls below 0, and later inflow pays that back first, so the shortages come out too high. For a loss of 4 ML/day, do not link a Constant of -4, but an Expression with this formula:
+**All losses belong in one formula that stops when the store is empty.** The Pool takes out all that you link, also from an empty store. Then the storage falls below 0, and later inflow pays that back first, so the shortages come out too high. For 4 ML/day of evaporation and 3 ML/day of seepage, do not link Constants of -4 and -3, but one Expression with this formula:
 
-`-min(4, Dam / dt)`
+`-min(4 + 3, max(0, Dam / dt))`
 
-`Dam / dt` is the flow that empties the dam in one step. Here a dam holds 5 ML at the start, its lower limit is 0, and a town asks for 1 ML/day:
+- `Dam / dt` is the flow that empties the dam in one step.
+- An Expression for each loss does not work. Each of them would take the last water once more, and the storage would fall below 0 all the same.
+- The `max(0, …)` is for a store that something else has taken below 0. Without it, the loss would bring water in.
 
-| Day | River | Storage with -4 | Town with -4 | Storage with the formula | Town with the formula |
+Here a dam holds 10 ML at the start, its lower limit is 0, and a town asks for 1 ML/day:
+
+| Day | River | Storage with -4 and -3 | Town with -4 and -3 | Storage with the formula | Town with the formula |
 |---|---|---|---|---|---|
-| 0 | 0 | 0 | 1 | 0 | 1 |
-| 1 | 0 | -4 | 0 | 0 | 0 |
-| 2 | 0 | -8 | 0 | 0 | 0 |
-| 3 | 10 | -2 | 0 | 9 | 1 |
-| 4 | 10 | 3 | 1 | 14 | 1 |
+| 0 | 0 | 2 | 1 | 2 | 1 |
+| 1 | 0 | -5 | 0 | 0 | 0 |
+| 2 | 0 | -12 | 0 | 0 | 0 |
+| 3 | 15 | -4 | 0 | 14 | 1 |
+| 4 | 15 | 3 | 1 | 21 | 1 |
 
-On day 3 the river brings 10 ML. With -4 the town still gets nothing.
+On day 3 the river brings 15 ML. With -4 and -3 the town still gets nothing.
 
 **Example.**
 
@@ -1288,7 +1293,7 @@ The median of the shortage is 0: in most years nobody runs short. The upper end 
 | Setting | Value |
 |---|---|
 | Name | Losses |
-| Formula | `-min(2.7, Dam / dt)` |
+| Formula | `-min(2.7, max(0, Dam / dt))` |
 | Output Units | ML/day |
 
 2. *Take the borehole away.* Open the example again, so that the losses are gone, and change the formula of `Borehole` to `Pump * 0`.

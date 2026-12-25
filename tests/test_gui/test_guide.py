@@ -383,25 +383,38 @@ def test_muskingum_with_a_pencil():
         assert run_element(reach, {"inflow": inflow}, step)["outflow"] == pytest.approx(given), (k, x, step)
 
 
-def test_a_loss_that_stops_when_the_store_is_empty():
-    """The Constant that the guide warns of, and the formula that it gives instead."""
+def pool_with_losses(formulas, river, initial):
+    """What is in the Pool "Dam" after each step, and what the town gets. It asks for 1 ML/day."""
+    graph = ModelGraph()
+    dam   = Pool("Dam", initial=initial, outlets=[["Town", 1, 1]])
+    editing.add(graph, dam)
+    for element in (TimeSeries("River", data=[[day, flow] for day, flow in enumerate(river)]),
+                    *(Expression(f"Loss_{n}", formula) for n, formula in enumerate(formulas))):
+        editing.add(graph, element)
+        editing.link(graph, element.id, "value", dam.id, dam.growing_inputs()[-1])
+    return run_graph(graph, run_settings(len(river)), [(dam, "storage"), (dam, "Town")])
+
+
+def test_losses_that_stop_when_the_store_is_empty():
+    """Two losses: the Constants that the guide warns of, and the one formula that it gives instead."""
     text = section("Pool")
-    loss = only([code for code in codes(text) if "min(" in code], "Pool, a formula for a loss")
-    rows = table("Pool", "Day", "River", "Storage with -4", "Town with -4",
+    loss = only([code for code in codes(text) if "min(" in code], "Pool, a formula for the losses")
+    rows = table("Pool", "Day", "River", "Storage with -4 and -3", "Town with -4 and -3",
                  "Storage with the formula", "Town with the formula")
-    assert len(rows) >= 5
-    for formula, column in ("-4", 2), (loss, 4):
-        graph = ModelGraph()
-        dam   = Pool("Dam", initial=5, outlets=[["Town", 1, 1]])
-        river = TimeSeries("River", data=[[number(row[0]), number(row[1])] for row in rows])
-        taken = Expression("Losses", formula)
-        for element in (dam, river, taken):
-            editing.add(graph, element)
-        editing.link(graph, river.id, "value", dam.id, "inflow_1")
-        editing.link(graph, taken.id, "value", dam.id, "inflow_2")
-        given = run_graph(graph, run_settings(len(rows)), [(dam, "storage"), (dam, "Town")])
-        for row, *values in zip(rows, *given, strict=True):
-            assert agrees(row[column], values[0]) and agrees(row[column + 1], values[1]), (formula, row, values)
+    assert "a dam holds 10 ML at the start" in text and "4 + 3" in loss
+    assert len(rows) >= 5 and [number(row[0]) for row in rows] == list(range(len(rows)))
+    river = [number(row[1]) for row in rows]
+    for formulas, column in (["-4", "-3"], 2), ([loss], 4):
+        for row, *values in zip(rows, *pool_with_losses(formulas, river, 10), strict=True):
+            assert agrees(row[column], values[0]) and agrees(row[column + 1], values[1]), (formulas, row, values)
+
+    dry = [0] * 6
+    assert pool_with_losses([loss], dry, 5) == [dry, dry]
+    # "An Expression for each loss does not work", and "Without it, the loss would bring water in"
+    each = [loss.replace("4 + 3", one) for one in ("4", "3")]
+    assert min(pool_with_losses(each, dry, 5)[0]) == -2
+    storage, _ = pool_with_losses([loss, "-2"], dry, 5)
+    assert storage == [-2, -4, -6, -8, -10, -12]
 
 
 # ── What holds for all ────────────────────────────────────────────────────────

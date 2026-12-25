@@ -85,6 +85,60 @@ def test_rows_that_are_typed_like_the_start(table, start, dt):
 
 
 @BOTH
+def test_a_start_that_stands_for_nothing(table):
+    """
+    0.0104 is 0:15, but exact_time() does not know it. So all steps begin a little too early, and
+    a row that was rounded down is only on time if it stays where it was typed. The rows of 1:00,
+    1:15 and 1:30 are late, as they were typed too late.
+    """
+    data = rows(((quarter + 1) / 96 for quarter in range(8)), 4)
+    assert [time for time, _ in data] == [0.0104, 0.0208, 0.0312, 0.0417, 0.0521, 0.0625, 0.0729, 0.0833]
+    assert read(table(data), 8, 1 / 96, 0.0104) == [0, 1, 2, 2, 3, 4, 6, 7]
+    # Six decimals are too exact for these steps
+    data = rows(((quarter + 1) / 96 for quarter in range(8)), 6)
+    assert read(table(data), 8, 1 / 96, 0.0104) == [0, 0, 1, 2, 3, 4, 5, 6]
+
+
+@BOTH
+@pytest.mark.parametrize("minutes", [0, 1, 7, 15, 45, 60, 90, 100, 160, 725, 1425, 1439])
+def test_rows_that_are_whole_days_after_the_start(table, minutes):
+    """Typed like the start, they are always on time, also if nobody knows what it stands for."""
+    start = round(minutes / 1440, 4)
+    data  = [[round(minutes / 1440 + day, 4), day] for day in range(20)]
+    for a_day in (1, 4, 24, 96):
+        given = read(table(data), 20 * a_day, 1 / a_day, start)
+        assert given == [step // a_day for step in range(20 * a_day)], (start, a_day)
+
+
+@BOTH
+def test_steps_that_are_not_part_of_a_day(table):
+    """A row on each step of 0.0001 days. 0.0833 stays its own step, and does not become 1/12."""
+    assert read(table(rows((step / 10_000 for step in range(10_000)), 4)), 10_000, 0.0001) == list(range(10_000))
+
+
+@BOTH
+def test_data_every_5_seconds_with_five_decimals(table):
+    """0.05885 is 5085 seconds, and not 1/17: that would be 0.05882 with five decimals."""
+    data = rows(((3600 + 5 * step) / 86_400 for step in range(17_280)), 5)
+    assert read(table(data), 17_280, 5 / 86_400, 0.0417) == list(range(17_280))
+
+
+def test_a_row_is_moved_by_half_of_its_last_decimal_at_the_most():
+    settings = SimulationSettings(0, 1, 1 / 24, "elapsed", None)
+    assert settings.exact_points([0.04169, 0.05885, 0.14286]) == [0.04169, 0.05885, 1 / 7]
+    assert settings.exact_points([0.0417, 0.1429, 0.7083]) == [1 / 24, 1 / 7, 0.7083]
+
+
+@pytest.mark.parametrize("start", [0, 0.0104, 0.0417, 0.0556, 0.1111, 0.5, 0.9583, 10.0833])
+def test_no_row_comes_later_than_it_was_typed(start):
+    settings = SimulationSettings(start, start + 10, 1 / 96, "elapsed", None)
+    for decimals, a_day in (4, 10_000), (5, 20_000), (4, 1440), (5, 1440), (6, 1440):
+        typed = [round(n / a_day, decimals) for n in range(-a_day, 3 * a_day)]
+        exact = settings.exact_points(typed)
+        assert exact == sorted(exact) and all(a <= b for a, b in zip(exact, typed, strict=True))
+
+
+@BOTH
 def test_times_before_day_0(table):
     data = [[-0.0833, 1], [-0.0417, 2], [0, 3], [0.0417, 4]]
     assert read(table(data), 4, 1 / 24, -0.0833, 0.0833) == [1, 2, 3, 4]

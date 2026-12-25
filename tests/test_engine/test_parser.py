@@ -1,9 +1,11 @@
 """Tests for ExpressionParser."""
 import pytest
-from hydrosim.engine.parser import ExpressionParser
+from hydrosim.engine.parser import SAFE_FUNCTIONS, ExpressionParser
 from hydrosim.model import editing
-from hydrosim.model.base import ExpressionEvaluationError
+from hydrosim.model.base import ExpressionEvaluationError, SimulationSettings
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
+from hydrosim.model.validator import ModelValidator
 
 
 # ── evaluate ─────────────────────────────────────────────────────────────────
@@ -426,8 +428,8 @@ def test_a_division_by_0_in_what_an_if_works_out(formula):
 
 
 @pytest.mark.parametrize("formula, message", [
-    ("if_()", "if_() missing 3 "), ("if_(1, 2)", "if_() missing 1 "), ("if_(1, 2, 3, 4)", "if_() takes 3 "),
-    ("if_(0, 1, if_(1, 2))", "if_() missing 1 "), ("if_ + 1", '"if_" is a function and needs brackets'),
+    ("if_()", "if_() needs 3 values"), ("if_(1, 2)", "if_() needs 3 values"), ("if_(1, 2, 3, 4)", "if_() needs 3 values"),
+    ("if_(0, 1, if_(1, 2))", "if_() needs 3 values"), ("if_ + 1", '"if_" is a function and needs brackets'),
     ("If_(1, 2, 3)", '"If_" is not a function'), ("if_(1, 2, b=3)", '"if_" takes its values without names'),
     ("if_(1, 2, sqrt)", '"sqrt" is a function and needs brackets'), ("if_(1, 2, __power)", "A name cannot start with two "),
     ("if_(1, 2, [3])", "Only numbers, names, functions, "), ("if_(1, 2, 'a')", "Only numbers can be used as values"),
@@ -437,6 +439,46 @@ def test_what_an_if_does_not_take(formula, message):
     with pytest.raises(ExpressionEvaluationError) as caught:
         value_of(formula)
     assert str(caught.value).startswith(message)
+
+
+# ── The number of values of a function ────────────────────────────────────────
+
+IF_NEEDS = "if_() needs 3 values: condition, value if true, value if not. It has "
+
+
+@pytest.mark.parametrize("formula, message", [
+    ("if_()", IF_NEEDS + "none here."), ("if_(1, 2)", IF_NEEDS + "2 here."), ("if_(1, 2, 3, 4)", IF_NEEDS + "4 here."),
+    ("max(5)", "max() needs 2 values or more. It has 1 here."), ("min()", "min() needs 2 values or more. It has none here."),
+    ("sqrt(5, 2)", "sqrt() needs 1 value. It has 2 here."), ("abs()", "abs() needs 1 value. It has none here."),
+    ("round(1, 2, 3)", "round() needs 1 or 2 values: number, decimals. It has 3 here."),
+    ("log()", "log() needs 1 or 2 values: number, base. It has none here."),
+])
+def test_a_wrong_number_of_values(formula, message):
+    """Wherever it stands, also in a side that is not chosen or a part that is not worked out."""
+    for text in (formula, f"1 + 2 * {formula}", f"if_(Dam < 300, 3, {formula})", f"{formula} if Dam > 300 else 3",
+                 f"if_(Dam < 300, 3, if_(Dam < 600, 4, {formula}))", f"Dam < 300 or {formula}", f"max(1, {formula})"):
+        assert ExpressionParser.validate_syntax(text) == [message]
+        with pytest.raises(ExpressionEvaluationError) as caught:
+            value_of(text, Dam=0.0)
+        assert str(caught.value) == message
+
+
+def test_each_wrong_number_is_told_once():
+    assert sorted(ExpressionParser.validate_syntax("max(1) + max(2) + sqrt(1, 2) + max()")) == [
+        "max() needs 2 values or more. It has 1 here.", "max() needs 2 values or more. It has none here.",
+        "sqrt() needs 1 value. It has 2 here."]
+
+
+@pytest.mark.parametrize("name", SAFE_FUNCTIONS)
+def test_the_number_of_values_is_the_one_that_the_function_takes(name):
+    for count in range(6):
+        values = [3, 2, 4, 5, 6][:count]
+        try:
+            SAFE_FUNCTIONS[name](*values)
+            takes = True
+        except TypeError:
+            takes = False
+        assert (ExpressionParser.validate_syntax(f"{name}{tuple(values)}".replace(",)", ")")) == []) == takes, count
 
 
 @pytest.mark.parametrize("start, end", [("if_(", ", 1, 2)"), ("if_(1, ", ", 2)"), ("if_(0, 2, ", ")")])
@@ -550,13 +592,46 @@ def test_the_advice_about_a_sign_leads_to_a_formula_that_can_be_read(sign):
     assert ExpressionParser.validate_syntax(wrong.replace(f"{sign} =", advised)) == []
 
 
-def test_all_places_say_the_same():
+@pytest.mark.parametrize("formula, message", [
+    ("Rain >", 'The formula is not finished: something is missing after ">"'),
+    ("if_(Rain < 300, 3, if_(Rain < 600, 4))", IF_NEEDS + "2 here."),
+])
+def test_all_places_say_the_same(formula, message):
     from hydrosim.model.elements import Expression, Selector
-    graph, message = ModelGraph(), 'The formula is not finished: something is missing after ">"'
-    (error,) = Expression("X", "Rain >").validate()
+    graph = ModelGraph()
+    (error,) = Expression("X", formula).validate()
     assert error.message == f"'X': {message}"
-    (error,) = Selector("Pick", cases=[["Rain >", "1"]], otherwise="0").validate()
+    (error,) = Selector("Pick", cases=[[formula, "1"]], otherwise="0").validate()
     assert error.message == f"'Pick': Cases, row 1, If: {message}"
     reader = Expression("X", "1")
     editing.add(graph, reader)
-    assert editing.formula_problem(graph, reader.id, "Rain >") == message
+    assert editing.formula_problem(graph, reader.id, formula) == message
+
+
+def test_a_file_with_a_wrong_number_of_values_opens(tmp_path):
+    """The formula keeps its text and its links, and the model check names it before a run."""
+    from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
+    formula = "if_(Dam < 300, 3, if_(Dam < 600, 4))"
+    graph, chart = ModelGraph(), TimeHistoryResult("Chart")
+    for element in (Constant("Dam", 100), Expression("Release", formula), chart):
+        editing.add(graph, element)
+    editing.link(graph, graph.get_element_by_name("Release").id, "value", chart.id, "series_1")
+    settings = SimulationSettings(0, 3, 1, "elapsed", None)
+    ModelSerialiser.save(graph, settings, tmp_path / "model.hydrosim")
+    opened, settings, _ = ModelSerialiser.load(tmp_path / "model.hydrosim")
+    release = opened.get_element_by_name("Release")
+    assert release.formula == formula and len(opened.get_connections_to(release.id)) == 1
+    assert [error.message for error in ModelValidator(opened).validate_all(settings)] == [
+        f"'Release': {IF_NEEDS}2 here."]
+
+
+@pytest.mark.parametrize("formula", ["if_(Dam < 300, 3, Dma)", "3 if Dam < 300 else Dma", "Dam < 300 or Dma > 1"])
+def test_an_unknown_name_in_a_side_that_is_not_chosen(formula):
+    """The model check names it, and OK in the dialog as well."""
+    from hydrosim.model.elements import Constant, Expression
+    graph = ModelGraph()
+    for element in (Constant("Dam", 100), Expression("Release", formula)):
+        editing.add(graph, element)
+    found = [error.message for error in ModelValidator(graph).validate_all()]
+    assert "'Release': formula references unknown element 'Dma'" in found and len(found) == 2
+    assert editing.unknown_names(graph, formula) == "Unknown element(s): Dma"

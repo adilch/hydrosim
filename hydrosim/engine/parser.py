@@ -68,9 +68,16 @@ SAFE_FUNCTIONS: dict[str, object] = {
     "ceil":  math.ceil,
     "if_":   lambda cond, a, b: a if cond else b,    # but see _rewritten()
 }
-# As they are typed, because Python names them in its messages: "round() takes …"
-for _name in ("round", "if_"):
-    SAFE_FUNCTIONS[_name].__qualname__ = _name
+
+# How many values a function takes: the fewest, the most, and what they are if there are several
+_ONE, _TWO_OR_MORE = (1, 1, ""), (2, math.inf, "")
+_VALUES: dict[str, tuple[int, float, str]] = dict.fromkeys(SAFE_FUNCTIONS, _ONE) | {
+    "min":   _TWO_OR_MORE,
+    "max":   _TWO_OR_MORE,
+    "log":   (1, 2, "number, base"),
+    "round": (1, 2, "number, decimals"),
+    "if_":   (3, 3, "condition, value if true, value if not"),
+}
 
 # Restricted globals — no builtins at all; only our functions are available.
 # A formula cannot name "__power" itself: names that start with "__" are refused.
@@ -259,7 +266,23 @@ def _problems(tree: ast.AST) -> list[str]:
                 in_place.add(function)
                 if node.keywords:
                     problems.append(f'"{function.id}" takes its values without names')
+                elif count_problem := _count_problem(function.id, len(node.args)):
+                    problems.append(count_problem)
     return list(dict.fromkeys(problems))
+
+
+def _count_problem(function: str, count: int) -> str:
+    """Why a function cannot have so many values, or "" if it can."""
+    fewest, most, names = _VALUES[function]
+    if fewest <= count <= most:
+        return ""
+    if most == math.inf:
+        needs = f"{fewest} values or more"
+    elif fewest < most:
+        needs = f"{fewest} or {most} values"
+    else:
+        needs = f"{fewest} value{'s' if fewest > 1 else ''}"
+    return f"{function}() needs {needs}{': ' if names else ''}{names}. It has {count or 'none'} here."
 
 
 def _is_calculation(node: ast.AST) -> bool:
@@ -273,15 +296,14 @@ def _rewritten(node: ast.AST) -> ast.AST:
     """
     "S.overflow" as the one name "S.overflow", so that it is looked up as a whole
     and never as an attribute of a number; "a ** b" as a call of _power(); "if_(c, a, b)"
-    as "a if c else b", which works out only the side that is chosen. An if_() with another
-    number of values stays a call, which says so when it is worked out.
+    as "a if c else b", which works out only the side that is chosen.
     """
     if isinstance(node, ast.Attribute):
         new = ast.Name(f"{node.value.id}.{node.attr}", ast.Load())
     elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
         function = ast.copy_location(ast.Name("__power", ast.Load()), node)
         new = ast.Call(function, [node.left, node.right], [])
-    elif isinstance(node, ast.Call) and node.func.id == "if_" and len(node.args) == 3:
+    elif isinstance(node, ast.Call) and node.func.id == "if_":
         new = ast.IfExp(*node.args)
     else:
         return node
