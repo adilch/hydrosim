@@ -94,7 +94,7 @@ def offer_a_model(window) -> None:
         window,
         "Welcome to HydroSim v0.1.0",
         "Welcome!\n\nWould you like to open a small example model to get started?\n"
-        "You find all examples later in File > Open Example.",
+        "You find all examples later in Home > Examples.",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.Yes,
     )

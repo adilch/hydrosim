@@ -27,6 +27,7 @@ from hydrosim.model.elements import (
 )
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
+from tests.test_gui.conftest import click_command
 from tests.test_gui.test_look import cut_off
 from tests.test_gui.test_many_runs import lake_model, set_runs, start
 from tests.test_gui.test_undo import run
@@ -83,7 +84,7 @@ def button(tab, text):
 
 
 def results_window(window):
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     return window._result_mgr._dashboard
 
 

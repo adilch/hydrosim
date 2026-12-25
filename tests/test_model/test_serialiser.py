@@ -408,7 +408,7 @@ def test_a_start_date_that_cannot_be_read(stored, mode, begins):
     graph, settings, _ = ModelSerialiser.from_dict(data, repairs)
     assert repairs == ([begins + (
         " The run takes 1 January of a year with 365 days instead. "
-        "Set the date in Simulation > Simulation Settings.")] if begins else [])
+        "Set the date in Run > Settings.")] if begins else [])
     assert settings.start_date is None and RunInfo(settings, {}, 1).date_at(0) == date(2001, 1, 1)
     snapshot.restore(snapshot.take(graph, settings))        # without a word
 

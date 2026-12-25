@@ -21,7 +21,7 @@ from hydrosim.gui.results.hydrograph_widget import ResultsDashboard, _SeriesRow
 from hydrosim.model import editing
 from hydrosim.model.elements import TimeHistoryResult
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.test_gui.conftest import element, in_dialog
+from tests.test_gui.conftest import click_command, element, in_dialog, progress_shown
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, shown_series, start
 from tests.test_gui.test_undo import pill, results, starred
 
@@ -55,7 +55,7 @@ def second_run(window, qtbot, held_run, monkeypatch, tmp_path):
     start(window, runs=3)
     window._act_run.trigger()
     end()
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
 
     set_runs(window, 5, steps=40)
     chart = TimeHistoryResult("Use_chart", element_id="Use_chart")
@@ -94,7 +94,7 @@ def assert_waiting(window, old, before):
     assert banner(window) == (READY, False)
     assert pill(window) == "New results are ready"
     assert log(window)[-1] == READY
-    assert window._act_run.isEnabled() and not window._toolbar._progress_bar.isVisible()
+    assert window._act_run.isEnabled() and progress_shown(window) is None
 
 
 def assert_shown(window, qtbot, old):
@@ -273,7 +273,7 @@ def test_the_table_holds_what_was_on_screen(window, qtbot, second_run, tmp_path)
         chooser.findChildren(QLineEdit)[0].setText(str(tmp_path / "out.csv"))
         press_button(chooser, QDialogButtonBox.StandardButton.Save)
 
-    while_open(qtbot, dashboard._export_current_csv, "QFileDialog", act)
+    while_open(qtbot, dashboard.export_current, "QFileDialog", act)
     assert (tmp_path / "out.csv").read_bytes() == (tmp_path / "before.csv").read_bytes()
     assert_shown(window, qtbot, old)
 
@@ -301,12 +301,41 @@ def test_all_tables_hold_what_was_on_screen(window, qtbot, second_run, tmp_path)
         told.append((box.text(), window._results_store is old, seen(window) == before))
         box.close()
 
-    while_open(qtbot, dashboard._export_all_csv, "QFileDialog", act)
+    while_open(qtbot, dashboard.export_all, "QFileDialog", act)
     ((text, *waiting),) = told
     assert text.startswith("Exported 2 file(s) to:") and waiting == [True, True]
     assert {path.name for path in folder.iterdir()} == {"Lake_chart.csv", "Rain_chart.csv"}
     for path in folder.iterdir():
         assert path.read_bytes() == (tmp_path / path.name).read_bytes()
+    assert_shown(window, qtbot, old)
+
+
+def test_the_exports_of_the_tab_write_what_is_shown(window, qtbot, second_run, monkeypatch, boxes, tmp_path):
+    """While new results wait for a dialog that leaves the main window free. Not some of each."""
+    dashboard, old, before = window._result_mgr._dashboard, window._results_store, seen(window)
+    folder = tmp_path / "all"
+    folder.mkdir()
+    for tab in dashboard._tabs.values():
+        tab.export_csv(str(tmp_path / f"{tab.title}.csv"))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(tmp_path / "one.csv"), ""))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(folder))
+    monkeypatch.setattr(QMessageBox, "information", boxes.message)
+    boxes.replies = [OK]
+    written = []
+
+    def act(options):
+        second_run()
+        window._act_export_chart.trigger()
+        window._act_export_all.trigger()
+        assert_waiting(window, old, before)
+        written.extend(folder.iterdir())
+
+    while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", act)
+    assert {path.name for path in written} == {"Lake_chart.csv", "Rain_chart.csv"}
+    for path in written:
+        assert path.read_bytes() == (tmp_path / path.name).read_bytes()
+    title = dashboard._current_tab().title
+    assert (tmp_path / "one.csv").read_bytes() == (tmp_path / f"{title}.csv").read_bytes()
     assert_shown(window, qtbot, old)
 
 
@@ -363,7 +392,7 @@ def test_new_results_come_after_an_error_too(window, qtbot, second_run, monkeypa
         press_button(chooser, QDialogButtonBox.StandardButton.Save)
 
     with pytest.raises(ZeroDivisionError):
-        while_open(qtbot, dashboard._export_current_csv, "QFileDialog", act)
+        while_open(qtbot, dashboard.export_current, "QFileDialog", act)
     assert_shown(window, qtbot, old)
 
 
@@ -389,7 +418,7 @@ def test_the_chooser_of_windows(window, qtbot, second_run, monkeypatch, tmp_path
         return str(tmp_path / "out.csv"), ""
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
-    dashboard._export_current_csv()
+    dashboard.export_current()
     assert (tmp_path / "out.csv").read_bytes() == (tmp_path / "before.csv").read_bytes()
     assert_shown(window, qtbot, old)
 
@@ -435,9 +464,9 @@ def test_the_dialog_is_closed_during_the_next_run(window, qtbot, second_run):
     while_open(qtbot, lambda: open_axis_options(dashboard), "FormDialog", act)
     qtbot.waitUntil(lambda: window._results_store is not old, timeout=2000)
     assert window._results_store.runs == 5
-    assert pill(window) == "Running…" and window._toolbar._progress_bar.isVisible()
-    assert window._act_stop.isEnabled() and window._toolbar._btn_stop.isEnabled()
-    assert not window._act_run.isEnabled() and not window._toolbar._btn_run.isEnabled()
+    assert pill(window) == "Running…" and progress_shown(window) is not None
+    assert window._act_stop.isEnabled() and window._ribbon._run.text() == "Stop"
+    assert not window._act_run.isEnabled()
     assert results(window) == "out of date" and banner(window)[1]
     second_run()
     assert window._results_store.runs == 4 and results(window) == "current"
@@ -479,7 +508,7 @@ def test_a_run_ends_with_an_error_while_a_chooser_is_open(window, qtbot, second_
         chooser.findChildren(QLineEdit)[0].setText(str(tmp_path / "out.csv"))
         press_button(chooser, QDialogButtonBox.StandardButton.Save)
 
-    while_open(qtbot, dashboard._export_current_csv, "QFileDialog", act)
+    while_open(qtbot, dashboard.export_current, "QFileDialog", act)
     assert (tmp_path / "out.csv").exists() and window._results_store is old
     qtbot.wait(250)
     assert results(window) == "out of date" and pill(window) == "Error" and dashboard.isVisible()
@@ -541,7 +570,7 @@ def test_another_model_at_the_end_of_an_export(window, qtbot, second_run, monkey
     timer = QTimer()
     timer.timeout.connect(close_box)
     timer.start(150)
-    dashboard._export_all_csv()
+    dashboard.export_all()
     timer.stop()
     assert shown == ["Export Incomplete"]
     del dashboard
@@ -560,7 +589,7 @@ def test_undo_meanwhile(window, qtbot, second_run):
         second_run()
         window._act_undo.trigger()
         window._act_undo.trigger()
-        assert window._toolbar._btn_results.isEnabled()
+        assert window._act_results.isEnabled()
         assert banner(window) == (READY, False) and pill(window) == "New results are ready"
         assert window._results_store is old and seen(window) == before
 
@@ -606,7 +635,7 @@ def test_the_results_window_is_closed_meanwhile(window, qtbot, second_run, way, 
         second_run()
     assert_shown(window, qtbot, old)
     assert not dashboard.isVisible()
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     assert window._result_mgr._dashboard is dashboard and dashboard.isVisible()
 
 

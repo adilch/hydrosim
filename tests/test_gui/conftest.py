@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWi
 from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
+from hydrosim.gui.commands import Command
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -281,6 +282,21 @@ def assert_in_step(window: MainWindow) -> None:
     assert snapshot.take(reopened, settings) == snapshot.take(graph, window._sim_settings)
     for element_id, element in graph.elements.items():
         assert ports(reopened.get_element(element_id)) == ports(element)
+
+
+def click_command(window: MainWindow, command: Command) -> None:
+    """Show the tab of a command and click its button there, as a user does who looks for its word."""
+    ribbon = window._ribbon
+    name, button = next((name, button) for name, row in ribbon._rows.items()
+                        for button in row.widgets if button.action is command)
+    ribbon.show_tab(name)
+    assert button.isVisible() and button.isEnabled(), command.toolTip()
+    QTest.mouseClick(button, LEFT)
+
+
+def progress_shown(window: MainWindow) -> float | None:
+    """How much of the run is done, as the button at the top right shows it, or None if it says Run."""
+    return window._ribbon._run._fraction
 
 
 def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> None:

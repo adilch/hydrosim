@@ -1,4 +1,4 @@
-"""The models that come with HydroSim, for File > Open Example and the first start."""
+"""The models that come with HydroSim, for Home > Examples and the first start."""
 from __future__ import annotations
 
 import os

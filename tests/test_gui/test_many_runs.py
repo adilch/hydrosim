@@ -21,7 +21,9 @@ from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import Constant, Expression, RandomValue, TimeHistoryResult, WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.test_gui.conftest import edit, element, in_dialog, item, open_example, press
+from tests.test_gui.conftest import (
+    click_command, edit, element, in_dialog, item, open_example, press, progress_shown,
+)
 from tests.test_gui.test_undo import HAWKESBURY, pill, results, run, starred, undo
 
 OK = QMessageBox.StandardButton.Ok
@@ -66,7 +68,7 @@ def set_runs(window, runs, seed=None, steps=None):
 
 
 def bar(window):
-    return window._toolbar._meta_label.text()
+    return window._statusbar._meta_label.text()
 
 
 def log(window):
@@ -148,7 +150,7 @@ def test_a_run_with_one_step(window, qtbot):
     assert bar(window) == "Δt = 1 day · 1 step"
     run(window, qtbot)
     assert pill(window).startswith("Complete — 1 step in ")
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     assert "•  1 step  •" in window._result_mgr._dashboard._status.currentMessage()
     assert any("1 step " in line for line in log(window)) and not any("1 steps" in line for line in log(window))
     set_runs(window, 100)
@@ -175,7 +177,7 @@ def test_the_bottom_line_after_many_runs(window, qtbot):
     run(window, qtbot)
     assert window._results_store.runs == 100
     assert pill(window).startswith("Complete — 100 runs of 30 steps in ")
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     status = window._result_mgr._dashboard._status.currentMessage()
     assert "•  100 runs of 30 steps, of which the median is shown  •" in status
 
@@ -204,7 +206,7 @@ def test_steps_are_counted_alike_everywhere(window, qtbot, runs, steps, text):
     whole = text if runs == 1 else f"20 runs of {text}"
     assert bar(window) == f"Δt = 1 day · {text}" + (" · 20 runs" if runs > 1 else "")
     assert pill(window).startswith(f"Complete — {whole} in ")
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     assert f"  •  {whole}" in window._result_mgr._dashboard._status.currentMessage()
     said = {steps for line in log(window) for steps in re.findall(r"[\d,]+ steps?\b", line)}
     assert said == {text}
@@ -246,10 +248,15 @@ def test_the_debug_log_of_many_runs(window, qtbot):
 
 @pytest.fixture
 def progress(window, monkeypatch):
-    """What the bar at the top shows, each time that this changes."""
-    seen, set_progress = [], window._toolbar.set_progress
-    monkeypatch.setattr(window._toolbar, "set_progress", lambda fraction: (
-        set_progress(fraction), seen.append(window._toolbar._progress_pct)))
+    """What the button at the top shows during a run, each time that this changes."""
+    seen, set_progress = [], window._ribbon.set_progress
+
+    def noted(fraction):
+        set_progress(fraction)
+        if fraction is not None:        # which is the end of the run
+            seen.append(progress_shown(window))
+
+    monkeypatch.setattr(window._ribbon, "set_progress", noted)
     return seen
 
 
@@ -301,11 +308,11 @@ def test_stop_while_the_ranges_are_worked_out(window, qtbot, monkeypatch):
     monkeypatch.setattr(results_module, "median_and_range", lambda rows: (time.sleep(0.05), of_a_part(rows))[1])
     start(window, runs=2, steps=1000)     # 2 charts of 1000 steps, each step by itself: 100 seconds
     press(window, qtbot, Qt.Key.Key_F5)
-    qtbot.waitUntil(lambda: window._toolbar._progress_pct == 1.0, timeout=20_000)
+    qtbot.waitUntil(lambda: progress_shown(window) == 1.0, timeout=20_000)
     qtbot.wait(100)
     assert not window._act_run.isEnabled() and results(window) == "none"
     asked = time.perf_counter()
-    window._toolbar._btn_stop.click()
+    click_command(window, window._act_stop)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
     assert time.perf_counter() - asked < 2
     assert results(window) == "none" and pill(window) == "Stopped"
@@ -358,7 +365,7 @@ def test_too_many_values_are_refused_before_the_start(window, qtbot, boxes):
 def test_a_new_model_during_the_runs(window, qtbot):
     start(window, runs=3)
     run(window, qtbot)
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     set_runs(window, 1000, steps=10_000)
     window._saved_state = window._history.current
     press(window, qtbot, Qt.Key.Key_F5)
@@ -370,7 +377,7 @@ def test_a_new_model_during_the_runs(window, qtbot):
     assert results(window) == "none" and window._results_store is None
     assert window._result_mgr._dashboard is None and pill(window) == "Ready"
     assert bar(window) == "Δt = 1 day · 365 steps"
-    assert window._act_run.isEnabled() and not window._toolbar._progress_bar.isVisible()
+    assert window._act_run.toolTip().endswith("Add elements first") and progress_shown(window) is None
 
 
 @pytest.mark.parametrize("ending", ["finished", "error"])
@@ -465,19 +472,21 @@ def test_old_results_can_be_looked_at_during_the_runs(window, qtbot, held_run):
 def test_a_run_without_charts_closes_the_results_window(window, qtbot):
     start(window, runs=3)
     run(window, qtbot)
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     for name in ("Lake_chart", "Rain_chart"):
         item(window, name).setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
     run(window, qtbot)
-    assert results(window) == "current" and window._result_mgr._dashboard is None
+    assert window._results_store.runs == 3 and pill(window).startswith("Complete — 3 runs of 30 steps in ")
+    assert window._result_mgr._dashboard is None and not window._stale_banner.isVisible()
+    assert results(window) == "none"        # none that could be shown, see test_tabs.py for the reason
 
 
 def test_old_results_do_not_stay_in_memory(window, qtbot):
     """Two times 400 MB would be too much for many computers."""
     start(window, runs=3)
     run(window, qtbot)
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     window._result_mgr._dashboard._current_tab()._btn_table.click()
     old = weakref.ref(window._results_store)
     run(window, qtbot)
@@ -507,7 +516,7 @@ def test_export_of_many_runs(window, qtbot, tmp_path, monkeypatch):
 def export_current(window, monkeypatch, path):
     """The rows of the file, with the head first."""
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
-    window._result_mgr._dashboard._export_current_csv()
+    window._result_mgr._dashboard.export_current()
     with open(path, newline="") as file:
         return list(csv.reader(file))
 
@@ -545,7 +554,7 @@ def test_each_export_has_the_series_of_its_chart(window, qtbot, boxes, folder, m
 
 def export_all(window, monkeypatch, folder):
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(folder))
-    window._result_mgr._dashboard._export_all_csv()
+    window._result_mgr._dashboard.export_all()
 
 
 def test_export_of_all_charts(window, qtbot, boxes, tmp_path, monkeypatch):
@@ -662,7 +671,7 @@ def test_the_choosers_propose_the_name_of_the_export(window, qtbot, boxes):
         for tab in dashboard._tabs.values():
             dashboard._tab_widget.setCurrentWidget(tab)
             boxes.replies = ["", ""]        # Cancel
-            dashboard._export_current_csv()
+            dashboard.export_current()
             tab._plot.toolbar.save_figure()
             names.append([Path(text).name for _, text in boxes.shown])
             boxes.shown.clear()

@@ -1,6 +1,6 @@
 """
 MainWindow — the top-level application window.
-Contains menu bar, toolbar, palette + canvas body, and status bar.
+Contains the tabs with the commands, the list of elements, the canvas, the log and the bottom line.
 """
 from __future__ import annotations
 
@@ -9,18 +9,20 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QPainter
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton,
-    QSizePolicy, QTextEdit,
+    QMainWindow, QMenu, QMessageBox, QPushButton,
+    QTextEdit,
     QVBoxLayout, QWidget,
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import catalogue, examples, icons
+from hydrosim.gui.commands import Command
+from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
@@ -32,11 +34,11 @@ from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    APP_BG, BORDER_STRONG, BORDER_SUBTLE, ERR_BORDER, ERR_RED, ERR_TINT, OK_DARK, OK_GREEN, OK_TINT,
-    ON_ACCENT, PANEL_BG, SEL_BLUE, SEL_TINT, SURFACE_ACTIVE, SURFACE_QUIET,
-    TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_TERTIARY, WARN_BORDER, WARN_TEXT, WARN_TINT,
-    TOOLBAR_HEIGHT, STATUSBAR_HEIGHT,
-    APP_MIN_WIDTH,
+    BORDER_STRONG, BORDER_SUBTLE, ERR_RED, ERR_TINT, OK_GREEN, OK_TINT,
+    PANEL_BG, SEL_BLUE, SEL_TINT, SURFACE_ACTIVE,
+    TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY, WARN_BORDER, WARN_TEXT, WARN_TINT,
+    STATUSBAR_HEIGHT,
+    APP_MIN_HEIGHT, APP_MIN_WIDTH,
 )
 
 # What the banner can say about the results that are shown
@@ -45,198 +47,31 @@ _OUT_OF_DATE   = "⚠  Model changed since last run — results may be out of da
 # the last of these is closed, they wait for that one as well
 _NEW_ONES_WAIT = "New results are ready. They are shown when you close the open dialog."
 
-
-# ── Toolbar ───────────────────────────────────────────────────────────────────
-
-class _Toolbar(QWidget):
-    """48px toolbar: file buttons | divider | Run | Stop | spacer | meta text."""
-
-    run_clicked         = pyqtSignal()
-    stop_clicked        = pyqtSignal()
-    new_clicked         = pyqtSignal()
-    open_clicked        = pyqtSignal()
-    save_clicked        = pyqtSignal()
-    zoom_extent_clicked = pyqtSignal()
-    results_clicked     = pyqtSignal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setFixedHeight(TOOLBAR_HEIGHT)
-        self.setObjectName("toolbar")
-        self.setStyleSheet(
-            f"#toolbar {{ background: {PANEL_BG}; "
-            f"border-bottom: 1px solid {BORDER_SUBTLE}; }}"
-        )
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 0, 12, 0)
-        layout.setSpacing(6)
-
-        # File buttons
-        self._btn_new  = self._file_btn("New",  "Ctrl+N")
-        self._btn_open = self._file_btn("Open", "Ctrl+O")
-        self._btn_save = self._file_btn("Save", "Ctrl+S")
-        for btn in (self._btn_new, self._btn_open, self._btn_save):
-            layout.addWidget(btn)
-
-        layout.addWidget(self._divider())
-
-        # Run / Stop
-        self._btn_run  = self._run_btn()
-        self._btn_stop = self._stop_btn()
-        layout.addWidget(self._btn_run)
-        layout.addWidget(self._btn_stop)
-
-        layout.addWidget(self._divider())
-
-        # Zoom Extent
-        self._btn_zoom_extent = self._icon_btn("Zoom Extent", "Fit all elements in view  (Ctrl+Shift+F)")
-        layout.addWidget(self._btn_zoom_extent)
-
-        layout.addWidget(self._divider())
-
-        # Results — disabled until simulation has been run successfully
-        self._btn_results = self._results_btn()
-        layout.addWidget(self._btn_results)
-
-        # Spacer
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        layout.addWidget(spacer)
-
-        # Meta text (right side)
-        self._meta_label = QLabel("Δt = 1 day · 365 steps")
-        self._meta_label.setFont(theme.font(16))
-        self._meta_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        layout.addWidget(self._meta_label)
-
-        # Progress bar (2px strip at bottom, hidden initially)
-        self._progress_bar = QWidget(self)
-        self._progress_bar.setFixedHeight(2)
-        self._progress_bar.setStyleSheet(f"background: {SEL_BLUE};")
-        self._progress_bar.hide()
-        self._progress_pct: float = 0.0
-
-        self._btn_new.clicked.connect(self.new_clicked)
-        self._btn_open.clicked.connect(self.open_clicked)
-        self._btn_save.clicked.connect(self.save_clicked)
-        self._btn_run.clicked.connect(self.run_clicked)
-        self._btn_stop.clicked.connect(self.stop_clicked)
-        self._btn_zoom_extent.clicked.connect(self.zoom_extent_clicked)
-        self._btn_results.clicked.connect(self.results_clicked)
-
-    def _file_btn(self, label: str, shortcut: str) -> QPushButton:
-        btn = QPushButton(label)
-        btn.setFixedHeight(32)
-        btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
-            f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
-            f"font-weight: 500; padding: 0 12px; }}"
-            f"QPushButton:hover {{ background: {APP_BG}; border-color: {BORDER_STRONG}; }}"
-        )
-        return btn
-
-    def _run_btn(self) -> QPushButton:
-        btn = QPushButton("▶  Run")
-        btn.setFixedHeight(32)
-        btn.setStyleSheet(
-            f"QPushButton {{ background: {OK_GREEN}; border: 1px solid {OK_GREEN}; "
-            f"border-radius: 7px; color: {ON_ACCENT}; font-weight: 600; padding: 0 16px; }}"
-            f"QPushButton:hover {{ background: {OK_DARK}; }}"
-            f"QPushButton:disabled {{ background: {OK_TINT}; border-color: {OK_TINT}; color: {OK_GREEN}; }}"
-        )
-        return btn
-
-    def _stop_btn(self) -> QPushButton:
-        btn = QPushButton("■  Stop")
-        btn.setFixedHeight(32)
-        btn.setEnabled(False)
-        btn.setStyleSheet(
-            f"QPushButton {{ color: {ERR_RED}; border: 1px solid {ERR_BORDER}; "
-            f"background: {ERR_TINT}; border-radius: 7px; font-weight: 600; padding: 0 16px; }}"
-            f"QPushButton:hover {{ border-color: {ERR_RED}; }}"
-            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
-            f"background: {SURFACE_QUIET}; }}"
-        )
-        return btn
-
-    def _icon_btn(self, label: str, tooltip: str) -> QPushButton:
-        """Standard toolbar icon button (same style as file buttons)."""
-        btn = QPushButton(label)
-        btn.setFixedHeight(32)
-        btn.setToolTip(tooltip)
-        btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
-            f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
-            f"font-weight: 500; padding: 0 12px; }}"
-            f"QPushButton:hover {{ background: {APP_BG}; border-color: {BORDER_STRONG}; }}"
-            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
-            f"background: {SURFACE_QUIET}; }}"
-        )
-        return btn
-
-    def _results_btn(self) -> QPushButton:
-        btn = QPushButton("Results")
-        btn.setFixedHeight(32)
-        btn.setEnabled(False)   # disabled until a successful run
-        btn.setToolTip(
-            "Open Results Dashboard\n"
-            "(available after a successful simulation run;\n"
-            " disabled again when the model is edited)"
-        )
-        btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
-            f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
-            f"font-weight: 600; padding: 0 14px; }}"
-            f"QPushButton:hover {{ background: {SEL_TINT}; border-color: {SEL_BLUE}; color: {SEL_BLUE}; }}"
-            f"QPushButton:enabled {{ border-color: {SEL_BLUE}; }}"
-            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
-            f"background: {SURFACE_QUIET}; }}"
-        )
-        return btn
-
-    def set_results_available(self, available: bool) -> None:
-        """Enable or disable the Results button."""
-        self._btn_results.setEnabled(available)
-
-    def _divider(self) -> QWidget:
-        d = QWidget()
-        d.setFixedSize(1, 24)
-        d.setStyleSheet(f"background: {BORDER_SUBTLE};")
-        return d
-
-    def set_simulation_state(self, state: str, step: int = 0, total: int = 365) -> None:
-        """state: 'idle' | 'running' | 'complete' | 'stopped'"""
-        if state == "running":
-            self._btn_run.setEnabled(False)
-            self._btn_run.setText("Running…")
-            self._btn_stop.setEnabled(True)
-            self.set_progress(0.0)      # it is still where the run before ended
-            self._progress_bar.show()
-        else:
-            self._btn_run.setEnabled(True)
-            self._btn_run.setText("▶  Run")
-            self._btn_stop.setEnabled(False)
-            self._progress_bar.hide()
-
-    def set_progress(self, fraction: float) -> None:
-        self._progress_pct = max(0.0, min(1.0, fraction))
-        w = int(self.width() * self._progress_pct)
-        self._progress_bar.setGeometry(0, self.height() - 2, w, 2)
-
-    def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
-        amount = steps_text(n_steps) if runs == 1 else f"{steps_text(n_steps)} · {runs:,} runs"
-        self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self.set_progress(self._progress_pct)
+# Whether the buttons of a tab are shown, in the preferences
+_ROW_SHOWN = "tab_row_shown"
 
 
 # ── Status bar ────────────────────────────────────────────────────────────────
 
+class _ModelName(QLabel):
+    """The name of the model. It is drawn with "…" at its end where there is no room for all of it."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFont(theme.font(13, bold=True))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:
+        shown = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+        painter = QPainter(self)
+        painter.setPen(QColor(TEXT_PRIMARY))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter, shown)
+
+
 class _StatusBar(QWidget):
-    """28px status bar: [logo+name+count] [status pill] [zoom control]."""
+    """28px status bar: [logo+name+count] [status pill] [time step] [zoom control]."""
 
     zoom_in_clicked  = pyqtSignal()
     zoom_out_clicked = pyqtSignal()
@@ -246,6 +81,7 @@ class _StatusBar(QWidget):
         super().__init__(parent)
         self.setFixedHeight(STATUSBAR_HEIGHT)
         self.setObjectName("statusbar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)   # or it stays grey
         self.setStyleSheet(
             f"#statusbar {{ background: {PANEL_BG}; "
             f"border-top: 1px solid {BORDER_SUBTLE}; }}"
@@ -265,11 +101,7 @@ class _StatusBar(QWidget):
         self._logo_lbl.setPixmap(icons.logo(13))
         left_layout.addWidget(self._logo_lbl)
 
-        self._model_name_lbl = QLabel("Untitled")
-        self._model_name_lbl.setFont(theme.font(15))
-        self._model_name_lbl.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-weight: 600;"
-        )
+        self._model_name_lbl = _ModelName()
         left_layout.addWidget(self._model_name_lbl)
 
         dot = QLabel("·")
@@ -277,26 +109,29 @@ class _StatusBar(QWidget):
         left_layout.addWidget(dot)
 
         self._element_count_lbl = QLabel("0 elements")
-        self._element_count_lbl.setFont(theme.font(15))
+        self._element_count_lbl.setFont(theme.font(13))
         self._element_count_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         left_layout.addWidget(self._element_count_lbl)
 
         outer.addWidget(left)
 
-        # ── Centre: status pill (absolute position) ────────────────────────
+        # ── Centre: status pill ────────────────────────────────────────────
+        outer.addSpacing(14)
         outer.addStretch(1)
-        self._pill = QLabel("Ready")
-        self._pill.setFont(theme.font(15))
+        self._pill = QLabel()
+        self._pill.setFont(theme.font(13))
         self._pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._pill.setMinimumWidth(160)
-        self._pill.setStyleSheet(
-            "padding: 2px 14px; border-radius: 10px; font-weight: 600; "
-            f"background: {SURFACE_ACTIVE}; color: {TEXT_SECONDARY};"
-        )
         outer.addWidget(self._pill)
         outer.addStretch(1)
+        outer.addSpacing(14)
 
-        # ── Right: zoom control ────────────────────────────────────────────
+        # ── Right: time step, zoom control ─────────────────────────────────
+        self._meta_label = QLabel()
+        self._meta_label.setFont(theme.font(13))
+        self._meta_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        outer.addWidget(self._meta_label)
+        outer.addSpacing(14)
+
         right = QWidget()
         right_layout = QHBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
@@ -306,7 +141,7 @@ class _StatusBar(QWidget):
         self._zoom_pct_lbl  = QLabel("100%")
         self._zoom_pct_lbl.setFixedWidth(40)
         self._zoom_pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._zoom_pct_lbl.setFont(theme.font(15))
+        self._zoom_pct_lbl.setFont(theme.font(13))
         self._zoom_pct_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         self._zoom_in_btn  = self._zoom_btn("+")
 
@@ -317,12 +152,13 @@ class _StatusBar(QWidget):
         for w in (self._zoom_out_btn, self._zoom_pct_lbl, self._zoom_in_btn):
             right_layout.addWidget(w)
         outer.addWidget(right)
+        self.set_sim_state("idle")
 
     def _zoom_btn(self, label: str) -> QPushButton:
         btn = QPushButton(label)
         btn.setFixedSize(22, 22)
         btn.setStyleSheet(
-            f"QPushButton {{ border: none; background: transparent; "
+            f"QPushButton {{ border: none; padding: 0; background: transparent; "
             f"color: {TEXT_SECONDARY}; border-radius: 4px; }}"
             f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
@@ -330,9 +166,14 @@ class _StatusBar(QWidget):
 
     def set_model_name(self, name: str) -> None:
         self._model_name_lbl.setText(name)
+        self._model_name_lbl.setToolTip(name)
 
     def set_element_count(self, n: int) -> None:
         self._element_count_lbl.setText(f"{n} element{'s' if n != 1 else ''}")
+
+    def update_meta(self, dt: float, n_steps: int, runs: int) -> None:
+        amount = steps_text(n_steps) if runs == 1 else f"{steps_text(n_steps)} · {runs:,} runs"
+        self._meta_label.setText(f"Δt = {step_text(dt)} · {amount}")
 
     def set_zoom(self, pct: int) -> None:
         self._zoom_pct_lbl.setText(f"{pct}%")
@@ -347,10 +188,13 @@ class _StatusBar(QWidget):
         }
         style, default_text = styles.get(state, styles["idle"])
         text = detail if detail else default_text
+        self._pill.setMinimumWidth(0)       # which would count in its sizeHint()
         self._pill.setStyleSheet(
             f"padding: 2px 11px; border-radius: 10px; font-weight: 600; {style}"
         )
         self._pill.setText(text)
+        # Else a long name of the model would take the room of this text
+        self._pill.setMinimumWidth(max(160, self._pill.sizeHint().width()))
 
 
 # ── Simulation log dock ───────────────────────────────────────────────────────
@@ -395,16 +239,21 @@ class MainWindow(QMainWindow):
     Top-level application window.
 
     Layout (top to bottom):
-      MenuBar   (32px, managed by QMainWindow)
-      _Toolbar  (48px)
-      Body      (flex: palette 200px | canvas)
+      Ribbon     (88px: the tabs, and the buttons of the current one, which can be hidden)
+      Banner     (28px, only while the results are not those of the model)
+      Body       (flex: palette 200px | canvas)
       _StatusBar (28px)
+      _SimLogDock (hidden at the start)
+
+    There is no menu bar. All that the user can do is a Command in _setup_commands(), and
+    _show_commands() is the one place that switches them on and off.
     """
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("HydroSim — Untitled")
-        self.setMinimumSize(APP_MIN_WIDTH, 768)
+        self.setMinimumSize(APP_MIN_WIDTH, APP_MIN_HEIGHT)
+        self.resize(1280, 768)
 
         # Model state
         self._model_path:   Path | None = None
@@ -424,8 +273,8 @@ class MainWindow(QMainWindow):
         from hydrosim.gui.results.hydrograph_widget import ResultWindowManager
         self._result_mgr = ResultWindowManager()
 
+        self._setup_commands()
         self._setup_ui()
-        self._setup_menus()
         self._connect_signals()
         self._start_model(ModelGraph(), self._default_settings(), saved=True)
 
@@ -441,9 +290,9 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Toolbar
-        self._toolbar = _Toolbar()
-        root.addWidget(self._toolbar)
+        # Tabs
+        self._ribbon = self._build_ribbon()
+        root.addWidget(self._ribbon)
 
         # Stale-results banner (hidden by default)
         self._stale_banner = QWidget()
@@ -495,6 +344,34 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_dock)
         self._log_dock.hide()
 
+    def _build_ribbon(self) -> Ribbon:
+        """The tabs with the commands, in the order in which a model is made, run and looked at."""
+        tabs = {
+            "Home": (
+                Group("File", (self._act_new, self._act_open, self._act_recent, self._act_examples,
+                               self._act_save, self._act_save_as)),
+                Group("Edit", (self._act_undo, self._act_redo, self._act_delete)),
+                Group("HydroSim", (self._act_about, self._act_exit)),
+            ),
+            "Run": (
+                Group("Settings", (self._act_sim_settings,)),
+                Group("Run", (self._act_run, self._act_stop, self._act_clear)),
+                Group("Debug", (self._act_debug,)),
+            ),
+            "Results": (
+                Group("Charts", (self._act_results, self._act_export_chart, self._act_export_all)),
+            ),
+            "View": (
+                Group("Zoom", (self._act_zoom_fit, self._act_zoom_in, self._act_zoom_out, self._act_zoom_reset)),
+                Group("Log", (self._act_toggle_log,)),
+            ),
+        }
+        always = (self._act_save, self._act_undo, self._act_redo)
+        ribbon = Ribbon(tabs, always, self._act_run, self._act_stop)
+        ribbon.set_row_shown(self._load_prefs().get(_ROW_SHOWN) is not False)
+        ribbon.row_toggled.connect(self._on_row_toggled)
+        return ribbon
+
     def _build_palette_placeholder(self) -> QWidget:
         """Real palette panel (Phase 7)."""
         from hydrosim.gui.palette.palette_panel import PalettePanel
@@ -518,79 +395,64 @@ class MainWindow(QMainWindow):
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
         return self._canvas
 
-    # ── Menu bar ──────────────────────────────────────────────────────────────
+    # ── Commands ──────────────────────────────────────────────────────────────
 
-    def _setup_menus(self) -> None:
-        mb = self.menuBar()
+    def _setup_commands(self) -> None:
+        """All that the user can do, with its word, icon, tooltip and keys."""
+        self._act_new = self._command("New", "new", "Start with an empty model", "Ctrl+N")
+        self._act_open = self._command("Open", "open", "Open a model from a file", "Ctrl+O")
+        self._act_recent = self._command("Recent", "recent", "Open one of the models that you had open last")
+        self._act_examples = self._command("Examples", "examples", "Open one of the models that come with HydroSim")
+        self._act_save = self._command("Save", "save", "Save the model in its file", "Ctrl+S")
+        self._act_save_as = self._command("Save as", "save_as", "Save the model in another file", "Ctrl+Shift+S")
 
-        # ── File ──────────────────────────────────────────────────────────
-        file_menu = mb.addMenu("File")
+        self._act_undo = self._command("Undo", "undo", "Take back the last change of the model", "Ctrl+Z")
+        self._act_redo = self._command(
+            "Redo", "redo", "Make the change again that you took back last", "Ctrl+Y", "Ctrl+Shift+Z")
+        # The canvas handles the key: as a shortcut it would not reach the text fields
+        self._act_delete = self._command("Delete", "delete", "Remove the selected elements and links", key="Del")
 
-        self._act_new  = QAction("New Model",         self, shortcut="Ctrl+N")
-        self._act_open = QAction("Open Model…",       self, shortcut="Ctrl+O")
-        self._act_save = QAction("Save Model",        self, shortcut="Ctrl+S")
-        self._act_save_as = QAction("Save Model As…", self, shortcut="Ctrl+Shift+S")
-        self._recent_menu = file_menu.addMenu("Recent Models")
-        self._act_exit = QAction("Exit",              self, shortcut="Ctrl+Q")
+        self._act_about = self._command("About", "about", "See which version of HydroSim this is")
+        self._act_exit = self._command("Exit", "exit", "Close HydroSim", "Ctrl+Q")
 
-        file_menu.addAction(self._act_new)
-        file_menu.addAction(self._act_open)
-        self._example_menu = file_menu.addMenu("Open Example")
+        self._act_sim_settings = self._command(
+            "Settings", "settings", "Set the start, the end, the timestep and the number of runs", "Ctrl+T")
+        self._act_run = self._command("Run", "run", "Run the model from its start time to its end time", "F5")
+        self._act_stop = self._command("Stop", "stop", "End the run now, without new results", "Escape")
+        self._act_clear = self._command("Clear results", "clear_results", "Remove the results of the last run")
+        self._act_debug = self._command(
+            "Debug", "debug",
+            "Write the values of all elements to the log during a run, and warnings as well", "Ctrl+D")
+        self._act_debug.setCheckable(True)
+
+        self._act_results = self._command("Charts", "charts", "Show the results as charts, tables and statistics")
+        self._act_export_chart = self._command(
+            "Export chart", "export_chart", "Save the values of the chart in front as a CSV file")
+        self._act_export_all = self._command(
+            "Export all", "export_all", "Save the values of every chart, each as a CSV file")
+
+        self._act_zoom_fit = self._command("Fit", "fit", "Show the whole model", "Ctrl+Shift+F")
+        self._act_zoom_in = self._command("Zoom in", "zoom_in", "Show the model larger", "Ctrl+=")
+        self._act_zoom_out = self._command("Zoom out", "zoom_out", "Show the model smaller", "Ctrl+-")
+        self._act_zoom_reset = self._command("100 %", "zoom_100", "Show the model in its normal size", "Ctrl+0")
+        self._act_toggle_log = self._command(
+            "Log", "log", "Show or hide the messages about the model and its runs", "Ctrl+L")
+        self._act_toggle_log.setCheckable(True)
+
+        # Their menus
+        self._recent_menu = QMenu(self)
+        self._recent_menu.setToolTipsVisible(True)      # with the folder of each file
+        self._act_recent.setMenu(self._recent_menu)
+        self._rebuild_recent_menu()
+
+        self._example_menu = QMenu(self)
         for name in examples.EXAMPLES:
             act = self._example_menu.addAction(name)
             act.triggered.connect(lambda checked, name=name: self._on_open_example(name))
-        file_menu.addAction(self._act_save)
-        file_menu.addAction(self._act_save_as)
-        file_menu.addSeparator()
-        file_menu.addMenu(self._recent_menu)
-        file_menu.addSeparator()
-        file_menu.addAction(self._act_exit)
+        self._act_examples.setMenu(self._example_menu)
 
-        # ── Edit ──────────────────────────────────────────────────────────
-        edit_menu = mb.addMenu("Edit")
-
-        self._act_undo   = QAction("Undo",   self, shortcut="Ctrl+Z")
-        self._act_redo   = QAction("Redo",   self)
-        self._act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
-        # The canvas handles the key: as a shortcut it would not reach the text fields
-        self._act_delete = QAction("Delete\tDel", self)
-        self._act_delete.setEnabled(False)
-
-        edit_menu.addAction(self._act_undo)
-        edit_menu.addAction(self._act_redo)
-        edit_menu.addSeparator()
-        edit_menu.addAction(self._act_delete)
-
-        # ── Simulation ────────────────────────────────────────────────────
-        sim_menu = mb.addMenu("Simulation")
-
-        self._act_sim_settings = QAction("Simulation Settings…", self, shortcut="Ctrl+T")
-        self._act_run   = QAction("Run Simulation",  self, shortcut="F5")
-        self._act_stop  = QAction("Stop Simulation", self, shortcut="Escape")
-        self._act_stop.setEnabled(False)
-        self._act_clear = QAction("Clear Results",   self)
-
-        sim_menu.addAction(self._act_sim_settings)
-        sim_menu.addSeparator()
-        sim_menu.addAction(self._act_run)
-        sim_menu.addAction(self._act_stop)
-        sim_menu.addSeparator()
-        sim_menu.addAction(self._act_clear)
-        sim_menu.addSeparator()
-
-        # ── Debug mode ────────────────────────────────────────────────────
-        self._act_debug = QAction("Debug Mode", self, shortcut="Ctrl+D")
-        self._act_debug.setCheckable(True)
-        self._act_debug.setChecked(False)
-        self._act_debug.setToolTip(
-            "Log detailed element values, connection data-flow, "
-            "and water balance info to the Simulation Log.\n"
-            "Warnings and errors are also written to the log instead of pop-ups."
-        )
-        sim_menu.addAction(self._act_debug)
-
-        # Debug verbosity sub-menu
-        verb_menu = sim_menu.addMenu("Debug Verbosity")
+        verb_menu = QMenu(self)
+        levels = QActionGroup(self)     # one of them is always chosen
         self._verb_actions = {}
         for label, interval in [
             ("Every step  (verbose)",  0),
@@ -598,48 +460,48 @@ class MainWindow(QMainWindow):
             ("Every 10%  (summary)",  10),
             ("Every 25%  (sparse)",   25),
         ]:
-            act = QAction(label, self)
+            act = levels.addAction(label)
             act.setCheckable(True)
-            act.setChecked(interval == 10)
+            act.setChecked(interval == self._debug_interval)
             act.setData(interval)
-            act.triggered.connect(self._on_debug_verbosity)
             verb_menu.addAction(act)
             self._verb_actions[interval] = act
+        levels.triggered.connect(self._on_debug_verbosity)
+        self._act_debug.setMenu(verb_menu)
 
-        # ── View ──────────────────────────────────────────────────────────
-        view_menu = mb.addMenu("View")
+    def _command(self, text: str, icon: str, tip: str, *shortcuts: str, key: str = "") -> Command:
+        command = Command(self, text, icon, tip, shortcuts, key)
+        self.addAction(command)     # its keys work wherever the keyboard is in the window
+        return command
 
-        self._act_zoom_in  = QAction("Zoom In",    self, shortcut="Ctrl+=")
-        self._act_zoom_out = QAction("Zoom Out",   self, shortcut="Ctrl+-")
-        self._act_zoom_fit = QAction("Zoom to Fit",self, shortcut="Ctrl+Shift+F")
-        self._act_zoom_reset = QAction("Reset Zoom", self, shortcut="Ctrl+0")
-        self._act_toggle_log = QAction("Show Simulation Log", self, shortcut="Ctrl+L")
-        self._act_toggle_log.setCheckable(True)
-
-        view_menu.addAction(self._act_zoom_in)
-        view_menu.addAction(self._act_zoom_out)
-        view_menu.addAction(self._act_zoom_fit)
-        view_menu.addAction(self._act_zoom_reset)
-        view_menu.addSeparator()
-        view_menu.addAction(self._act_toggle_log)
-
-        # ── Help ──────────────────────────────────────────────────────────
-        help_menu = mb.addMenu("Help")
-        self._act_about = QAction("About HydroSim", self)
-        help_menu.addAction(self._act_about)
+    def _show_commands(self) -> None:
+        """
+        Switch every command on or off, with the reason for the user, as the window is now. To
+        call after anything that one of them depends on.
+        """
+        running = "A run is going on" if self._sim_thread is not None else ""
+        no_results = "" if self._results_store is not None else running or "Run the model first"
+        no_charts = no_results or ("" if self._result_mgr.has_charts else (
+            "The last run had no chart: add a Time History and run again"))
+        for command, why_not in (
+            (self._act_recent, "You have not opened a model yet" if self._recent_menu.isEmpty() else ""),
+            (self._act_save, "There are no changes to save" if self._model_path and not self._modified else ""),
+            (self._act_undo, "" if self._history.can_undo else "There is nothing to undo"),
+            (self._act_redo, "" if self._history.can_redo else "There is nothing to redo"),
+            (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
+            (self._act_run, running or ("" if self._graph.element_count else "Add elements first")),
+            (self._act_stop, "" if running else "No run is going on"),
+            (self._act_clear, running or no_results),
+            (self._act_results, no_charts),
+            (self._act_export_chart, no_charts),
+            (self._act_export_all, no_charts),
+        ):
+            command.set_available(not why_not, why_not)
+        self._run_now_btn.setEnabled(self._act_run.isEnabled())
 
     # ── Signal wiring ─────────────────────────────────────────────────────────
 
     def _connect_signals(self) -> None:
-        # Toolbar buttons → menu actions (single source of truth)
-        self._toolbar.new_clicked.connect(self._on_new)
-        self._toolbar.open_clicked.connect(self._on_open)
-        self._toolbar.save_clicked.connect(self._on_save)
-        self._toolbar.run_clicked.connect(self._on_run)
-        self._toolbar.stop_clicked.connect(self._on_stop)
-        self._toolbar.zoom_extent_clicked.connect(self._canvas.zoom_to_fit)
-        self._toolbar.results_clicked.connect(self._on_show_results)
-
         self._act_new.triggered.connect(self._on_new)
         self._act_open.triggered.connect(self._on_open)
         self._act_save.triggered.connect(self._on_save)
@@ -658,11 +520,16 @@ class MainWindow(QMainWindow):
         self._act_clear.triggered.connect(self._on_clear_results)
         self._act_debug.toggled.connect(self._on_debug_toggled)
 
-        self._act_zoom_in.triggered.connect(self._statusbar.zoom_in_clicked)
-        self._act_zoom_out.triggered.connect(self._statusbar.zoom_out_clicked)
-        self._act_zoom_reset.triggered.connect(self._statusbar.zoom_reset_clicked)
+        self._act_results.triggered.connect(self._result_mgr.show)
+        self._act_export_chart.triggered.connect(self._result_mgr.export_current)
+        self._act_export_all.triggered.connect(self._result_mgr.export_all)
+
+        self._act_zoom_in.triggered.connect(self._canvas.zoom_in)
+        self._act_zoom_out.triggered.connect(self._canvas.zoom_out)
+        self._act_zoom_reset.triggered.connect(self._canvas.zoom_reset)
         self._act_zoom_fit.triggered.connect(self._canvas.zoom_to_fit)
-        self._act_toggle_log.toggled.connect(self._on_toggle_log)
+        self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
+        self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
 
         self._act_about.triggered.connect(self._on_about)
 
@@ -675,9 +542,6 @@ class MainWindow(QMainWindow):
         self._autosave_timer.setInterval(5 * 60 * 1000)   # 5 minutes
         self._autosave_timer.timeout.connect(self._autosave)
         self._autosave_timer.start()
-
-        # Rebuild recent-files menu from preferences
-        self._rebuild_recent_menu()
 
     # ── Debug mode ────────────────────────────────────────────────────────────
 
@@ -692,20 +556,11 @@ class MainWindow(QMainWindow):
             self.log(
                 "  Warnings and errors will be written here instead of pop-up dialogs.\n"
                 "  Element values and water balance logged at each snapshot interval.\n"
-                "  Use Simulation → Debug Verbosity to change snapshot frequency."
+                "  Choose how often at the arrow of Run > Debug."
             )
-        # Keep log panel visible when debug is on
-        if checked and not self._log_dock.isVisible():
-            self._log_dock.show()
-            self._act_toggle_log.setChecked(True)
 
-    def _on_debug_verbosity(self) -> None:
-        act      = self.sender()
-        interval = act.data()
-        self._debug_interval = interval
-        # Un-check all others
-        for i, a in self._verb_actions.items():
-            a.setChecked(i == interval)
+    def _on_debug_verbosity(self, level: QAction) -> None:
+        self._debug_interval = level.data()
         self.log(f"Debug verbosity: logging {self._snapshots()}")
 
     def _snapshots(self) -> str:
@@ -786,7 +641,6 @@ class MainWindow(QMainWindow):
         name:          what it is called as long as it has no file
         """
         self._end_run()
-        self.set_simulation_running(False)
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
@@ -801,7 +655,9 @@ class MainWindow(QMainWindow):
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
         self._scene.sync(graph)
+        self.set_simulation_running(False)
         self._on_clear_results()
+        self._canvas.setFocus()     # so that its keys work at once, such as Delete
 
     def _on_undo(self) -> None:
         self._go_to(self._history.undo())
@@ -822,10 +678,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"HydroSim — {name}{'*' if self._modified else ''}")
         self._statusbar.set_model_name(name)
         self._statusbar.set_element_count(self._graph.element_count)
-        self._act_undo.setEnabled(self._history.can_undo)
-        self._act_redo.setEnabled(self._history.can_redo)
         settings = self._sim_settings
-        self._toolbar.update_meta(
+        self._statusbar.update_meta(
             settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings))
 
         has_results = self._results_store is not None
@@ -833,12 +687,12 @@ class MainWindow(QMainWindow):
                    and self._run_numbers == snapshot.numbers(self._history.current))
         # What is shown are the results before, as long as the new ones wait for a dialog
         new_ones_wait = self._result_mgr.waits
-        self._toolbar.set_results_available(current)
         self._banner_text.setText(_NEW_ONES_WAIT if new_ones_wait else _OUT_OF_DATE)
         self._run_now_btn.setVisible(not new_ones_wait)
         self._stale_banner.setVisible(new_ones_wait or (has_results and not current))
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
+        self._show_commands()
 
         if self._sim_thread is not None:
             self._statusbar.set_sim_state("running")
@@ -1001,7 +855,7 @@ class MainWindow(QMainWindow):
         if self._sim_settings.n_steps < 1:
             self._warn("Cannot Run", (
                 "The run settings give no timestep. Enter a later end time or a smaller "
-                "timestep in Simulation > Simulation Settings."))
+                "timestep in Run > Settings."))
             return
 
         # The run gets a model of its own, so that this one can be edited meanwhile
@@ -1025,16 +879,6 @@ class MainWindow(QMainWindow):
             return
 
         # The results of the run before stay until there are new ones
-        self.set_simulation_running(True)
-        if self._debug_mode:
-            self.log(
-                f"[DEBUG] Run started — debug mode ON (snapshots {self._snapshots()},  "
-                f"{steps_between_snapshots(settings.n_steps, self._debug_interval)} step interval)"
-            )
-        runs   = validator.number_of_runs(settings)
-        amount = steps_text(settings.n_steps) if runs == 1 else runs_text(runs, settings.n_steps)
-        self.log(f"Run: {amount}, Δt = {step_text(settings.dt)}")
-
         self._run_count += 1
         self._sim_thread = SimulationThread(
             graph, settings,
@@ -1047,6 +891,16 @@ class MainWindow(QMainWindow):
                      lambda results: self._on_sim_finished(results, graph, numbers))
         self._listen(self._sim_thread.stopped, self._on_sim_stopped)
         self._listen(self._sim_thread.error, self._on_sim_error)
+
+        self.set_simulation_running(True)
+        if self._debug_mode:
+            self.log(
+                f"[DEBUG] Run started — debug mode ON (snapshots {self._snapshots()},  "
+                f"{steps_between_snapshots(settings.n_steps, self._debug_interval)} step interval)"
+            )
+        runs   = validator.number_of_runs(settings)
+        amount = steps_text(settings.n_steps) if runs == 1 else runs_text(runs, settings.n_steps)
+        self.log(f"Run: {amount}, Δt = {step_text(settings.dt)}")
         self._sim_thread.start()
 
     def _listen(self, signal, handler) -> None:
@@ -1077,7 +931,7 @@ class MainWindow(QMainWindow):
             self._sim_thread.request_stop()
 
     def _on_sim_progress(self, fraction: float) -> None:
-        self._toolbar.set_progress(fraction)
+        self._ribbon.set_progress(fraction)
 
     def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
         """graph is the model that ran, and numbers its snapshot.numbers."""
@@ -1103,13 +957,6 @@ class MainWindow(QMainWindow):
         self._result_mgr.replace_all(results, graph, parent=self)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
-
-    def _on_show_results(self) -> None:
-        """Results toolbar button clicked — show the dashboard."""
-        if self._result_mgr._dashboard:
-            self._result_mgr._dashboard.show()
-            self._result_mgr._dashboard.raise_()
-            self._result_mgr._dashboard.activateWindow()
 
     def _on_sim_stopped(self, results) -> None:
         self._end_run()
@@ -1149,6 +996,7 @@ class MainWindow(QMainWindow):
         prefs["recent_files"] = recent[:5]
         self._save_prefs(prefs)
         self._rebuild_recent_menu()
+        self._show_commands()
 
     @staticmethod
     def _recent_files(prefs: dict) -> list[str]:
@@ -1158,16 +1006,12 @@ class MainWindow(QMainWindow):
 
     def _rebuild_recent_menu(self) -> None:
         self._recent_menu.clear()
-        recent = self._recent_files(self._load_prefs())
-        for p in recent:
-            act = QAction(Path(p).name, self)
+        for p in self._recent_files(self._load_prefs()):
+            act = QAction(Path(p).name.replace("&", "&&"), self)    # Qt leaves a single one out
             act.setData(p)
+            act.setToolTip(p)
             act.triggered.connect(lambda checked, path=p: self._on_open_recent(Path(path)))
             self._recent_menu.addAction(act)
-        if not recent:
-            empty = QAction("(empty)", self)
-            empty.setEnabled(False)
-            self._recent_menu.addAction(empty)
 
     # ── Preferences ───────────────────────────────────────────────────────────
 
@@ -1192,6 +1036,10 @@ class MainWindow(QMainWindow):
             p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
         except OSError as exc:
             self.log(f"The preferences could not be saved: {exc}")
+
+    def _on_row_toggled(self, shown: bool) -> None:
+        """User hid the buttons of the tabs, or shows them again. It holds for the next start too."""
+        self._save_prefs({**self._load_prefs(), _ROW_SHOWN: shown})
 
     # ── Edits ─────────────────────────────────────────────────────────────────
 
@@ -1269,7 +1117,7 @@ class MainWindow(QMainWindow):
             self._open_property_dialog(element)
 
     def _on_selection_changed(self) -> None:
-        self._act_delete.setEnabled(bool(self._scene.selectedItems()))
+        self._show_commands()
 
     def _on_moves_finished(self, moves: dict[str, tuple[float, float]]) -> None:
         """User let go of the cards that were dragged."""
@@ -1296,11 +1144,9 @@ class MainWindow(QMainWindow):
         """The name of its file, or the one that it was given in _start_model()."""
         return self._model_path.stem if self._model_path else self._name
 
-    def _on_toggle_log(self, checked: bool) -> None:
-        if checked:
-            self._log_dock.show()
-        else:
-            self._log_dock.hide()
+    def _on_log_visibility_changed(self) -> None:
+        """The log has a cross of its own to close it. In a minimised window it still counts as shown."""
+        self._act_toggle_log.setChecked(not self._log_dock.isHidden())
 
     def _on_about(self) -> None:
         QMessageBox.about(
@@ -1317,13 +1163,14 @@ class MainWindow(QMainWindow):
         self._statusbar.set_zoom(pct)
 
     def set_simulation_running(self, running: bool) -> None:
-        state = "running" if running else "idle"
-        self._toolbar.set_simulation_state(state)
-        self._act_run.setEnabled(not running)
-        self._act_stop.setEnabled(running)
-        self._act_clear.setEnabled(not running)
-        self._run_now_btn.setEnabled(not running)
-        self._statusbar.set_sim_state(state)
+        """
+        Show that a run has begun or ended, which _sim_thread already tells. Run and Stop are one
+        button, and both are on while it changes: else it would lose the keyboard.
+        """
+        (self._act_stop if running else self._act_run).set_available(True)
+        self._ribbon.set_progress(0.0 if running else None)
+        self._show_commands()
+        self._statusbar.set_sim_state("running" if running else "idle")
 
     def set_simulation_complete(self, results_store: "ResultsStore") -> None:  # type: ignore
         runs, steps, elapsed_s = (
@@ -1339,9 +1186,7 @@ class MainWindow(QMainWindow):
 
     def log(self, message: str) -> None:
         self._log_dock.append(message)
-        if not self._log_dock.isVisible():
-            self._log_dock.show()
-            self._act_toggle_log.setChecked(True)
+        self._log_dock.show()
 
     # ── AutoSave ──────────────────────────────────────────────────────────────
 

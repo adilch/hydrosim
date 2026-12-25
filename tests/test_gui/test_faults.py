@@ -220,7 +220,7 @@ def test_an_error_before_the_first_timestep(window, qtbot, boxes, monkeypatch):
     press(window, qtbot, Qt.Key.Key_F5)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
     assert boxes.shown == [("Simulation Error", "division by zero")]
-    assert pill(window) == "Error" and window._act_clear.isEnabled()
+    assert pill(window) == "Error" and window._sim_thread is None and window._ribbon._run.text() == "Run"
 
 
 def test_an_infinite_constant_can_be_drawn(window):

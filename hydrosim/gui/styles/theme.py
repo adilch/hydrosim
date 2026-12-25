@@ -100,11 +100,10 @@ FONT_UI   = ["Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
 FONT_MONO = ["Cascadia Mono", "Consolas", "Menlo", "Noto Sans Mono", "DejaVu Sans Mono"]
 
 # ── Application frame ──────────────────────────────────────────────────────────
-APP_MIN_WIDTH    = 1280
+APP_MIN_WIDTH    = 1024
+APP_MIN_HEIGHT   = 700
 
 # ── Zone heights ───────────────────────────────────────────────────────────────
-MENUBAR_HEIGHT   = 32
-TOOLBAR_HEIGHT   = 48
 PALETTE_WIDTH    = 200
 STATUSBAR_HEIGHT = 28
 TABS_HEIGHT      = 32   # the names of the tabs, the logo and Run
@@ -183,11 +182,6 @@ FORM_FIELD_GAP   = 10   # between two fields
 FORM_LABEL_GAP   = 3    # between a value and its label or help
 FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
-
-# ── Toolbar buttons ────────────────────────────────────────────────────────────
-TBTN_HEIGHT  = 32
-TBTN_RADIUS  = 7
-TBTN_PAD_H   = 12
 
 # ── Chips (Available Elements in Expression dialog) ────────────────────────────
 CHIP_RADIUS  = 20

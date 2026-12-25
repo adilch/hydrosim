@@ -32,7 +32,7 @@ from hydrosim.gui.styles import theme
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES, Expression, LookupTable, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
-from tests.test_gui.conftest import edit, element, item, open_example, repaint
+from tests.test_gui.conftest import click_command, edit, element, item, open_example, repaint
 from tests.test_gui.test_undo import HAWKESBURY, list_entry, results, run
 
 GUI   = Path(hydrosim.__file__).parent / "gui"
@@ -226,7 +226,7 @@ def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
     repaint(window)
     assert painted and min(painted) >= 11
 
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     graph, new = ModelGraph(), LookupTable("A")
     graph.add_element(new)
     store = next(e for e in window._graph.elements.values() if type(e).__name__ == "WaterStore")
@@ -264,7 +264,7 @@ def windows_fonts(look):
 def test_the_text_is_segoe_ui(windows_fonts, window, qtbot):
     open_example(window, HAWKESBURY)
     run(window, qtbot)
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     formula = element(window, "RunoffRate")
     dialog = shown(qtbot, ExpressionDialog(formula, window._graph))
     for parent in (window, dialog, window._result_mgr._dashboard):
@@ -411,7 +411,7 @@ def test_an_empty_check_box_has_no_tick(look, qtbot):
 def test_the_results_window_can_be_read(look, window, qtbot):
     open_example(window, HAWKESBURY)
     run(window, qtbot)
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     dashboard = window._result_mgr._dashboard
     assert not cut_off(dashboard, "Apply", "Reset", "Best (auto)", "L")
     assert not without_a_sign(dashboard)
@@ -437,7 +437,7 @@ def test_a_tab_shows_the_and_sign_of_a_title(window, qtbot, boxes, tmp_path, mon
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
     boxes.replies = [None]
-    window._result_mgr._dashboard._export_all_csv()
+    window._result_mgr._dashboard.export_all()
     assert (tmp_path / "Rain & flow.csv").exists()
 
 

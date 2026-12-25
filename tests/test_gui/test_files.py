@@ -65,7 +65,7 @@ def choose_recent(window, path):
 
 
 def choose_example(window, name):
-    """Choose an example in File > Open Example."""
+    """Choose an example in Home > Examples."""
     next(entry for entry in window._example_menu.actions() if entry.text() == name).trigger()
 
 
@@ -294,7 +294,7 @@ def test_a_file_with_a_date_that_cannot_be_read(window, home, boxes):
     choose_recent(window, path)
     assert boxes.shown == [("Check This Model", (
         'The start date "1 July 2020" cannot be read. The run takes 1 January of a year with 365 days instead. '
-        "Set the date in Simulation > Simulation Settings.\nThe file is unchanged until you save."))]
+        "Set the date in Run > Settings.\nThe file is unchanged until you save."))]
     assert window._modified and len(window._graph.connections) == 14
 
 
@@ -623,7 +623,7 @@ def test_damaged_preferences(next_start, home, example_files, content):
     window = next_start()
     readable = ["old.hydrosim"] if "old" in content else []
     entries = [action.text() for action in window._recent_menu.actions()]
-    assert entries == (readable or ["(empty)"])
+    assert entries == readable and window._act_recent.isEnabled() == bool(readable)
     window._add_recent_file(home / "new.hydrosim")
     assert recent_files(window) == [str(home / "new.hydrosim"), *readable]
 
@@ -632,9 +632,7 @@ def test_the_menu_lists_every_example(window, example_files):
     names_in_menu = [entry.text() for entry in window._example_menu.actions()]
     assert names_in_menu == [SIMPLE, "Water supply system"]
     assert set(example_files.values()) == set(examples.FOLDER.iterdir())
-    assert window._example_menu.title() == "Open Example"
-    file_menu = window.menuBar().actions()[0].menu()
-    assert window._example_menu.menuAction() in file_menu.actions()
+    assert window._act_examples.menu() is window._example_menu
 
 
 @pytest.mark.parametrize("name", examples.EXAMPLES)
@@ -804,7 +802,7 @@ def test_only_the_first_start_offers_an_example(boxes, next_start, example_files
     boxes.replies = [answer]
     window = next_start()
     (title, text), = boxes.shown
-    assert title == "Welcome to HydroSim v0.1.0" and "File > Open Example" in text
+    assert title == "Welcome to HydroSim v0.1.0" and "Home > Examples" in text
     if answer == YES:
         assert names(window) == elements_in(example_files[SIMPLE])
         assert window.windowTitle() == f"HydroSim — {SIMPLE}"

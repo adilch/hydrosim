@@ -1169,8 +1169,8 @@ class ResultsDashboard(QMainWindow):
         mb.setStyleSheet(f"background: {PANEL_BG};")
 
         file_menu = mb.addMenu("File")
-        file_menu.addAction("Export Current Tab CSV…", self._export_current_csv)
-        file_menu.addAction("Export All Tabs CSV…",   self._export_all_csv)
+        file_menu.addAction("Export Current Tab CSV…", self.export_current)
+        file_menu.addAction("Export All Tabs CSV…",   self.export_all)
         file_menu.addSeparator()
         file_menu.addAction("Close", self.close)
 
@@ -1178,6 +1178,13 @@ class ResultsDashboard(QMainWindow):
         view_menu.addAction("Zoom to Fit All", self._zoom_fit_all)
 
     # ── Public API ─────────────────────────────────────────────────────────────
+
+    def bring_to_front(self) -> None:
+        """Open the window, or show it again if it is minimised or behind another one."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def show_result(
         self,
@@ -1347,7 +1354,8 @@ class ResultsDashboard(QMainWindow):
         tabs = list(self._tabs.values())
         return dict(zip(tabs, file_names([tab.title for tab in tabs])))
 
-    def _export_current_csv(self) -> None:
+    def export_current(self) -> None:
+        """Ask for a file, and save the values of the chart in front as CSV."""
         tab = self._current_tab()
         if not tab:
             return
@@ -1357,7 +1365,8 @@ class ResultsDashboard(QMainWindow):
         if path:
             tab.export_csv(path)
 
-    def _export_all_csv(self) -> None:
+    def export_all(self) -> None:
+        """Ask for a folder, and save the values of every chart as CSV."""
         from pathlib import Path
         dir_path = QFileDialog.getExistingDirectory(self, "Choose export folder")
         if not dir_path:
@@ -1424,10 +1433,33 @@ class ResultWindowManager:
         if self._dashboard is None:
             self._dashboard = ResultsDashboard(parent)
         self._dashboard.show_result(result_element, results_store, graph)
-        self._dashboard.show()
-        self._dashboard.raise_()
-        self._dashboard.activateWindow()
+        self._dashboard.bring_to_front()
         return self._dashboard
+
+    @property
+    def has_charts(self) -> bool:
+        """Whether there is something to show: results of a model with a chart."""
+        return self._dashboard is not None
+
+    def show(self) -> None:
+        """Bring the results window to the front, if there are charts."""
+        if self._dashboard:
+            self._dashboard.bring_to_front()
+
+    def export_current(self) -> None:
+        """
+        Save the values of the chart in front, from the results window, which opens first. New
+        results wait until this is done, so what is saved is what is shown there.
+        """
+        if self._dashboard:
+            self._dashboard.bring_to_front()
+            self._dashboard.export_current()
+
+    def export_all(self) -> None:
+        """The same for all charts."""
+        if self._dashboard:
+            self._dashboard.bring_to_front()
+            self._dashboard.export_all()
 
     def when_free(self, action: Callable[[], None]) -> None:
         """

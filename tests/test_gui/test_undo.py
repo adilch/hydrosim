@@ -18,8 +18,8 @@ from hydrosim.model.elements import Constant, TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
-    open_example, place, press, repaint, run_alone, state,
+    LEFT, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
+    open_example, place, press, progress_shown, repaint, run_alone, state,
 )
 from tests.test_model.test_examples import EXAMPLES
 
@@ -56,11 +56,14 @@ def run(window, qtbot):
 
 
 def results(window):
-    """'current', 'out of date' or 'none', as the window shows it."""
-    enabled = window._toolbar._btn_results.isEnabled()
+    """
+    'current', 'out of date' or 'none', as the window shows it: whether they can be opened and
+    exported, and whether the banner says that they are not those of the model.
+    """
+    there, exports = window._act_results.isEnabled(), (window._act_export_chart, window._act_export_all)
     banner = window._stale_banner.isVisible()
-    assert not (enabled and banner)
-    return "current" if enabled else "out of date" if banner else "none"
+    assert all(export.isEnabled() == there for export in exports) and (there or not banner)
+    return "none" if not there else "out of date" if banner else "current"
 
 
 def change_settings(window, end_time, accept=True):
@@ -291,7 +294,7 @@ def test_numbers_look_the_same_after_an_undo(window, qtbot, path):
                     for row in range(table.rowCount())
                     for column in range(table.columnCount())]
             in_dialog(lambda: window._open_property_dialog(shown_element), read)
-        return shown, window._toolbar._meta_label.text()
+        return shown, window._statusbar._meta_label.text()
 
     before = forms()
     assert any(cells for _, cells in before[0].values())
@@ -403,15 +406,10 @@ def test_random_edits_never_end_the_app():
     run_alone(random_edits)
 
 
-# ── The Edit menu and its keys ────────────────────────────────────────────────
+# ── Undo, Redo and Delete on the tab, and their keys ──────────────────────────
 
-def test_the_edit_menu(window, qtbot):
-    menus = [action.menu() for action in window.menuBar().actions()]
-    assert [menu.title() for menu in menus][:3] == ["File", "Edit", "Simulation"]
-    assert [action.text() for action in menus[-1].actions()] == ["About HydroSim"]
-    entries = [action for action in menus[1].actions() if not action.isSeparator()]
-    assert entries == [window._act_undo, window._act_redo, window._act_delete]
-    assert [entry.text() for entry in entries] == ["Undo", "Redo", "Delete\tDel"]
+def test_undo_redo_and_delete_by_their_buttons(window, qtbot):
+    entries = [window._act_undo, window._act_redo, window._act_delete]
     keys = [[key.toString() for key in action.shortcuts()] for action in entries]
     assert keys == [["Ctrl+Z"], ["Ctrl+Y", "Ctrl+Shift+Z"], []]
 
@@ -422,14 +420,14 @@ def test_the_edit_menu(window, qtbot):
 
     item(window, "PET").setSelected(True)
     assert window._act_delete.isEnabled()
-    window._act_delete.trigger()
+    click_command(window, window._act_delete)
     assert element(window, "PET") is None
     assert not window._act_delete.isEnabled()
     assert window._act_undo.isEnabled() and not window._act_redo.isEnabled()
-    window._act_undo.trigger()
+    click_command(window, window._act_undo)
     assert state(window) == before
     assert not window._act_undo.isEnabled() and window._act_redo.isEnabled()
-    window._act_redo.trigger()
+    click_command(window, window._act_redo)
     assert element(window, "PET") is None
 
 
@@ -515,11 +513,11 @@ def test_unsaved_mark(window, qtbot):
 
     change_settings(window, 100)
     assert starred(window)
-    assert window._toolbar._meta_label.text() == "Δt = 1 day · 100 steps"
+    assert window._statusbar._meta_label.text() == "Δt = 1 day · 100 steps"
     undo(window, qtbot)
     assert not starred(window)
     assert window._sim_settings.end_time == 365
-    assert window._toolbar._meta_label.text() == "Δt = 1 day · 365 steps"
+    assert window._statusbar._meta_label.text() == "Δt = 1 day · 365 steps"
 
 
 def test_unsaved_mark_and_saving(window, qtbot):
@@ -548,7 +546,7 @@ def test_new_model_starts_clean(window, qtbot, boxes):
     assert window.windowTitle() == "HydroSim — Untitled"
     assert window._statusbar._model_name_lbl.text() == "Untitled"
     assert window._statusbar._element_count_lbl.text() == "0 elements"
-    assert window._toolbar._meta_label.text() == "Δt = 1 day · 365 steps"
+    assert window._statusbar._meta_label.text() == "Δt = 1 day · 365 steps"
     assert boxes.shown == []
 
 
@@ -562,7 +560,7 @@ def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown
     path.write_text(json.dumps(data), encoding="utf-8")
     window._load_file(path)
     steps, before = round(3 / dt), state(window)
-    label = window._toolbar._meta_label
+    label = window._statusbar._meta_label
 
     def assert_unchanged():
         assert not starred(window) and not window._act_undo.isEnabled() and state(window) == before
@@ -577,16 +575,17 @@ def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown
 
     run(window, qtbot)
     assert f"Run: {steps} steps, Δt = {shown}" in window._log_dock._text.toPlainText()
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     assert f"  Δt = {shown}  " in window._result_mgr._dashboard._status.currentMessage()
 
     change_settings(window, 4)
     undo(window, qtbot)
     assert state(window) == before and not starred(window)
-    window._act_save.trigger()
+    boxes.replies = [path]
+    window._act_save_as.trigger()       # Save is off, as nothing is changed
     assert json.loads(path.read_text(encoding="utf-8"))["simulation_settings"] == {
         **data["simulation_settings"], "dt": dt}
-    assert boxes.shown == []
+    assert boxes.shown == [("Save Model As", str(path))]
 
 
 def test_opening_starts_a_new_history(window, qtbot):
@@ -718,8 +717,9 @@ def test_new_model_during_a_run(window, qtbot, boxes, monkeypatch, ending, start
     assert results(window) == "none" and window._results_store is None
     assert not any(shown._has_results for shown in window._scene.element_items.values())
     assert window._statusbar._pill.text() == pill != "Running…"
-    assert window._act_run.isEnabled() and not window._act_stop.isEnabled()
-    assert window._toolbar._btn_run.isEnabled() and not window._toolbar._btn_stop.isEnabled()
+    assert window._act_run.isEnabled() == (start_other != "new")        # which has no elements
+    assert not window._act_stop.isEnabled()
+    assert progress_shown(window) is None and window._ribbon._run.text() == "Run"
     assert boxes.shown == []
 
 
@@ -757,7 +757,7 @@ def test_the_bottom_line_agrees_with_the_results(window, qtbot):
 
 def test_the_bottom_line_during_a_run(window, qtbot, held_run):
     open_example(window, HAWKESBURY)
-    assert window._act_clear.isEnabled()
+    assert not window._act_clear.isEnabled()        # there are none yet
     press(window, qtbot, Qt.Key.Key_F5)
     assert pill(window) == "Running…" and not window._act_clear.isEnabled()
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
@@ -785,7 +785,7 @@ def test_a_run_without_a_timestep_is_refused(window, qtbot, boxes, end_time):
     press(window, qtbot, Qt.Key.Key_F5)
     assert boxes.shown == [("Cannot Run", (
         "The run settings give no timestep. Enter a later end time or a smaller "
-        "timestep in Simulation > Simulation Settings."))]
+        "timestep in Run > Settings."))]
     assert window._sim_thread is None and window._act_run.isEnabled()
     assert results(window) == "out of date"   # those of the last run are not lost
 
@@ -803,7 +803,7 @@ def test_stopping_a_run(window, qtbot, boxes):
     press(window, qtbot, Qt.Key.Key_F5)
     press(window, qtbot, Qt.Key.Key_Escape)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-    assert window._statusbar._pill.text() == "Stopped" and window._act_clear.isEnabled()
+    assert window._statusbar._pill.text() == "Stopped" and not window._act_clear.isEnabled()
     assert results(window) == "none" and boxes.shown == []
     undo(window, qtbot)
     run(window, qtbot)
@@ -898,7 +898,7 @@ def test_the_results_window_follows_the_model(window, qtbot):
     window._canvas.zoom_to_fit()
     run(window, qtbot)
     chart = element(window, "SoilMoisture_Plot").id
-    window._toolbar._btn_results.click()
+    click_command(window, window._act_results)
     dashboard = window._result_mgr._dashboard
     tab = dashboard._tabs[chart]
     old_title = element(window, "SoilMoisture_Plot").title

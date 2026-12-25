@@ -148,7 +148,7 @@ def _start_date(stored, time_mode: str, repairs: list[str] | None) -> date | Non
             problem = f"The start date {_in_the_file(stored)} cannot be read."
     if problem and repairs is not None:
         repairs.append(f"{problem} The run takes 1 January of a year with 365 days instead. "
-                       "Set the date in Simulation > Simulation Settings.")
+                       "Set the date in Run > Settings.")
     return None
 
 
