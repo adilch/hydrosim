@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- Lines of text in a window -->
-  <path d="M2.6 3.4h14.8v13.2H2.6z"
+  <!-- A logbook with its back -->
+  <path d="M4 2.8h3.6v14.4H4z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M4 2.8h12v14.4H4z"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M5.8 7.2h6.6M5.8 10h8.4M5.8 12.8h4.4"
+  <path d="M7.6 2.8v14.4"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M9.9 5.6h4.2v3H9.9z" fill="currentColor"/>
 </svg>

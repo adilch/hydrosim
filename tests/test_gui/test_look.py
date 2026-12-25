@@ -4,13 +4,14 @@ the look of the app, whether a box shows what can be done with it, and the resul
 """
 import re
 import sys
+import tempfile
 from collections import Counter
 from datetime import date
 from pathlib import Path
 
 import matplotlib
 import pytest
-from PyQt6.QtCore import QRect, QSize
+from PyQt6.QtCore import QDir, QRect, QSize
 from PyQt6.QtGui import QColor, QFontDatabase, QFontInfo, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QLabel,
@@ -18,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 import hydrosim
+from hydrosim.__main__ import apply_look
 from hydrosim.gui import catalogue, icons
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
 from hydrosim.gui.dialogs.field_dialog import FieldDialog
@@ -97,6 +99,14 @@ def test_an_icon_is_drawn_once(qapp, drawn):
     assert len(drawn) == 4
 
 
+def test_an_icon_is_drawn_again_for_a_screen_of_another_scale(qapp, drawn, monkeypatch):
+    for scale in (1.0, 2.0, 1.0, 2.0):
+        monkeypatch.setattr(qapp, "devicePixelRatio", lambda scale=scale: scale)
+        pixmap = icons.pixmap("save", 20, "#112233")
+        assert (pixmap.width(), pixmap.devicePixelRatio()) == (20 * scale, scale)
+    assert len(drawn) == 2
+
+
 def test_a_button_does_not_draw_its_icon_again(qtbot, drawn):
     button = QToolButton()
     qtbot.addWidget(button)
@@ -144,6 +154,31 @@ def test_every_icon_can_be_drawn(qapp, name):
     image, last = drawn.toImage(), drawn.width() - 1
     edge = {(x, y) for n in range(last + 1) for x, y in ((0, n), (last, n), (n, 0), (n, last))}
     assert not [place for place in edge if image.pixelColor(*place).alpha()]
+
+
+@pytest.fixture
+def no_signs_yet():
+    icons.folder_of_signs.cache_clear()
+    yield
+    icons.folder_of_signs.cache_clear()
+
+
+@pytest.mark.parametrize("trouble", ["no folder", "full disk"])
+def test_the_app_starts_without_a_temporary_folder(look, no_signs_yet, qapp, qtbot, monkeypatch, tmp_path, trouble):
+    def full(*_):
+        raise OSError("No space left on device")
+
+    if trouble == "no folder":
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    else:
+        monkeypatch.setattr(Path, "write_bytes", full)
+    apply_look(qapp)
+    # The signs are there, in black
+    assert [Path(folder) for folder in QDir.searchPaths("icons")] == [ICONS]
+    box = QCheckBox("Auto")
+    qtbot.addWidget(box)
+    box.setChecked(True)
+    assert "#000000" in colours(box.grab())
 
 
 def test_an_unknown_icon_is_an_error(qapp):

@@ -76,7 +76,7 @@ def apply_look(app) -> None:
 
     # Apply global stylesheet (on top of the explicit palette). Its pictures are named
     # as icons:tick.svg, which works from any folder that the app is started in.
-    QDir.setSearchPaths("icons", [icons.folder_of_signs().name])
+    QDir.setSearchPaths("icons", [icons.folder_of_signs()])
     app.setStyleSheet(theme.stylesheet())
 
 

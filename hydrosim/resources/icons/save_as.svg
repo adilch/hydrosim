@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- A disk and a pencil -->
-  <path d="M8 17H3V3h11.2L17 5.8v1.7"
+  <!-- The disk and a pencil -->
+  <path d="M8 17H3V3h14v4.2"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M6.6 3v4.2h6V3"
-    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6 3v5h7.6V3"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
   <path d="M10.6 17.4l.6-2.6 5-5 2 2-5 5z"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
 </svg>

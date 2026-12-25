@@ -4,6 +4,8 @@ square of 20 x 20 with `currentColor` for its colour.
 """
 from __future__ import annotations
 
+import atexit
+import shutil
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -31,14 +33,19 @@ def icon(name: str, colour: str = theme.TEXT_PRIMARY) -> QIcon:
 
 
 @lru_cache(maxsize=1)
-def folder_of_signs() -> tempfile.TemporaryDirectory:
+def folder_of_signs() -> str:
     """
     The signs that the style sheet names, in their colours. It can only take files and cannot
-    colour them, so they are written to a folder that is there until the app ends.
+    colour them, so they are written to a folder that is there until the app ends. Where that
+    cannot be done, as on a full disk, they are taken as they are, which is black.
     """
-    folder = tempfile.TemporaryDirectory(prefix="hydrosim-", ignore_cleanup_errors=True)
-    for name, colour in _SIGNS.items():
-        Path(folder.name, f"{name}.svg").write_bytes(_svg(name, colour))
+    try:
+        folder = tempfile.mkdtemp(prefix="hydrosim-")
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        for name, colour in _SIGNS.items():
+            Path(folder, f"{name}.svg").write_bytes(_svg(name, colour))
+    except OSError:
+        return str(_FOLDER)
     return folder
 
 

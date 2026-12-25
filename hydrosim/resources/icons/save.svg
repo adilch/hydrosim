@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- A disk -->
-  <path d="M3 3h11.2L17 5.8V17H3z"
+  <!-- A disk with its label up, as one holds it -->
+  <path d="M3 3h14v11.6L14.6 17H3z"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M6.6 3v4.2h6V3"
-    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M6 17v-5.6h8V17"
+  <path d="M6 3v5.6h8V3"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M6.4 12h6v5h-6z" fill="currentColor"/>
 </svg>

@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- The four corners of the view, with all in it -->
-  <path d="M2.6 6.6v-4h4M13.4 2.6h4v4M17.4 13.4v4h-4M6.6 17.4h-4v-4"
-    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M6.8 7.4h6.4v5.2H6.8z"
+  <!-- The model spread out to the four corners -->
+  <path d="M2.2 2.2h5L2.2 7.2zM17.8 2.2v5l-5-5zM17.8 17.8h-5l5-5zM2.2 17.8v-5l5 5z" fill="currentColor"/>
+  <path d="M6.6 7.6h6.8v4.8H6.6z"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
 </svg>

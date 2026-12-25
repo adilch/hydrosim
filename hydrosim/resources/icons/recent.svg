@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- A clock -->
-  <path d="M10 2.4a7.6 7.6 0 1 0 0 15.2a7.6 7.6 0 1 0 0-15.2z"
+  <!-- A clock, and the time that has gone by -->
+  <path d="M10 10V5.2A4.8 4.8 0 0 0 5.2 10z" fill="currentColor"/>
+  <path d="M10 2.8a7.2 7.2 0 1 0 0 14.4a7.2 7.2 0 1 0 0-14.4z"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M10 5.8V10l3 2"
+  <path d="M10 5.4V10H5.6"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

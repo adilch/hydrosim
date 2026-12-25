@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- An i in a disc -->
-  <path d="M10 2.4a7.6 7.6 0 1 0 0 15.2a7.6 7.6 0 1 0 0-15.2z"
+  <!-- The drop of HydroSim with an i -->
+  <path d="M10 2.2C7.2 5.8 4.4 8.6 4.4 12a5.6 5.6 0 0 0 11.2 0c0-3.4-2.8-6.2-5.6-9.8z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M10 11.4v3"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M10 9.4v4.4"
-    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="10" cy="6.3" r="1.1" fill="currentColor"/>
+  <circle cx="10" cy="8.5" r="1.1" fill="currentColor"/>
 </svg>

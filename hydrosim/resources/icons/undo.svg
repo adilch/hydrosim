@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
-  <!-- Back in a bow -->
-  <path d="M7 3.4L3 7.4l4 4"
+  <!-- Back round in an open bow -->
+  <path d="M11.9 16.2A5.9 5.9 0 1 0 5.1 9.2"
     stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M3 7.4h8.6a4.6 4.6 0 0 1 0 9.2H7.4"
-    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.0 8.0L4.3 14.1L9.3 9.2z" fill="currentColor"/>
 </svg>
