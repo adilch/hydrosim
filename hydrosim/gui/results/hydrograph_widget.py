@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.engine.statistics import summarise
+from hydrosim.gui.results.file_names import file_names
 from hydrosim.gui.results.range_band import RangeBand
 from hydrosim.gui.results.statistics_view import SeriesStatistics, Statistics, StatisticsWidget
 from hydrosim.gui.styles.theme import (
@@ -1196,6 +1197,8 @@ class ResultsDashboard(QMainWindow):
             tab = ResultTab(result_element, results_store, graph)
             self._tabs[eid] = tab
             self._tab_widget.addTab(tab, self._tab_text(tab))
+            canvas = tab._plot.canvas       # the save button proposes this name
+            canvas.get_default_filename = lambda: f"{self._file_names()[tab]}.{canvas.get_default_filetype()}"
             self._select_tab(eid)
 
         # Update window title with model name
@@ -1347,12 +1350,17 @@ class ResultsDashboard(QMainWindow):
         w = self._tab_widget.currentWidget()
         return w if isinstance(w, ResultTab) else None
 
+    def _file_names(self) -> dict[ResultTab, str]:
+        """What a file of each tab is called, without the ending."""
+        tabs = list(self._tabs.values())
+        return dict(zip(tabs, file_names([tab.title for tab in tabs])))
+
     def _export_current_csv(self) -> None:
         tab = self._current_tab()
         if not tab:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export CSV", "results.csv", "CSV (*.csv)"
+            self, "Export CSV", f"{self._file_names()[tab]}.csv", "CSV (*.csv)"
         )
         if path:
             tab.export_csv(path)
@@ -1362,13 +1370,13 @@ class ResultsDashboard(QMainWindow):
         dir_path = QFileDialog.getExistingDirectory(self, "Choose export folder")
         if not dir_path:
             return
-        files   = {f"{tab.title}.csv": tab for tab in self._tabs.values()}
+        files   = self._file_names()
         failed  = []
-        for name, tab in files.items():
+        for tab, name in files.items():
             try:
-                tab.write_csv(str(Path(dir_path) / name))
+                tab.write_csv(str(Path(dir_path) / f"{name}.csv"))
             except Exception as exc:
-                failed.append(f"{name}: {getattr(exc, 'strerror', None) or exc}")
+                failed.append(f"{name}.csv: {getattr(exc, 'strerror', None) or exc}")
         if failed:
             QMessageBox.warning(self, "Export Incomplete", "\n".join((
                 f"{len(files) - len(failed)} of {len(files)} files were written to:",

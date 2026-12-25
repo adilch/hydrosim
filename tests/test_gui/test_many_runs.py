@@ -5,6 +5,7 @@ import re
 import sys
 import time
 import weakref
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -520,15 +521,99 @@ def test_export_names_the_files_that_could_not_be_written(window, qtbot, boxes, 
     assert text.endswith("Lake_chart.csv: Permission denied\nRain_chart.csv: Permission denied")
 
 
-def test_charts_with_the_same_title_are_one_file(window, qtbot, boxes, tmp_path, monkeypatch):
-    start(window)
-    for name in ("Lake_chart", "Rain_chart"):
-        element(window, name).title = "Water"
-    window._after_edit()
+def run_with_titles(window, qtbot, titles):
+    """A run of a model with a chart for each of these, and what an exported file must hold."""
+    graph = lake_model(charts=())
+    for n, title in enumerate(titles):
+        chart = TimeHistoryResult(f"Chart{n}", element_id=f"chart{n}", title=title)
+        editing.add(graph, chart)
+        editing.link(graph, "lake", "storage", chart.id, "series_1")
+    start(window, graph=graph)
     run(window, qtbot)
+    return window._results_store.export_dataframe().to_csv(index=False, float_format="%.6f").splitlines()
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """An empty one for the files."""
+    (tmp_path / "out").mkdir()
+    return tmp_path / "out"
+
+
+def files_in(folder):
+    """What is really there. A name with ":" would be an empty file, with the numbers out of sight."""
+    return {path.name: path.read_text(encoding="utf-8").splitlines() for path in folder.iterdir()}
+
+
+@pytest.mark.filterwarnings("ignore:Glyph")      # not all of these can be drawn
+@pytest.mark.parametrize("title, name", [
+    ("Flow: dam", "Flow_ dam"), ("a/b", "a_b"), ("a:b", "a_b"), ('\\/:*?"<>|', "_________"),
+    ("a\nb\tc\x7f", "a_b_c_"),
+    ("CON", "_CON"), ("nul", "_nul"), ("Aux.old", "_Aux.old"), ("COM1 .x", "_COM1 .x"), ("lpt\u00b2", "_lpt\u00b2"),
+    ("Console", "Console"), ("COM10", "COM10"),
+    ("Lake. .", "Lake"), ("Lake?.", "Lake_"), (".5 m", ".5 m"),
+    ("", "Chart0"), (" . ", "chart"), ("...", "chart"),
+    ("x" * 300, "x" * 80), ("x" * 79 + " and more", "x" * 79),
+    ("Zufluss f\u00fcr \u6c34", "Zufluss f\u00fcr \u6c34"), ("\u6c34" * 300, "\u6c34" * 80),
+    ("Rain & flow, 100% (m\u00b3)", "Rain & flow, 100% (m\u00b3)"),
+])
+def test_a_chart_is_exported_whatever_its_title(window, qtbot, boxes, folder, monkeypatch, title, name):
+    numbers = run_with_titles(window, qtbot, [title, "Other"])
     boxes.replies = [OK]
-    export_all(window, monkeypatch, tmp_path)
-    assert boxes.shown == [("Export Complete", f"Exported 1 file(s) to:\n{tmp_path}")]
+    export_all(window, monkeypatch, folder)
+    assert files_in(folder) == {f"{name}.csv": numbers, "Other.csv": numbers} and len(numbers) == 31
+    assert boxes.shown == [("Export Complete", f"Exported 2 file(s) to:\n{folder}")]
+
+
+@pytest.mark.parametrize("titles, names", [
+    (["Lake", "Lake", "Lake"], ["Lake", "Lake (2)", "Lake (3)"]),
+    (["Lake", "lake", "LAKE"], ["Lake", "lake (2)", "LAKE (3)"]),
+    (["\u00dcber", "\u00fcber"], ["\u00dcber", "\u00fcber (2)"]),
+    (["a/b", "a:b", "a_b"], ["a_b", "a_b (2)", "a_b (3)"]),
+    (["Lake", "Lake (2)", "lake"], ["Lake", "Lake (2)", "lake (3)"]),
+    (["Lake", "lake", "Lake (2)"], ["Lake", "lake (2)", "Lake (2) (2)"]),
+    ([" . ", "..", "Chart"], ["chart", "chart (2)", "Chart (3)"]),
+    (["CON", "con", "_con"], ["_CON", "_con (2)", "_con (3)"]),
+    (["x" * 300, "x" * 299 + "y", "X" * 80], ["x" * 80, "x" * 80 + " (2)", "X" * 80 + " (3)"]),
+])
+def test_each_chart_has_a_file_of_its_own(window, qtbot, boxes, folder, monkeypatch, titles, names):
+    """Also where Windows takes two names for one, as Lake and lake."""
+    numbers = run_with_titles(window, qtbot, titles)
+    boxes.replies = [OK, OK]
+    for _ in range(2):      # the second time over the files of the first
+        export_all(window, monkeypatch, folder)
+        assert files_in(folder) == {f"{name}.csv": numbers for name in names}
+        assert boxes.shown.pop() == ("Export Complete", f"Exported {len(titles)} file(s) to:\n{folder}")
+
+
+def test_an_export_takes_the_place_of_an_earlier_one(window, qtbot, boxes, folder, monkeypatch):
+    numbers = run_with_titles(window, qtbot, ["Lake", "a:b"])
+    for name in ("Lake.csv", "a_b.csv", "Lake (2).csv"):
+        (folder / name).write_text("old")
+    boxes.replies = [OK]
+    export_all(window, monkeypatch, folder)
+    assert files_in(folder) == {"Lake.csv": numbers, "a_b.csv": numbers, "Lake (2).csv": ["old"]}
+
+
+def test_the_choosers_propose_the_name_of_the_export(window, qtbot, boxes):
+    """For the numbers of one chart, and for its picture."""
+    run_with_titles(window, qtbot, ["a/b", "A:B", "CON"])
+    dashboard = window._result_mgr._dashboard
+
+    def proposed():
+        names = []
+        for tab in dashboard._tabs.values():
+            dashboard._tab_widget.setCurrentWidget(tab)
+            boxes.replies = ["", ""]        # Cancel
+            dashboard._export_current_csv()
+            tab._plot.toolbar.save_figure()
+            names.append([Path(text).name for _, text in boxes.shown])
+            boxes.shown.clear()
+        return names
+
+    assert proposed() == [["a_b.csv", "a_b.png"], ["A_B (2).csv", "A_B (2).png"], ["_CON.csv", "_CON.png"]]
+    edit(window, "Chart0", lambda dialog: dialog._title_field.setText("Level?"))
+    assert proposed() == [["Level_.csv", "Level_.png"], ["A_B.csv", "A_B.png"], ["_CON.csv", "_CON.png"]]
 
 
 def test_what_a_card_shows_after_many_runs(window, qtbot):
