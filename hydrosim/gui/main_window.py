@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
-from hydrosim.gui import catalogue
+from hydrosim.gui import catalogue, examples
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
@@ -566,9 +566,14 @@ class MainWindow(QMainWindow):
         self._recent_menu = file_menu.addMenu("Recent Models")
         self._act_exit = QAction("Exit",              self, shortcut="Ctrl+Q")
 
-        for act in (self._act_new, self._act_open, self._act_save,
-                    self._act_save_as):
-            file_menu.addAction(act)
+        file_menu.addAction(self._act_new)
+        file_menu.addAction(self._act_open)
+        self._example_menu = file_menu.addMenu("Open Example")
+        for name in examples.EXAMPLES:
+            act = self._example_menu.addAction(name)
+            act.triggered.connect(lambda checked, name=name: self._on_open_example(name))
+        file_menu.addAction(self._act_save)
+        file_menu.addAction(self._act_save_as)
         file_menu.addSeparator()
         file_menu.addMenu(self._recent_menu)
         file_menu.addSeparator()
@@ -800,6 +805,7 @@ class MainWindow(QMainWindow):
         path:          Path | None = None,
         metadata:      dict | None = None,
         autosave_file: Path | None = None,
+        name:          str = "Untitled",
     ) -> None:
         """
         Show another model, with a new history and without results. The one shown
@@ -810,12 +816,14 @@ class MainWindow(QMainWindow):
         path:          its file, if it has one
         metadata:      that of its file
         autosave_file: the autosave that it was restored from
+        name:          what it is called as long as it has no file
         """
         self._end_run()
         self.set_simulation_running(False)
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
+        self._name          = name
         self._metadata      = metadata or {}
         self._autosave_file = autosave_file
         self._graph         = graph
@@ -899,6 +907,10 @@ class MainWindow(QMainWindow):
         if self._confirm_discard_changes():
             self._load_file(path)
 
+    def _on_open_example(self, name: str) -> None:
+        if self._confirm_discard_changes():
+            self._load_file(examples.EXAMPLES[name])
+
     def _on_save(self) -> bool:
         """Returns False if the model was not saved: cancelled or failed."""
         if self._model_path is None:
@@ -919,6 +931,10 @@ class MainWindow(QMainWindow):
             self._error("Cannot Save Here", (
                 "HydroSim keeps its automatic backups in this folder and deletes them "
                 "when they are no longer needed. Choose another folder."))
+            return False
+        if path.resolve().parent == examples.FOLDER:
+            self._error("Cannot Save Here", (
+                "This folder belongs to HydroSim and holds its examples. Choose another folder."))
             return False
         if not chosen.endswith(".hydrosim"):
             path = Path(chosen + ".hydrosim")
@@ -964,7 +980,8 @@ class MainWindow(QMainWindow):
     def _load_file(self, path: Path) -> None:
         """
         Open a model file in place of the present model, which stays if that fails.
-        An autosave opens as a model without a file, so that Save asks where to put it.
+        An autosave opens as a model without a file, so that Save asks where to put it. So
+        does an example that comes with HydroSim, as a new model, however it was chosen.
         """
         from hydrosim.model.serialiser import ModelSerialiser
         repairs: list[str] = []
@@ -977,12 +994,16 @@ class MainWindow(QMainWindow):
             self._error("Could Not Open", str(exc))
             return
 
+        example = examples.example_name(path)
         if self._is_autosave(path):
             path = path.resolve()   # as in _autosave_file
             if metadata.get("name") == path.name:
                 metadata = {}   # of a model that was never saved, see _autosave
             self._start_model(
-                graph, settings, saved=False, metadata=metadata, autosave_file=path)
+                graph, settings, saved=False, metadata=metadata, autosave_file=path,
+                name=self._name_in_autosave(path))
+        elif example:
+            self._start_model(graph, settings, saved=not repairs, name=example)
         else:
             self._start_model(
                 graph, settings, saved=not repairs, path=path, metadata=metadata)
@@ -1197,7 +1218,7 @@ class MainWindow(QMainWindow):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
         except OSError as exc:
-            self.log(f"The list of recent models could not be saved: {exc}")
+            self.log(f"The preferences could not be saved: {exc}")
 
     def _on_zoom_in(self)    -> None:
         if hasattr(self, "_canvas"): self._canvas.zoom_in()
@@ -1306,12 +1327,8 @@ class MainWindow(QMainWindow):
         self._after_edit()
 
     def _get_model_name(self) -> str:
-        """The name of its file. A restored model has it from the autosave."""
-        if self._model_path:
-            return self._model_path.stem
-        if self._autosave_file:
-            return self._name_in_autosave(self._autosave_file)
-        return "Untitled"
+        """The name of its file, or the one that it was given in _start_model()."""
+        return self._model_path.stem if self._model_path else self._name
 
     def _on_toggle_log(self, checked: bool) -> None:
         if checked:

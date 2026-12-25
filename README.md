@@ -50,7 +50,7 @@ python -m hydrosim
 hydrosim
 ```
 
-On first launch, HydroSim will offer to open the bundled example model (`simple_water_balance.hydrosim`).
+On first launch, HydroSim will offer to open a small example model. The examples are always in **File → Open Example**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
 A more detailed example is also included:
 ```

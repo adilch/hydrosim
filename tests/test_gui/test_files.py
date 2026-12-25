@@ -11,6 +11,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QMessageBox
 
 from hydrosim import __main__ as app
+from hydrosim.gui import examples
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
@@ -19,6 +20,7 @@ from tests.test_gui.conftest import (
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
+SIMPLE = "Simple water balance"
 YES, NO = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
 SAVE, DISCARD = QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard
 CANCEL, OK = QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Ok
@@ -61,6 +63,11 @@ def choose_recent(window, path):
     entry.trigger()
 
 
+def choose_example(window, name):
+    """Choose an example in File > Open Example."""
+    next(entry for entry in window._example_menu.actions() if entry.text() == name).trigger()
+
+
 def fail_to_replace(monkeypatch):
     """Every save fails at its last step."""
     def replace(*_):
@@ -93,6 +100,7 @@ LEAVE = {
     "new":    lambda window, other: window._act_new.trigger(),
     "open":   lambda window, other: window._act_open.trigger(),
     "recent": choose_recent,
+    "example": lambda window, other: choose_example(window, SIMPLE),
 }
 
 
@@ -144,7 +152,8 @@ def test_saved_before_leaving(window, other, boxes, home, leave):
     assert boxes.replies == []
     assert elements_in(home / "mine.hydrosim") == {"Rain"}
     assert window.isVisible() == (leave != "close")
-    assert window._graph.element_count == {"close": 1, "new": 0, "open": 11, "recent": 11}[leave]
+    assert window._graph.element_count == {
+        "close": 1, "new": 0, "open": 11, "recent": 11, "example": 5}[leave]
 
 
 def test_recent_file_asks_first(window, other, boxes):
@@ -573,14 +582,160 @@ def test_an_autosave_that_fails_is_silent(window, home, boxes):
     assert boxes.shown == [] and window._modified
 
 
+# ── The examples ──────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def example_files():
+    """The files that come with HydroSim, by the name of the example. None of them may change."""
+    before = {path: path.read_bytes() for path in examples.FOLDER.iterdir()}
+    yield examples.EXAMPLES
+    assert {path: path.read_bytes() for path in examples.FOLDER.iterdir()} == before
+
+
+def test_the_menu_lists_every_example(window, example_files):
+    names_in_menu = [entry.text() for entry in window._example_menu.actions()]
+    assert names_in_menu == list(example_files) and names_in_menu[0] == SIMPLE
+    assert set(example_files.values()) == set(examples.FOLDER.iterdir())
+    assert window._example_menu.title() == "Open Example"
+    file_menu = window.menuBar().actions()[0].menu()
+    assert window._example_menu.menuAction() in file_menu.actions()
+
+
+@pytest.mark.parametrize("name", examples.EXAMPLES)
+def test_an_example_opens_as_a_new_model(window, boxes, example_files, name):
+    choose_example(window, name)
+    assert names(window) == elements_in(example_files[name])
+    assert window.windowTitle() == f"HydroSim — {name}" and not window._modified
+    assert window._statusbar._model_name_lbl.text() == name
+    assert window._model_path is None and recent_files(window) == []
+    window._autosave()
+    assert autosaves() == set()     # nothing was changed
+    assert window.close() is True and boxes.shown == []
+
+
+def test_a_changed_example_is_unsaved_work(window, home, boxes, example_files):
+    choose_example(window, SIMPLE)
+    add(window, "Rain")
+    assert window.windowTitle() == f"HydroSim — {SIMPLE}*"
+    boxes.replies = [CANCEL]
+    assert window.close() is False
+    window._act_undo.trigger()
+    assert window.windowTitle() == f"HydroSim — {SIMPLE}"
+    window._act_redo.trigger()
+
+    boxes.replies = [SAVE, home / "mine.hydrosim"]
+    assert window.close() is True
+    assert boxes.shown[-1] == ("Save Model As", f"{SIMPLE}.hydrosim")
+    assert len(elements_in(home / "mine.hydrosim")) == 6
+
+
+def test_an_example_is_saved_as_a_model_of_the_user(window, home, boxes, example_files):
+    choose_example(window, SIMPLE)
+    path = home / "mine.hydrosim"
+    boxes.replies = [path]
+    window._act_save.trigger()              # also one that was not changed
+    assert boxes.shown == [("Save Model As", f"{SIMPLE}.hydrosim")]
+    assert window.windowTitle() == "HydroSim — mine" and recent_files(window) == [str(path)]
+    saved = metadata(path)
+    assert saved["name"] == "mine"
+    assert saved["created"] > metadata(example_files[SIMPLE])["created"]
+    add(window, "Rain")
+    window._act_save.trigger()              # without a question
+    assert len(elements_in(path)) == 6 and not window._modified
+
+
+def test_a_crash_with_a_changed_example(window, home, boxes, next_start, example_files):
+    choose_example(window, SIMPLE)
+    add(window, "Rain")
+    window._autosave()
+    boxes.replies = [YES]
+    restored = next_start()
+    title, text = boxes.shown.pop()
+    assert title == "Auto-save Found" and f"'{SIMPLE}'" in text
+    assert restored.windowTitle() == f"HydroSim — {SIMPLE}*" and "Rain" in names(restored)
+    assert restored._model_path is None and recent_files(restored) == []
+
+    boxes.replies = [home / "mine.hydrosim"]
+    restored._act_save.trigger()
+    assert boxes.shown == [("Save Model As", f"{SIMPLE}.hydrosim")]
+    assert metadata(home / "mine.hydrosim")["name"] == "mine" and autosaves() == set()
+
+
+def test_the_name_of_an_example_does_not_reach_the_next_model(window):
+    choose_example(window, SIMPLE)
+    window._act_new.trigger()
+    assert window.windowTitle() == "HydroSim — Untitled"
+
+
+@pytest.mark.parametrize("way", ["recent", "open", "open by another path"])
+def test_an_example_that_is_opened_as_a_file(window, home, boxes, example_files, way):
+    """
+    Earlier versions opened it as a file, so it can be in the Recent list. Save would still
+    write into the folder of the program.
+    """
+    path = example_files[SIMPLE]
+    window._save_prefs({"recent_files": [str(path)]})
+    window._rebuild_recent_menu()
+    if way == "recent":
+        choose_recent(window, path)
+    else:
+        boxes.replies = [path if way == "open" else spelled_differently(path)]
+        window._act_open.trigger()
+    assert window.windowTitle() == f"HydroSim — {SIMPLE}" and window._model_path is None
+    add(window, "Rain")
+    boxes.replies = [""]
+    assert window._on_save() is False and boxes.shown[-1][0] == "Save Model As"
+
+
+@pytest.mark.parametrize("spell", [Path, spelled_differently])
+@pytest.mark.parametrize("name", ["simple_water_balance.hydrosim", "simple_water_balance", "mine"])
+def test_a_model_is_not_saved_among_the_examples(window, boxes, example_files, spell, name):
+    """It would change one, or be lost with the next version of HydroSim."""
+    choose_example(window, SIMPLE)
+    boxes.replies = [str(spell(examples.FOLDER / name)), OK]
+    window._act_save.trigger()
+    assert boxes.shown[-1] == ("Cannot Save Here", (
+        "This folder belongs to HydroSim and holds its examples. Choose another folder."))
+    assert window._model_path is None
+
+
+@pytest.mark.parametrize("problem", ["missing", "damaged"])
+def test_an_example_that_cannot_be_opened(window, home, boxes, monkeypatch, problem):
+    path = home / "example.hydrosim"
+    if problem == "damaged":
+        path.write_text("{", encoding="utf-8")
+    monkeypatch.setitem(examples.EXAMPLES, SIMPLE, path)
+    add(window, "Rain")
+    boxes.replies = [DISCARD, OK]
+    choose_example(window, SIMPLE)
+    title, text = boxes.shown[-1]
+    if problem == "missing":
+        assert (title, text) == ("File Not Found", f"Could not find:\n{path}")
+    else:
+        assert title == "Could Not Open" and "file may be corrupted" in text
+    assert names(window) == {"Rain"} and window._modified
+
+
 # ── The first start ───────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("answer", [YES, NO])
-def test_first_start_offers_the_example(boxes, next_start, answer):
+def test_only_the_first_start_offers_an_example(boxes, next_start, example_files, answer):
     boxes.replies = [answer]
     window = next_start()
-    assert [title for title, _ in boxes.shown] == ["Welcome to HydroSim v0.1.0"]
-    assert window._graph.element_count == (5 if answer == YES else 0)
-    assert not window._modified
+    (title, text), = boxes.shown
+    assert title == "Welcome to HydroSim v0.1.0" and "File > Open Example" in text
     if answer == YES:
-        next_start()   # no question
+        assert names(window) == elements_in(example_files[SIMPLE])
+        assert window.windowTitle() == f"HydroSim — {SIMPLE}"
+    else:
+        assert names(window) == set() and window.windowTitle() == "HydroSim — Untitled"
+    assert window._model_path is None and recent_files(window) == [] and not window._modified
+    next_start()   # no question, though nothing was opened or saved as a file
+
+
+def test_the_offered_example_is_missing(home, boxes, next_start, monkeypatch):
+    monkeypatch.setitem(examples.EXAMPLES, SIMPLE, home / "gone.hydrosim")
+    boxes.replies = [YES, OK]
+    window = next_start()
+    assert boxes.shown[-1] == ("File Not Found", f"Could not find:\n{home / 'gone.hydrosim'}")
+    assert names(window) == set() and not window._modified

@@ -103,25 +103,25 @@ def apply_look(app) -> None:
 def offer_a_model(window) -> None:
     """
     To call before the window is shown: offer to restore an autosave. Without one,
-    offer the example model, as long as no model was ever opened or saved.
+    offer an example at the first start, which is the one without preferences.
     """
-    if window.check_autosave_recovery():
-        return
-    prefs_path   = Path.home() / ".hydrosim" / "preferences.json"
-    example_path = Path(__file__).parent / "resources" / "examples" / "simple_water_balance.hydrosim"
-    if prefs_path.exists():
+    if window.check_autosave_recovery() or window._prefs_path().exists():
         return
 
     from PyQt6.QtWidgets import QMessageBox
+    from hydrosim.gui import examples
     reply = QMessageBox.question(
         window,
         "Welcome to HydroSim v0.1.0",
-        "Welcome!\n\nWould you like to open the example water balance model to get started?",
+        "Welcome!\n\nWould you like to open a small example model to get started?\n"
+        "You find all examples later in File > Open Example.",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.Yes,
     )
-    if reply == QMessageBox.StandardButton.Yes and example_path.exists():
-        window._load_file(example_path)
+    # An example is no recent file, so opening it would not leave any preferences
+    window._save_prefs(window._load_prefs())
+    if reply == QMessageBox.StandardButton.Yes:
+        window._load_file(examples.EXAMPLES[examples.FIRST])
 
 
 def main() -> None:
