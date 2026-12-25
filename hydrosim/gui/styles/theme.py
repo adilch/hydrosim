@@ -104,7 +104,6 @@ APP_MIN_WIDTH    = 1024
 APP_MIN_HEIGHT   = 700
 
 # ── Zone heights ───────────────────────────────────────────────────────────────
-PALETTE_WIDTH    = 200
 STATUSBAR_HEIGHT = 28
 TABS_HEIGHT      = 32   # the names of the tabs, the logo and Run
 TAB_ROW_HEIGHT   = 56   # the buttons of a tab
@@ -144,17 +143,6 @@ CANVAS_LOGICAL_H = 3000
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0
 ZOOM_STEP        = 0.1
-
-# ── Palette ────────────────────────────────────────────────────────────────────
-PAL_ITEM_MARGIN   = 3
-PAL_ITEM_PADDING_H = 9
-PAL_ITEM_PADDING_V = 8
-PAL_ITEM_RADIUS   = 8
-PAL_ICON_SIZE     = 18
-PAL_ROW_H         = 28
-CAT_HEADER_H      = 24
-CAT_SWATCH_SIZE   = 9
-CAT_SWATCH_R      = 3
 
 # ── Dialogs ────────────────────────────────────────────────────────────────────
 DIALOG_RADIUS    = 14

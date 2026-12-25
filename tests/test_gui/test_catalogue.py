@@ -1,9 +1,10 @@
 """
-The catalogue of elements, the list on the left that shows it, and the dialog that
-draws itself from the fields of an element.
+The catalogue of elements, what can be done with each of them in the window, and the
+dialog that draws itself from the fields of an element.
 """
 import calendar
 import copy
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -21,7 +22,6 @@ from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
 from hydrosim.gui.dialogs.field_dialog import FieldDialog, FieldForm
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
-from hydrosim.gui.palette.palette_panel import PalettePanel, _PaletteItem
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
@@ -34,11 +34,11 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_elements.test_field_element import EMPTY_CELLS, ODD_VALUES, Reach, Sample
 from tests.test_gui.conftest import (
-    LEFT, WITHOUT_A_CHANGE, assert_in_step, draw_link, edit, element, in_dialog, item, place, press,
+    LEFT, WITHOUT_A_CHANGE, add_by_click, assert_in_step, draw_link, edit, element, in_dialog, item, place, press,
     state,
 )
 from tests.test_gui.test_editing import sources
-from tests.test_gui.test_undo import list_entry, results, undo
+from tests.test_gui.test_undo import results, undo
 
 ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
 OK = QMessageBox.StandardButton.Ok
@@ -62,18 +62,26 @@ def test_catalogue_is_complete():
         "Expression", "Selector", "Switch", "Peak"]
 
 
-def add_from_the_list(window, qtbot, entry):
-    """Double-click an element in the list and cancel its dialog. Returns the element."""
-    in_dialog(lambda: qtbot.mouseDClick(list_entry(window, entry.type_name), LEFT),
-              lambda dialog: dialog.reject())
-    (added,) = window._graph.elements.values()
-    assert type(added).__name__ == entry.type_name
+def test_each_description_is_one_short_sentence():
+    """For a water engineer: it says what the element is, without the words of programs."""
+    for e in catalogue.ENTRIES:
+        assert 10 < len(e.description) <= 60 and e.description[0].isupper(), e.description
+        assert not re.search(r"[.;:<>\n]", e.description), e.description
+        assert not re.search(r"scalar|viewer|bounded|bathymetry|E-V|input from|class|port|object",
+                             e.description, re.IGNORECASE), e.description
+    assert len({e.description for e in catalogue.ENTRIES}) == len(catalogue.ENTRIES)
+
+
+def add_from_the_tab(window, entry):
+    """Click an element in the Build tab and cancel its dialog. Returns the element."""
+    added = add_by_click(window, entry.type_name)
+    assert type(added).__name__ == entry.type_name and window._graph.element_count == 1
     return added
 
 
 @EVERY_ENTRY
-def test_every_element_from_list_to_file(window, qtbot, boxes, entry, tmp_path):
-    added = add_from_the_list(window, qtbot, entry)
+def test_every_element_from_the_tab_to_the_file(window, qtbot, boxes, entry, tmp_path):
+    added = add_from_the_tab(window, entry)
     may_be_changed = []
 
     def describe(dialog):
@@ -99,7 +107,7 @@ def test_every_element_from_list_to_file(window, qtbot, boxes, entry, tmp_path):
 
 @EVERY_ENTRY
 def test_untouched_element_never_crashes_a_run(window, qtbot, boxes, entry):
-    added, graph = add_from_the_list(window, qtbot, entry), window._graph
+    added, graph = add_from_the_tab(window, entry), window._graph
     if added.output_ports:
         chart = TimeHistoryResult("Chart")
         editing.add(graph, chart)
@@ -118,78 +126,10 @@ def test_untouched_element_never_crashes_a_run(window, qtbot, boxes, entry):
         assert results(window) == "current"
 
 
-# ── The list ──────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def panel(real_font, qtbot):
-    """The list at the width that it has in the window."""
-    panel = PalettePanel()
-    qtbot.addWidget(panel)
-    panel.resize(200, 600)
-    panel.show()
-    return panel
-
-
-def is_whole(label):
-    return (label.width() >= label.sizeHint().width()
-            and label.height() >= label.sizeHint().height()
-            and label.parentWidget().rect().contains(label.geometry()))
-
-
-def test_list_rows_are_compact(panel):
-    rows = panel.findChildren(_PaletteItem)
-    assert {row.height() for row in rows} == {28}
-    for row in rows:
-        entry = catalogue.entry(row._type_name)
-        (label,) = (label for label in row.findChildren(QLabel) if label.text())
-        assert label.text() == entry.label and is_whole(label), entry.label
-        assert entry.description in row.toolTip()
-
-    headings = panel.findChildren(QPushButton)
-    assert {heading.height() for heading in headings} == {24}
-    assert all(heading.sizeHint().width() <= heading.width() for heading in headings)
-    assert panel.findChild(QScrollArea).horizontalScrollBar().maximum() == 0
-
-
-def test_list_shows_the_catalogue_by_groups(panel):
-    shown = [widget.text().split(maxsplit=1)[-1] if isinstance(widget, QPushButton)
-             else widget._type_name
-             for widget in sorted(
-                 [*panel.findChildren(QPushButton), *panel.findChildren(_PaletteItem)],
-                 key=lambda widget: widget.mapTo(panel, QPoint(0, 0)).y())]
-    expected = []
-    for group in catalogue.GROUPS:
-        expected += [group, *(e.type_name for e in catalogue.ENTRIES if e.group == group)]
-    assert shown == expected
-
-
-@pytest.mark.parametrize("typed, found", [
-    ("lag", {"Lag"}), ("LAG", {"Lag"}), ("running", {"RunningTotal"}),
-    ("time series", {"TimeSeries"}), ("double-click", set()), ("small", set()),
-])
-def test_search_looks_at_name_and_description(panel, typed, found):
-    panel._search.setText(typed)
-    rows = panel.findChildren(_PaletteItem)
-    assert {row._type_name for row in rows if row.isVisible()} == found
-    headings = [h for h in panel.findChildren(QPushButton) if h.isVisible()]
-    assert len(headings) == len(found)
-
-
-def test_the_row_below_the_mouse_has_one_colour(panel):
-    row = panel.findChildren(_PaletteItem)[1]
-    place = QRect(row.mapTo(panel, QPoint(0, 0)), row.size())
-    plain = panel.grab(place).toImage()
-    row.enterEvent(None)
-    marked = panel.grab(place).toImage()
-    corners = [(1, 1), *((label.x() + 1, label.y() + 1) for label in row.findChildren(QLabel))]
-    assert len({marked.pixel(x, y) for x, y in corners}) == 1
-    assert marked.pixel(1, 1) != plain.pixel(1, 1)
-
-
 # ── The window ────────────────────────────────────────────────────────────────
 
 def test_dialog_refuses_a_bad_value(window, qtbot):
-    lag = add_from_the_list(window, qtbot, catalogue.entry("Lag"))
+    lag = add_from_the_tab(window, catalogue.entry("Lag"))
 
     def act(dialog):
         days = dialog._form._editors["days"]

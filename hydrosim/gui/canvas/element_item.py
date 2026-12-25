@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PyQt6.QtGui import (
     QBrush, QColor, QFontMetrics, QPainter,
     QPainterPath, QPen, QRadialGradient,
@@ -23,12 +23,12 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE,
     CARD_PADDING_H, CARD_TOP_BAR_H, CARD_WIDTH, CARD_CORNER_R,
     CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
-    CAT_COLOURS, CAT_STOCK,
+    CAT_STOCK,
     OK_GREEN, PANEL_BG,
     PORT_DIAMETER, PORT_ROW_HEIGHT,
     SEL_BLUE, STORAGE_FILL_TOP, SURFACE_ACTIVE, TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY,
 )
-from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
+from hydrosim.model.base import ElementBase, Port, PortType
 from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.elements.reservoir import Reservoir
 
@@ -41,14 +41,15 @@ _BODY_MIN_H  = 40
 _HEAD_H      = 52
 # Divider height
 _DIVIDER_H   = 1
+# Around a card, for its shadow and for its dots, which are half outside
+CARD_MARGIN  = PORT_DIAMETER
 
-# Category → colour string
-_CAT_STR: dict[ElementCategory, str] = {
-    ElementCategory.INPUT:      CAT_COLOURS["input"],
-    ElementCategory.STOCK:      CAT_COLOURS["stock"],
-    ElementCategory.EXPRESSION: CAT_COLOURS["expression"],
-    ElementCategory.RESULT:     CAT_COLOURS["result"],
-}
+
+def card_size(element: ElementBase) -> QSizeF:
+    """How large the card of an element is, without its margin. It is higher with more inputs or outputs."""
+    n_rows = max(len(element.input_ports), len(element.output_ports), 1)
+    content_h = _BODY_MIN_H + (n_rows - 1) * PORT_ROW_HEIGHT
+    return QSizeF(CARD_WIDTH, CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H + max(content_h, n_rows * PORT_ROW_HEIGHT + 10))
 
 
 def _fmt_value(v: float) -> str:
@@ -83,11 +84,11 @@ class ElementItem(QGraphicsItem):
     def __init__(self, element: ElementBase, parent: QGraphicsItem | None = None):
         super().__init__(parent)
         self.element    = element
-        self._cat_str   = _CAT_STR[element.category]
-        self._cat_col   = QColor(self._cat_str)
+        self._entry     = catalogue.entry(type(element).__name__)
+        self._colour    = QColor(self._entry.colour)
         self._port_items: dict[tuple[PortType, str], PortItem] = {}
         self._drawn_ports: list[tuple] = []
-        self._height      = self._card_height()
+        self._height      = card_size(element).height()
         self._has_results = False
 
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
@@ -101,20 +102,8 @@ class ElementItem(QGraphicsItem):
 
     # ── Geometry ──────────────────────────────────────────────────────────────
 
-    def _card_height(self) -> float:
-        n_rows = max(
-            len(self.element.input_ports),
-            len(self.element.output_ports),
-            1,
-        )
-        content_h = _BODY_MIN_H + (n_rows - 1) * PORT_ROW_HEIGHT
-        return CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H + max(content_h, n_rows * PORT_ROW_HEIGHT + 10)
-
     def boundingRect(self) -> QRectF:
-        # Extra space on the sides for the shadow, and for dots, which are half outside
-        margin = PORT_DIAMETER
-        h = self._height
-        return QRectF(-margin, -margin, CARD_WIDTH + margin * 2, h + margin * 2)
+        return self._card_rect().adjusted(-CARD_MARGIN, -CARD_MARGIN, CARD_MARGIN, CARD_MARGIN)
 
     def _card_rect(self) -> QRectF:
         return QRectF(0, 0, CARD_WIDTH, self._height)
@@ -123,7 +112,6 @@ class ElementItem(QGraphicsItem):
 
     def _create_port_items(self) -> None:
         category = self.element.category.value
-        h        = self._card_height()
         body_top = CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H
 
         # Input ports — left edge
@@ -228,13 +216,13 @@ class ElementItem(QGraphicsItem):
         # Clip to top CARD_TOP_BAR_H only
         clip = QPainterPath()
         clip.addRect(QRectF(0, 0, CARD_WIDTH, CARD_TOP_BAR_H))
-        painter.fillPath(bar.intersected(clip), QColor(self._cat_str))
+        painter.fillPath(bar.intersected(clip), self._colour)
 
     def _paint_head(self, painter: QPainter) -> None:
         top = CARD_TOP_BAR_H
         # Icon
         icon_size = 22
-        px = catalogue.entry(type(self.element).__name__).pixmap(icon_size, self._cat_str)
+        px = self._entry.pixmap(icon_size)
         icon_x = CARD_PADDING_H
         icon_y = top + ((_HEAD_H - icon_size) // 2)
         painter.drawPixmap(icon_x, icon_y, px)
@@ -361,7 +349,7 @@ class ElementItem(QGraphicsItem):
         """One line below the ports: a formula, or what an element is set to."""
         f = theme.font(13)
         painter.setFont(f)
-        painter.setPen(self._cat_col)
+        painter.setPen(self._colour)
         n_rows = max(len(self.element.input_ports), len(self.element.output_ports))
         y = body_top + PORT_ROW_HEIGHT * n_rows + 2
         width = CARD_WIDTH - CARD_PADDING_H * 2
@@ -429,7 +417,7 @@ class ElementItem(QGraphicsItem):
         be told before it changes, or a deleted card can crash the app.
         """
         self.prepareGeometryChange()
-        self._height = self._card_height()
+        self._height = card_size(self.element).height()
         self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────

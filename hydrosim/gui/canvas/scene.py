@@ -4,12 +4,15 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
+from itertools import product
+from math import ceil, floor
+
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
-from hydrosim.gui.canvas.element_item import ElementItem
+from hydrosim.gui.canvas.element_item import CARD_MARGIN, ElementItem
 from hydrosim.gui.styles.theme import (
     APP_BG, GRID_DOT, GRID_DOT_SIZE, GRID_SPACING,
 )
@@ -140,6 +143,37 @@ class HydroScene(QGraphicsScene):
         self.element_items[element.id] = item
         self.element_added.emit(element.id)
         return item
+
+    def free_place(self, near: QPointF, size: QSizeF) -> QPointF:
+        """
+        Where to put a new card of this size so that `near` is in its middle: the nearest place on
+        the grid where it touches no other card, nor their dots and shadows. A card always lies
+        within the canvas. If that is full, it is the nearest place of all, on top of other cards.
+        """
+        grid = self._grid_spacing
+        width, height = size.width() + CARD_MARGIN, size.height() + CARD_MARGIN     # with one margin
+        canvas = self.sceneRect()
+        places = product(
+            range(ceil((canvas.left() + CARD_MARGIN) / grid), floor((canvas.right() - width) / grid) + 1),
+            range(ceil((canvas.top() + CARD_MARGIN) / grid), floor((canvas.bottom() - height) / grid) + 1))
+
+        taken = set()
+        for item in self.element_items.values():
+            card = item.sceneBoundingRect()
+            taken.update(product(
+                range(floor((card.left() - width) / grid) + 1, ceil((card.right() + CARD_MARGIN) / grid)),
+                range(floor((card.top() - height) / grid) + 1, ceil((card.bottom() + CARD_MARGIN) / grid))))
+
+        wanted = near - QPointF(size.width(), size.height()) / 2
+
+        def order(place: tuple[int, int]) -> tuple[bool, float, int, int]:
+            """Of two that are equally far, the one on the right or below comes first."""
+            x, y = place
+            far = (x * grid - wanted.x()) ** 2 + (y * grid - wanted.y()) ** 2
+            return place in taken, far, -x, -y
+
+        x, y = min(places, key=order)
+        return QPointF(x * grid, y * grid)
 
     def remove_element(self, element_id: str) -> None:
         """Remove the ElementItem and any attached ConnectionItems from the scene."""

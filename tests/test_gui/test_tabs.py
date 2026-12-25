@@ -21,15 +21,20 @@ from hydrosim.model import editing
 from hydrosim.model.elements import Constant, TimeHistoryResult
 from tests.test_gui.conftest import (
     _close_without_question, click_command, edit, element, in_dialog, item, open_example, press,
-    progress_shown, text_contrast,
+    progress_shown, text_contrast, text_field,
 )
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, start
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
 from tests.test_gui.test_undo import CTRL, HAWKESBURY, pill, run, undo
 
-# The words of each tab, in groups
+# The words of each tab, in groups. Those of Build are the elements, which are no commands
 TABS = {
     "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete"], ["About", "Exit"]],
+    "Build": [["Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"],
+              ["Water Store", "Reservoir", "Running Total", "Pool"],
+              ["Lag", "Sum", "Splitter", "Allocator", "Routing"],
+              ["Expression", "Selector", "Switch", "Peak"],
+              ["Time History"]],
     "Run": [["Settings"], ["Run", "Stop", "Clear results"], ["Debug"]],
     "Results": [["Charts", "Export chart", "Export all"]],
     "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Log"]],
@@ -121,9 +126,9 @@ def test_there_are_no_menus(window):
     assert window.menuBar().actions() == [] and not window.menuBar().isVisible()
 
 
-def test_the_tabs_and_their_words(look, window):
+def test_the_tabs_and_their_words(real_font, window):
     window.resize(2000, 800)
-    assert window._ribbon.current == "Home"
+    assert window._ribbon.current == "Build"
     assert tab_names(window) == list(TABS)
     for name, groups in TABS.items():
         window._ribbon.show_tab(name)
@@ -137,7 +142,8 @@ def test_the_tabs_and_their_words(look, window):
 
 def test_every_command_belongs_to_the_window(window):
     """Its key works only then."""
-    assert sorted(commands(window)) == sorted(word for groups in TABS.values() for group in groups for word in group)
+    assert sorted(commands(window)) == sorted(
+        word for name, groups in TABS.items() if name != "Build" for group in groups for word in group)
 
 
 def test_every_command_says_what_it_does(window):
@@ -189,8 +195,9 @@ def test_the_canvas_has_the_keyboard(window, qtbot):
     """At the start, and after another model is opened from a text field."""
     assert QApplication.focusWidget() is window._canvas
     for change in (window._act_new.trigger, lambda: open_example(window, HAWKESBURY)):
-        window._palette._search.setFocus()
+        field = text_field(window)
         change()
+        field.hide()
         assert QApplication.focusWidget() is window._canvas
     item(window, "PET").setSelected(True)
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
@@ -200,8 +207,7 @@ def test_the_canvas_has_the_keyboard(window, qtbot):
 def test_ctrl_z_in_a_text_field_undoes_the_typing_only(window, qtbot):
     open_example(window, HAWKESBURY)
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
-    field = window._palette._search
-    field.setFocus()
+    field = text_field(window)
     qtbot.keyClicks(field, "res")
     qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
     assert field.text() == "" and element(window, "RunoffCoeff").value == 0.5
@@ -418,6 +424,7 @@ def test_a_model_without_a_chart_has_results_but_nothing_to_show(window, qtbot):
 def test_the_reason_stands_beside_the_mouse(look, window):
     """On the button of the row, and on the one that is always there."""
     window.resize(1440, 800)
+    window._ribbon.show_tab("Home")
     undo_buttons = [button for button in window._ribbon.findChildren(QToolButton)
                     if button.isVisible() and button.defaultAction() is window._act_undo]
     assert len(undo_buttons) == 2
@@ -449,6 +456,7 @@ def test_the_recent_files(look, window, qtbot, home, boxes):
     open_example(window, HAWKESBURY)
     boxes.replies = [home / "Rain & flow.hydrosim"]
     window._act_save_as.trigger()
+    window._ribbon.show_tab("Home")
     button = next(button for button in window._ribbon.findChildren(QToolButton) if button.text() == "Recent")
     menu = menu_opened_by(lambda: click(button), qtbot)
     assert [(entry.text(), entry.toolTip()) for entry in menu.actions()] == [
@@ -460,6 +468,7 @@ def test_the_recent_files(look, window, qtbot, home, boxes):
 
 
 def test_the_examples(look, window, qtbot):
+    window._ribbon.show_tab("Home")
     button = next(button for button in window._ribbon.findChildren(QToolButton) if button.text() == "Examples")
     menu = menu_opened_by(lambda: click(button), qtbot)
     assert [entry.text() for entry in menu.actions()] == list(examples.EXAMPLES)

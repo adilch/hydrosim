@@ -1,21 +1,21 @@
 """
 HydroView — QGraphicsView wrapper for the HydroScene.
 Handles zoom (scroll wheel, buttons), pan (space+drag / middle-drag),
-and palette drag-drop.
+and the elements that are dropped on it.
 """
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QPointF, pyqtSignal
 from PyQt6.QtGui import QCursor, QTransform, QWheelEvent
 from PyQt6.QtWidgets import (
-    QGraphicsView, QSizePolicy,
+    QFrame, QGraphicsView, QSizePolicy,
 )
 
 from hydrosim.gui.canvas.scene import HydroScene
 from hydrosim.gui.styles.theme import ZOOM_MIN, ZOOM_MAX, ZOOM_STEP
 
-# MIME type used by the palette for drag events
-PALETTE_MIME = "application/x-hydrosim-element-type"
+# What the button of an element takes along in a drag: the type of the element
+ELEMENT_MIME = "application/x-hydrosim-element-type"
 
 
 class HydroView(QGraphicsView):
@@ -24,7 +24,7 @@ class HydroView(QGraphicsView):
 
     Zoom  — scroll wheel (toward cursor) or ±buttons
     Pan   — Space+drag  OR  middle-mouse drag
-    Drop  — accepts palette drops and emits element_dropped(type_name, scene_pos)
+    Drop  — takes an element from its button and emits element_dropped(type_name, scene_pos)
     """
 
     zoom_changed     = pyqtSignal(int)          # emits zoom percentage 40..200
@@ -38,6 +38,7 @@ class HydroView(QGraphicsView):
         self._space_held  = False
 
         self.setRenderHint(self.renderHints().__class__.Antialiasing, True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
@@ -158,23 +159,23 @@ class HydroView(QGraphicsView):
             return
         super().mouseReleaseEvent(event)
 
-    # ── Drag-drop from palette ─────────────────────────────────────────────────
+    # ── Drop of an element ─────────────────────────────────────────────────────
 
     def dragEnterEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
+        if event.mimeData().hasFormat(ELEMENT_MIME):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
+        if event.mimeData().hasFormat(ELEMENT_MIME):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
-            type_name  = event.mimeData().data(PALETTE_MIME).data().decode("utf-8")
+        if event.mimeData().hasFormat(ELEMENT_MIME):
+            type_name  = event.mimeData().data(ELEMENT_MIME).data().decode("utf-8")
             scene_pos  = self.mapToScene(event.position().toPoint())
             self.element_dropped.emit(type_name, scene_pos)
             event.acceptProposedAction()

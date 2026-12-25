@@ -23,12 +23,13 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit, QMessageBox, QWidget
 
 from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.commands import Command
+from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -292,6 +293,34 @@ def click_command(window: MainWindow, command: Command) -> None:
     ribbon.show_tab(name)
     assert button.isVisible() and button.isEnabled(), command.toolTip()
     QTest.mouseClick(button, LEFT)
+
+
+def element_button(window: MainWindow, type_name: str) -> ElementButton:
+    """The button for a type of element, given the name of its class, in the Build tab, which is shown."""
+    window._ribbon.show_tab("Build")
+    return next(button for button in window._ribbon.findChildren(ElementButton)
+                if button.entry.type_name == type_name)
+
+
+def add_by_click(window: MainWindow, type_name: str,
+                 act: Callable[[QDialog], None] = lambda dialog: dialog.reject()) -> ElementBase:
+    """Click the button of an element, and run act on the dialog that opens. Returns the new element."""
+    known = set(window._graph.elements)
+    in_dialog(lambda: QTest.mouseClick(element_button(window, type_name), LEFT), act)
+    (new,) = set(window._graph.elements) - known
+    return window._graph.get_element(new)
+
+
+def text_field(window: MainWindow) -> QLineEdit:
+    """
+    A field to type in, in the window itself, with the keyboard. The window has none of its own at
+    present; this one stands in for any that it gets, such as a search.
+    """
+    field = QLineEdit(window)
+    field.show()
+    field.setFocus()
+    assert field.hasFocus()
+    return field
 
 
 def progress_shown(window: MainWindow) -> float | None:

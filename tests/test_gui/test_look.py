@@ -32,8 +32,8 @@ from hydrosim.gui.styles import theme
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES, Expression, LookupTable, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
-from tests.test_gui.conftest import click_command, edit, element, item, open_example, repaint
-from tests.test_gui.test_undo import HAWKESBURY, list_entry, results, run
+from tests.test_gui.conftest import click_command, edit, element, element_button, item, open_example, repaint
+from tests.test_gui.test_undo import HAWKESBURY, results, run
 
 GUI   = Path(hydrosim.__file__).parent / "gui"
 ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
@@ -289,14 +289,14 @@ def test_formulas_are_violet(window, qtbot):
     on_card = colours(window._canvas.grab(place))
     link = next(shown for shown in window._scene.connection_items.values()
                 if shown.connection.from_element_id == card.element.id)
-    in_list = colours(list_entry(window, "Expression").findChild(QLabel).pixmap())
+    on_button = colours(element_button(window, "Expression").icon().pixmap(40, 40))
     dialog = shown(qtbot, ExpressionDialog(card.element, window._graph))
     in_dialog = colours(dialog.grab(QRect(0, 0, 64, 64)))
 
-    assert violet in on_card and violet in in_list and violet in in_dialog
+    assert violet in on_card and violet in on_button and violet in in_dialog
     assert link.pen().color().name() == violet
     assert theme.DIALOG_ICON_BG["expression"].lower() == "#efeaf8" and "#efeaf8" in in_dialog
-    for shown_colours in (on_card, in_list, in_dialog):
+    for shown_colours in (on_card, on_button, in_dialog):
         assert OLD_TEAL not in shown_colours
     assert QColor(theme.SYNTAX_FN).name() == OLD_TEAL       # a function in a formula keeps its colour
 

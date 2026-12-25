@@ -35,12 +35,14 @@ class Group:
     An action with a menu opens the menu. One that can be switched on and off (`isCheckable`) is
     switched by a click, and opens its menu by the arrow beside it.
 
-    `folds_into` names an icon. Where the tab does not fit, the group becomes one button with this
-    icon, its name and a menu, unless it has only one item or would not get narrower.
+    `folds_into` names an icon, and `colour` is the one that it gets. Where the tab does not fit,
+    the group becomes one button with this icon, its name and a menu, unless it has only one item
+    or would not get narrower.
     """
     name:       str
     items:      tuple[QAction | QWidget, ...]
     folds_into: str = ""
+    colour:     str = theme.TEXT_PRIMARY
 
 
 class RibbonButton(QToolButton):
@@ -317,9 +319,9 @@ class TabRow(QWidget):
 
     # ── Menus ─────────────────────────────────────────────────────────────────
 
-    def _menu(self, name: str, icon: str) -> QMenu:
+    def _menu(self, name: str, icon: str, colour: str = theme.TEXT_PRIMARY) -> QMenu:
         menu = QMenu(name, self)
-        menu.setIcon(icons.icon(icon))
+        menu.setIcon(icons.icon(icon, colour))
         menu.setToolTipsVisible(True)       # with the reason of what is off
         return menu
 
@@ -327,7 +329,7 @@ class TabRow(QWidget):
         """The button with the menu that a group becomes."""
         if len(items) < 2:
             return None
-        menu = self._menu(group.name, group.folds_into)
+        menu = self._menu(group.name, group.folds_into, group.colour)
         for item in items:
             self._add(menu, item.action)
         menu.menuAction().setToolTip(f"{group.name}\n{', '.join(item.action.text() for item in items)}")

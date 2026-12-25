@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QTableWidget
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.canvas.connection_item import TempConnectionItem
-from hydrosim.gui.palette.palette_panel import _PaletteItem
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
 from hydrosim.model.base import PortType, SimulationSettings
@@ -18,8 +17,8 @@ from hydrosim.model.elements import Constant, TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
-    open_example, place, press, progress_shown, repaint, run_alone, state,
+    LEFT, add_by_click, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
+    open_example, place, press, progress_shown, repaint, run_alone, state, text_field,
 )
 from tests.test_model.test_examples import EXAMPLES
 
@@ -150,8 +149,7 @@ def test_undo_while_drawing_a_link(window, qtbot):
 
 def test_undo_during_a_drag_of_a_card(window, qtbot):
     """The card that is held disappears under the mouse."""
-    in_dialog(lambda: window._palette.element_requested.emit("Constant"),
-              lambda dialog: dialog.reject())
+    add_by_click(window, "Constant")
     viewport, start = window._canvas.viewport(), place(window, item(window, "Constant_1"))
     qtbot.mousePress(viewport, LEFT, pos=start)
     qtbot.mouseMove(viewport, start + QPoint(20, 20))
@@ -219,8 +217,7 @@ def test_every_kind_of_edit_can_be_undone(window, qtbot):
         lambda: drag(window, qtbot, item(window, "PET"), 30),
         delete_link,
         lambda: change_settings(window, 90),
-        lambda: in_dialog(lambda: window._palette.element_requested.emit("Reservoir"),
-                          lambda dialog: dialog.reject()),
+        lambda: add_by_click(window, "Reservoir"),
     ]
     states = [state(window)]
     for change in edits:
@@ -262,8 +259,7 @@ def test_a_cleared_curve_comes_back(window, qtbot, boxes):
     "Constant", "WaterStore", "Reservoir", "Expression", "TimeHistoryResult",
 ])
 def test_ok_without_a_change_is_no_step(window, qtbot, kind):
-    in_dialog(lambda: window._palette.element_requested.emit(kind),
-              lambda dialog: dialog._ok_btn.click())
+    add_by_click(window, kind, lambda dialog: dialog._ok_btn.click())
     assert window._graph.element_count == 1
     undo(window, qtbot)
     assert window._graph.element_count == 0
@@ -473,21 +469,17 @@ def test_text_fields_keep_ctrl_z(window, qtbot):
 
     in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
 
-    search = window._palette._search
-    search.setFocus()
-    assert search.hasFocus()
-    qtbot.keyClicks(search, "store")
-    qtbot.keyClick(search, Qt.Key.Key_Z, CTRL)
-    assert search.text() == ""
+    field = text_field(window)
+    qtbot.keyClicks(field, "store")
+    qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
+    assert field.text() == ""
     assert state(window) == before
 
 
-def test_ctrl_z_after_adding_from_the_search(window, qtbot):
-    """The search field had the focus, but the next Ctrl+Z is about the new element."""
-    window._palette._search.setFocus()
-    qtbot.keyClicks(window._palette._search, "const")
-    in_dialog(lambda: qtbot.mouseDClick(list_entry(window, "Constant"), LEFT),
-              lambda dialog: dialog.reject())
+def test_ctrl_z_after_adding_from_a_text_field(window, qtbot):
+    """The field had the focus, but the next Ctrl+Z is about the new element."""
+    qtbot.keyClicks(text_field(window), "const")
+    add_by_click(window, "Constant")
     assert window._graph.element_count == 1
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Z, CTRL)
     assert window._graph.element_count == 0
@@ -947,18 +939,13 @@ def test_a_run_leaves_the_open_dialog_alone(window, qtbot, held_run):
 
 # ── From an empty canvas and back ─────────────────────────────────────────────
 
-def list_entry(window, type_name):
-    return next(entry for entry in window._palette.findChildren(_PaletteItem)
-                if entry._type_name == type_name)
-
-
 def test_build_link_run_undo(window, qtbot, boxes):
     def add(type_name, change):
         def act(dialog):
             change(dialog)
             qtbot.mouseClick(dialog._ok_btn, LEFT)
 
-        in_dialog(lambda: qtbot.mouseDClick(list_entry(window, type_name), LEFT), act)
+        add_by_click(window, type_name, act)
 
     def type_into(field, text):
         field.selectAll()
@@ -966,7 +953,7 @@ def test_build_link_run_undo(window, qtbot, boxes):
 
     add("Constant", lambda dialog: type_into(dialog._name_field, "Rain"))
     add("TimeHistoryResult", lambda dialog: type_into(dialog._title_field, "Flows"))
-    drag(window, qtbot, item(window, "Result_1"), 60, 160)   # it lies on the constant
+    drag(window, qtbot, item(window, "Result_1"), 60, 260)   # to the right of the constant
     draw_link(window, qtbot, "Rain", "value", "Result_1", "series_1")
     assert len(window._graph.connections) == 1
     assert_in_step(window)

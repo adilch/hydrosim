@@ -14,7 +14,7 @@ from hydrosim.model.elements import (
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
+    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
     open_example, place, press, repaint, run_alone, state,
 )
 
@@ -322,14 +322,12 @@ def test_a_dialog_ends_any_drag(window, qtbot, moves, dragged):
 
 def test_new_elements_get_free_names(window, qtbot):
     def add():
-        known = set(window._graph.elements)
-        in_dialog(lambda: window._palette.element_requested.emit("Constant"),
-                  lambda dialog: dialog._ok_btn.click())
+        new = add_by_click(window, "Constant", lambda dialog: dialog._ok_btn.click())
         assert_in_step(window)
-        new, = set(window._graph.elements) - known
-        return new
+        return new.id
 
     first, second = add(), add()
+    window._scene.clearSelection()
     window._scene.element_items[first].setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
     third = add()
@@ -343,7 +341,7 @@ def test_new_elements_get_free_names(window, qtbot):
     ("WaterStore", "WaterStore_1"), ("Reservoir", "Reservoir_1"),
     ("Expression", "Expression_1"), ("TimeHistoryResult", "Result_1"),
 ])
-def test_drop_from_the_list(window, kind, name):
+def test_a_dropped_element(window, kind, name):
     in_dialog(lambda: window._canvas.element_dropped.emit(kind, QPointF(120.0, -40.0)),
               lambda dialog: dialog.reject())
     assert element(window, name).position == (120.0, -40.0)

@@ -19,7 +19,7 @@ from hydrosim.gui.commands import Command
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.styles import theme
 from tests.test_gui.conftest import contrast, in_window, move_mouse_to, text_contrast
-from tests.test_gui.test_look import colours
+from tests.test_gui.test_look import colour_of, colours
 
 LEFT = Qt.MouseButton.LeftButton
 
@@ -81,7 +81,8 @@ class Bench(QWidget):
                 for name, groups in TABS.items()}
         tabs["Build"] = [
             Group(name, tuple(self._element(entry) for entry in catalogue.ENTRIES if entry.group == name),
-                  next(entry.icon for entry in catalogue.ENTRIES if entry.group == name))
+                  next(entry.icon for entry in catalogue.ENTRIES if entry.group == name),
+                  theme.CAT_STOCK if name == catalogue.STORES else theme.TEXT_PRIMARY)
             for name in catalogue.GROUPS]
         always = [self.commands[name] for name in ("Save", "Undo", "Redo")]
         self.ribbon = Ribbon({name: tabs[name] for name in ORDER}, always,
@@ -688,6 +689,13 @@ def test_a_folded_group_has_its_elements_in_a_menu(real_font, bench, qtbot):
     assert tooltip(button) == "Flows\nLag, Sum, Splitter, Allocator, Routing"
     menu.actions()[1].trigger()
     assert bench.ran == ["Sum"]
+
+
+def test_the_icon_of_a_folded_group_can_have_a_colour(real_font, bench):
+    bench.resize(700, 300)
+    bench.ribbon.show_tab("Build")
+    assert colour_of(bench.button("Stores").icon().pixmap(40, 40)) == theme.CAT_STOCK.lower()
+    assert colour_of(bench.button("Flows").icon().pixmap(40, 40)) == theme.TEXT_PRIMARY.lower()
 
 
 def test_the_last_buttons_go_into_more(real_font, bench, qtbot):

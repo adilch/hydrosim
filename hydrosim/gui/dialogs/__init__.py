@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, CAT_COLOURS, DIALOG_ICON_BG, ERR_RED, ON_ACCENT,
+    BORDER_SUBTLE, DIALOG_ICON_BG, ERR_RED, ON_ACCENT,
     PANEL_BG, SEL_BLUE, SEL_BLUE_HOVER, SEL_BLUE_OFF, SEL_TINT, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
@@ -192,8 +192,7 @@ class BaseElementDialog(QDialog):
         lay.setSpacing(12)
 
         # Icon container
-        cat  = self.element.category.value
-        bg   = DIALOG_ICON_BG[cat]
+        bg   = DIALOG_ICON_BG[self.element.category.value]
         icon_w = QWidget()
         icon_w.setFixedSize(34, 34)
         icon_w.setStyleSheet(
@@ -202,7 +201,7 @@ class BaseElementDialog(QDialog):
         icon_lay = QVBoxLayout(icon_w)
         icon_lay.setContentsMargins(7, 7, 7, 7)
         icon_lbl = QLabel()
-        icon_lbl.setPixmap(entry.pixmap(20, CAT_COLOURS[cat]))
+        icon_lbl.setPixmap(entry.pixmap(20))
         icon_lay.addWidget(icon_lbl)
         lay.addWidget(icon_w)
 

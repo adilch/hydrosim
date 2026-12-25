@@ -1,6 +1,6 @@
 """
 MainWindow — the top-level application window.
-Contains the tabs with the commands, the list of elements, the canvas, the log and the bottom line.
+Contains the tabs with the commands and the elements, the canvas, the log and the bottom line.
 """
 from __future__ import annotations
 
@@ -22,7 +22,9 @@ from PyQt6.QtWidgets import (
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import catalogue, examples, icons
+from hydrosim.gui.canvas.element_item import card_size
 from hydrosim.gui.commands import Command
+from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -35,7 +37,7 @@ from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_STRONG, BORDER_SUBTLE, ERR_RED, ERR_TINT, OK_GREEN, OK_TINT,
+    BORDER_SUBTLE, ERR_RED, ERR_TINT, OK_GREEN, OK_TINT,
     PANEL_BG, SEL_BLUE, SEL_TINT, SURFACE_ACTIVE,
     TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY, WARN_BORDER, WARN_TEXT, WARN_TINT,
     STATUSBAR_HEIGHT,
@@ -242,7 +244,7 @@ class MainWindow(QMainWindow):
     Layout (top to bottom):
       Ribbon     (88px: the tabs, and the buttons of the current one, which can be hidden)
       Banner     (28px, only while the results are not those of the model)
-      Body       (flex: palette 200px | canvas)
+      Canvas     (flex)
       _StatusBar (28px)
       _SimLogDock (hidden at the start)
 
@@ -315,26 +317,9 @@ class MainWindow(QMainWindow):
         self._stale_banner.setVisible(False)
         root.addWidget(self._stale_banner)
 
-        # Body: palette + canvas in a horizontal splitter so the divider is draggable
-        from PyQt6.QtWidgets import QSplitter as _Splitter
-        body_split = _Splitter(Qt.Orientation.Horizontal)
-        body_split.setHandleWidth(4)
-        body_split.setChildrenCollapsible(False)
-        body_split.setStyleSheet(
-            f"QSplitter::handle:horizontal {{ background: {BORDER_SUBTLE}; "
-            f"border-left: 1px solid {BORDER_STRONG}; }}"
-            f"QSplitter::handle:horizontal:hover {{ background: {BORDER_STRONG}; }}"
-        )
-
-        self._palette_panel = self._build_palette_placeholder()
-        self._canvas_panel  = self._build_canvas_placeholder()
-        body_split.addWidget(self._palette_panel)
-        body_split.addWidget(self._canvas_panel)
-        body_split.setSizes([200, 9999])       # palette starts at 200px, canvas takes rest
-        body_split.setStretchFactor(0, 0)      # palette: don't stretch
-        body_split.setStretchFactor(1, 1)      # canvas: takes all extra space
-
-        root.addWidget(body_split, stretch=1)
+        # Canvas
+        self._canvas_panel = self._build_canvas_placeholder()
+        root.addWidget(self._canvas_panel, stretch=1)
 
         # Status bar
         self._statusbar = _StatusBar()
@@ -354,6 +339,7 @@ class MainWindow(QMainWindow):
                 Group("Edit", (self._act_undo, self._act_redo, self._act_delete)),
                 Group("HydroSim", (self._act_about, self._act_exit)),
             ),
+            "Build": self._groups_of_elements(),
             "Run": (
                 Group("Settings", (self._act_sim_settings,)),
                 Group("Run", (self._act_run, self._act_stop, self._act_clear)),
@@ -369,16 +355,21 @@ class MainWindow(QMainWindow):
         }
         always = (self._act_save, self._act_undo, self._act_redo)
         ribbon = Ribbon(tabs, always, self._act_run, self._act_stop)
+        ribbon.show_tab("Build")
         ribbon.set_row_shown(self._load_prefs().get(_ROW_SHOWN) is not False)
         ribbon.row_toggled.connect(self._on_row_toggled)
         return ribbon
 
-    def _build_palette_placeholder(self) -> QWidget:
-        """Real palette panel (Phase 7)."""
-        from hydrosim.gui.palette.palette_panel import PalettePanel
-        self._palette = PalettePanel()
-        self._palette.element_requested.connect(self._on_element_double_clicked_palette)
-        return self._palette
+    def _groups_of_elements(self) -> list[Group]:
+        """A button for every element of the catalogue."""
+        groups = []
+        for name in catalogue.GROUPS:
+            entries = [entry for entry in catalogue.ENTRIES if entry.group == name]
+            buttons = tuple(ElementButton(entry) for entry in entries)
+            for button in buttons:
+                button.add_requested.connect(self._on_add_requested)
+            groups.append(Group(name, buttons, entries[0].icon, entries[0].colour))
+        return groups
 
     def _build_canvas_placeholder(self) -> QWidget:
         """Real canvas (Phase 7)."""
@@ -512,7 +503,6 @@ class MainWindow(QMainWindow):
         self._act_undo.triggered.connect(self._on_undo)
         self._act_redo.triggered.connect(self._on_redo)
         self._act_delete.triggered.connect(self._scene.delete_selected)
-        # Not a lambda: the scene still sends this while it is deleted with the window
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
         self._act_run.triggered.connect(self._on_run)
@@ -1067,18 +1057,30 @@ class MainWindow(QMainWindow):
         self._show_model_state()
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
-        """User dropped a palette item: add the element there and open its dialog."""
+        """User dropped an element on the canvas: add it there."""
         element = self._create_element_of_type(type_name, (scene_pos.x(), scene_pos.y()))
-        if element is None:
-            return
+        if element is not None:
+            self._add_element(element)
+
+    def _on_add_requested(self, type_name: str) -> None:
+        """User clicked the button of an element: add it around the middle of the view, where there is room."""
+        element = self._create_element_of_type(type_name, (0.0, 0.0))
+        middle  = self._canvas.mapToScene(self._canvas.viewport().rect().center())
+        place   = self._scene.free_place(middle, card_size(element))
+        element.position = (place.x(), place.y())
+        self._add_element(element, show=True)
+
+    def _add_element(self, element: "ElementBase", show: bool = False) -> None:  # type: ignore
+        """Add a new element, select it alone and open its dialog. `show` moves the view if it is outside."""
         editing.add(self._graph, element)
         self._after_edit()
+        card = self._scene.element_items[element.id]
+        self._scene.clearSelection()
+        card.setSelected(True)
+        if show:
+            self._canvas.ensureVisible(card, 0, 0)
+        self._canvas.setFocus()     # so that Delete removes the element when the dialog is closed
         self._open_property_dialog(element)
-
-    def _on_element_double_clicked_palette(self, type_name: str) -> None:
-        """User double-clicked a palette item: add it at the centre of the view."""
-        centre = self._canvas.viewport().rect().center()
-        self._on_element_dropped(type_name, self._canvas.mapToScene(centre))
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
@@ -1339,4 +1341,6 @@ class MainWindow(QMainWindow):
             return
         self._end_run()
         self._remove_autosave()
+        # Else the scene tells that it has changed while it is deleted, when nobody can ask it any more
+        self._scene.clearSelection()
         event.accept()

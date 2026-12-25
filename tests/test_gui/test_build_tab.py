@@ -1,0 +1,513 @@
+"""
+The Build tab: a button for every element, which adds it by a click, by a key, from the menu of a
+folded group, or where the mouse drops it. And the place that a new card gets.
+"""
+import itertools
+import random
+
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QPoint, QPointF, QSizeF, Qt, QTimer
+from PyQt6.QtGui import QDrag, QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QToolButton
+
+from hydrosim.gui import catalogue
+from hydrosim.gui.canvas.element_item import ElementItem, card_size
+from hydrosim.gui.canvas.scene import HydroScene
+from hydrosim.model import editing
+from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
+from tests.test_gui.conftest import (
+    LEFT, add_by_click, assert_in_step, element, element_button, in_dialog, item,
+    move_mouse_to, open_example, press, state,
+)
+from tests.test_gui.test_look import colour_of
+from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
+from tests.test_gui.test_undo import HAWKESBURY, undo
+
+GREEN, BLUE, VIOLET, ORANGE = "#4caf82", "#2e86c1", "#7650be", "#e8633a"
+COLOURS = {
+    "Constant": GREEN, "TimeSeries": GREEN, "LookupTable": GREEN, "Schedule": GREEN, "RandomValue": GREEN,
+    "RainGenerator": GREEN,
+    "WaterStore": BLUE, "Reservoir": BLUE, "RunningTotal": BLUE, "Pool": BLUE,
+    "Lag": VIOLET, "Sum": VIOLET, "Splitter": VIOLET, "Allocator": VIOLET, "Routing": BLUE,
+    "Expression": VIOLET, "Selector": VIOLET, "Switch": VIOLET, "Peak": VIOLET,
+    "TimeHistoryResult": ORANGE,
+}
+
+
+def drawn_in(icon):
+    return colour_of(icon.pixmap(40, 40))
+
+
+def row(window):
+    """The buttons below the tabs, from left to right."""
+    shown = [button for button in window._ribbon.findChildren(QToolButton)
+             if button.isVisible() and button.mapTo(window._ribbon, QPoint()).y() >= 32]
+    return sorted(shown, key=lambda button: button.x())
+
+
+def middle_of_view(window):
+    canvas = window._canvas
+    return canvas.mapToScene(canvas.viewport().rect().center())
+
+
+def seen(window):
+    """What can be seen of the canvas."""
+    return window._canvas.mapToScene(window._canvas.viewport().rect()).boundingRect()
+
+
+def cards(window):
+    return list(window._scene.element_items.values())
+
+
+def outline(card):
+    """Of the card itself, without its shadow and its dots, on the canvas."""
+    return card.mapRectToScene(card._card_rect())
+
+
+def touching(outlines):
+    """The pairs of cards that overlap, or that have an edge in common."""
+    return [(a, b) for a, b in itertools.combinations(outlines, 2)
+            if a.left() <= b.right() and b.left() <= a.right() and a.top() <= b.bottom() and b.top() <= a.bottom()]
+
+
+@pytest.fixture
+def wide(real_font, window):
+    """The window with the look of the app, where every element has its button."""
+    window.resize(2400, 900)
+    window._ribbon.show_tab("Build")
+    assert len(row(window)) == len(catalogue.ENTRIES)
+    return window
+
+
+@pytest.fixture
+def narrow(real_font, window):
+    """The smallest window, in which groups are folded."""
+    window.resize(1024, 700)
+    window._ribbon.show_tab("Build")
+    return window
+
+
+# ── What there is ─────────────────────────────────────────────────────────────
+
+def test_build_is_the_tab_at_the_start(window):
+    tabs = window._ribbon._tabs
+    assert [tabs.tabText(n) for n in range(tabs.count())] == ["Home", "Build", "Run", "Results", "View"]
+    assert window._ribbon.current == "Build" and window._ribbon.row_shown
+
+
+def test_the_canvas_begins_at_the_left_edge(window):
+    for canvas in (window._canvas, window._canvas.viewport()):
+        assert canvas.mapTo(window, QPoint()).x() == 0 and canvas.width() == window.width()
+
+
+def test_every_element_has_its_button(wide):
+    """In the groups and the order of the catalogue."""
+    assert [button.text() for button in row(wide)] == [
+        "Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator",
+        "Water Store", "Reservoir", "Running Total", "Pool",
+        "Lag", "Sum", "Splitter", "Allocator", "Routing",
+        "Expression", "Selector", "Switch", "Peak",
+        "Time History"]
+    for button in row(wide):
+        assert button.width() >= button.sizeHint().width() and button.height() >= button.sizeHint().height()
+        assert button.parentWidget().rect().contains(button.geometry())
+    groups = [[button.entry for button in items] for items, _ in wide._ribbon._rows["Build"]._groups]
+    assert groups == [[entry for entry in catalogue.ENTRIES if entry.group == name] for name in catalogue.GROUPS]
+
+
+def test_the_colour_of_an_element(wide):
+    """It is the one of its category, on the button as on its card."""
+    assert COLOURS.keys() == ELEMENT_TYPES.keys()
+    for button in row(wide):
+        kind = button.entry.type_name
+        assert drawn_in(button.icon()) == COLOURS[kind] == button.entry.colour.lower(), kind
+        card = ElementItem(ELEMENT_TYPES[kind]("One"))
+        assert card._colour.name() == COLOURS[kind]
+        assert {dot._cat_colour.name() for dot in card._port_items.values()} == {COLOURS[kind]}
+
+
+def test_the_tooltip_says_what_the_element_is(wide):
+    for button in row(wide):
+        assert tooltip(button) == button.entry.description
+
+
+def test_the_button_under_the_mouse_has_one_colour(wide):
+    button = element_button(wide, "TimeSeries")
+    middle = button.height() // 2
+    around = [QPoint(4, middle), QPoint(button.width() - 5, middle), QPoint(button.width() // 2, 3)]
+
+    def behind():
+        drawn = button.grab().toImage()
+        ratio = drawn.devicePixelRatio()
+        return {drawn.pixelColor((place * ratio)).name() for place in around}
+
+    plain = behind()
+    move_mouse_to(button)
+    assert button.underMouse() and len(behind()) == 1 and behind() != plain
+
+
+# ── A click ───────────────────────────────────────────────────────────────────
+
+def test_a_click_adds_the_element(wide, qtbot):
+    wide._canvas.zoom_in()
+    wide._canvas.centerOn(300, -200)
+    middle, before = middle_of_view(wide), state(wide)
+    during = []
+
+    def act(dialog):
+        during.append((dialog.element, [card.element for card in wide._scene.selectedItems()]))
+        dialog.reject()
+
+    in_dialog(lambda: click(element_button(wide, "Constant")), act)
+    (card,) = cards(wide)
+    assert during == [(card.element, [card.element])] and card.element.name == "Constant_1"
+    centre = outline(card).center()
+    assert abs(centre.x() - middle.x()) <= 10 and abs(centre.y() - middle.y()) <= 10
+    assert card.x() % 20 == card.y() % 20 == 0
+    assert_in_step(wide)
+
+    after = state(wide)
+    undo(wide, qtbot)
+    assert state(wide) == before and not wide._act_undo.isEnabled()
+    wide._act_redo.trigger()
+    assert state(wide) == after
+
+
+def test_ok_in_the_dialog_is_a_step_of_its_own(window, qtbot):
+    def change(dialog):
+        dialog._value_spin.setValue(7.0)
+        qtbot.mouseClick(dialog._ok_btn, LEFT)
+
+    assert add_by_click(window, "Constant", change).value == 7.0
+    undo(window, qtbot)
+    assert element(window, "Constant_1").value != 7.0
+    undo(window, qtbot)
+    assert window._graph.element_count == 0 and not window._act_undo.isEnabled()
+
+
+def test_the_new_element_alone_is_selected(window, qtbot):
+    open_example(window, HAWKESBURY)
+    for card in cards(window):
+        card.setSelected(True)
+    next(iter(window._scene.connection_items.values())).setSelected(True)
+    new, count = add_by_click(window, "Pool"), window._graph.element_count
+    assert window._scene.selectedItems() == [item(window, new.name)]
+    assert QApplication.focusWidget() is window._canvas
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
+    assert element(window, new.name) is None and window._graph.element_count == count - 1
+
+
+def test_the_window_ends_well_with_an_element_selected(window, qtbot):
+    """The scene is deleted after the window was closed, and then still tells that its selection has changed."""
+    add_by_click(window, "Constant")
+    window._saved_state = window._history.current
+    with qtbot.capture_exceptions() as errors:
+        assert window.close()
+        sip.delete(window._scene)
+    assert errors == []
+
+
+@pytest.mark.parametrize("zoom", [0.4, 1.0, 2.0])
+def test_ten_clicks_give_ten_cards_that_do_not_touch(window, zoom):
+    window._canvas._zoom_by(zoom)
+    for n in range(1, 11):
+        new = add_by_click(window, "Constant")
+        assert len(cards(window)) == n
+        assert not touching(map(outline, cards(window)))
+        assert seen(window).contains(outline(item(window, new.name)))
+        assert window._canvas.transform().m11() == pytest.approx(zoom)
+    assert all(card.x() % 20 == card.y() % 20 == 0 for card in cards(window))
+    assert_in_step(window)
+
+
+def test_every_kind_of_card_finds_its_place(window):
+    """Their heights are not the same. The example has cards that lie off the grid as well."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    item(window, "PET").element.position = (-333.25, 87.5)
+    window._after_edit()
+    before = len(touching(map(outline, cards(window))))
+    for kind in ELEMENT_TYPES:
+        new = item(window, add_by_click(window, kind).name)
+        assert card_size(new.element) == outline(new).size()
+        assert len(touching(map(outline, cards(window)))) == before, kind
+    assert len({outline(card).height() for card in cards(window)}) >= 4
+
+
+def test_the_view_stays_where_it_is_if_the_card_can_be_seen(window):
+    window._canvas.centerOn(-700, 420)
+    before = seen(window)
+    for _ in range(3):
+        add_by_click(window, "Constant")
+    assert seen(window) == before
+
+
+def test_a_double_click_adds_one_element(wide):
+    """As it was needed in the list that the tab has replaced."""
+    in_dialog(lambda: click(element_button(wide, "Sum"), double=True), lambda dialog: dialog.reject())
+    QTest.qWait(20)
+    assert [card.element.name for card in cards(wide)] == ["Sum_1"]
+    add_by_click(wide, "Sum")       # the next click counts again
+    assert len(cards(wide)) == 2
+
+
+def test_the_space_bar_adds_the_element(window, qtbot):
+    button = element_button(window, "Reservoir")
+    button.setFocus()
+    in_dialog(lambda: qtbot.keyClick(button, Qt.Key.Key_Space), lambda dialog: dialog.reject())
+    assert [card.element.name for card in window._scene.selectedItems()] == ["Reservoir_1"]
+    assert QApplication.focusWidget() is window._canvas
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
+    assert window._graph.element_count == 0
+
+
+def test_elements_can_be_added_during_a_run(window, qtbot, held_run):
+    open_example(window, HAWKESBURY)
+    count = window._graph.element_count
+    press(window, qtbot, Qt.Key.Key_F5)
+    assert window._sim_thread is not None
+    assert add_by_click(window, "Peak").name == "Peak_1"
+    assert window._sim_thread is not None and window._graph.element_count == count + 1
+    held_run.set()
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert window._graph.element_count == count + 1 and window._stale_banner.isVisible()
+
+
+# ── In the smallest window ────────────────────────────────────────────────────
+
+def folded(window):
+    return [button for button in row(window) if button.action.menu() is not None]
+
+
+def test_every_element_can_be_reached_in_the_smallest_window(narrow):
+    assert narrow.width() == 1024 and folded(narrow)
+    reached, buttons = [], row(narrow)
+    for button in buttons:
+        left = button.mapTo(narrow, QPoint()).x()
+        assert 0 <= left and left + button.width() <= 1024
+        assert button.width() >= button.sizeHint().width()
+        reached += [entry.text() for entry in button.action.menu().actions()] if button in folded(narrow) else [
+            button.text()]
+    assert reached == [entry.label for entry in catalogue.ENTRIES]
+
+
+def test_a_folded_group(narrow, qtbot):
+    """It has the icon of its first element, and both have the colour of the category."""
+    for button in folded(narrow):
+        entries = [entry for entry in catalogue.ENTRIES if entry.group == button.text()]
+        first = element_button(narrow, entries[0].type_name)
+        assert button.icon().pixmap(40, 40).toImage() == first.icon().pixmap(40, 40).toImage()
+        assert drawn_in(button.icon()) == COLOURS[entries[0].type_name]
+        menu = menu_opened_by(lambda: click(button), qtbot)
+        assert [(entry.text(), entry.toolTip()) for entry in menu.actions()] == [
+            (entry.label, entry.description) for entry in entries]
+        assert menu.toolTipsVisible()
+        assert [drawn_in(entry.icon()) for entry in menu.actions()] == [
+            COLOURS[entry.type_name] for entry in entries]
+
+
+def test_a_click_in_the_menu_of_a_folded_group(narrow, qtbot):
+    """It does the same as a click on the button."""
+    button = next(button for button in folded(narrow) if button.text() == "Formulas and logic")
+    middle = middle_of_view(narrow)
+
+    def choose():
+        menu  = QApplication.activePopupWidget()
+        entry = next(entry for entry in menu.actions() if entry.text() == "Switch")
+        QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(entry).center())
+
+    def open_and_choose():
+        QTimer.singleShot(30, choose)
+        click(button)
+        qtbot.waitUntil(lambda: bool(cards(narrow)))    # the menu may still be open here
+
+    in_dialog(open_and_choose, lambda dialog: dialog.reject())
+    (card,) = cards(narrow)
+    assert card.element.name == "Switch_1" and card.isSelected()
+    centre = outline(card).center()
+    assert abs(centre.x() - middle.x()) <= 10 and abs(centre.y() - middle.y()) <= 10
+    assert QApplication.focusWidget() is narrow._canvas
+
+
+# ── A drag ────────────────────────────────────────────────────────────────────
+
+class Drags:
+    """
+    Stands in for the part of a drag that the system does, which the platform of the tests does
+    not have: what is done between the start of a drag and its end.
+    """
+
+    def __init__(self, window):
+        self.window = window
+        self.goal: QPoint | None = None     # where in the canvas the mouse lets go, None if nowhere
+        self.seen:  list[QDrag] = []
+        self.looks: list[tuple] = []        # the button during the drag: whether down or under the mouse
+
+    def exec(self, drag, *_):
+        button = drag.source()
+        self.seen.append((drag.pixmap(), drag.hotSpot(), button))
+        self.looks.append((button.isDown(), button.underMouse()))
+        if self.goal is None:
+            return Qt.DropAction.IgnoreAction
+        viewport, about = self.window._canvas.viewport(), (
+            Qt.DropAction.CopyAction, drag.mimeData(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        for event in (QDragEnterEvent(self.goal, *about), QDragMoveEvent(self.goal, *about),
+                      QDropEvent(QPointF(self.goal), *about)):
+            event.ignore()
+            QApplication.sendEvent(viewport, event)
+            assert event.isAccepted()
+        return Qt.DropAction.CopyAction
+
+
+@pytest.fixture
+def drags(wide, monkeypatch):
+    stand_in = Drags(wide)
+    monkeypatch.setattr(QDrag, "exec", lambda drag, *about: stand_in.exec(drag, *about))
+    return stand_in
+
+
+def drag_away(button, by=QPoint(4, 40)):
+    """Take a button with the mouse and move it, without letting go."""
+    start = button.rect().center()
+    QTest.mousePress(button, LEFT, pos=start)
+    for part in (1, 2, 3, 4):
+        QTest.mouseMove(button, start + by * part / 4)
+        QApplication.processEvents()
+
+
+@pytest.mark.parametrize("on_a_card", [False, True])
+def test_a_drop_puts_the_element_where_the_mouse_lets_go(wide, qtbot, drags, on_a_card):
+    if on_a_card:
+        editing.add(wide._graph, Constant("Rain", position=(-300.0, -100.0)))
+        wide._after_edit()
+        wide._start_model(wide._graph, wide._sim_settings, saved=True)
+    before = state(wide)
+    wide._canvas.zoom_in()
+    wide._canvas.centerOn(-200, -100)
+    drags.goal = wide._canvas.mapFromScene(-287.0, -61.0)
+    assert wide._canvas.viewport().rect().contains(drags.goal)
+    place = wide._canvas.mapToScene(drags.goal)
+    in_dialog(lambda: drag_away(element_button(wide, "Pool")), lambda dialog: dialog.reject())
+    new = item(wide, "Pool_1")
+    assert new.pos() == place and len(cards(wide)) == 1 + on_a_card
+    assert wide._scene.selectedItems() == [new] and QApplication.focusWidget() is wide._canvas
+    assert_in_step(wide)
+    undo(wide, qtbot)
+    assert state(wide) == before and not wide._act_undo.isEnabled()
+
+
+def test_a_drag_that_is_dropped_nowhere_adds_nothing(wide, drags):
+    """It ends with Escape, or outside the canvas. A press that has become a drag is no click."""
+    button = element_button(wide, "Constant")
+    plain = wide.grab().toImage()
+    drag_away(button)
+    assert len(drags.seen) == 1 and drags.looks == [(False, False)]
+    assert not button.isDown() and not button.underMouse()
+
+    # The mouse may still be held, and come back to the button
+    QTest.mouseMove(button, button.rect().center())
+    assert not button.isDown()
+    QTest.mouseRelease(button, LEFT)
+    QApplication.processEvents()
+    assert cards(wide) == [] and not wide._modified and len(drags.seen) == 1
+    move_mouse_to(wide._canvas)
+    assert wide.grab().toImage() == plain
+    add_by_click(wide, "Constant")      # the next click counts again
+    assert len(cards(wide)) == 1
+
+
+def test_a_hand_that_shakes_makes_a_click(wide, drags):
+    button = element_button(wide, "Constant")
+    start  = button.rect().center()
+
+    def click_with_a_move():
+        QTest.mousePress(button, LEFT, pos=start)
+        QTest.mouseMove(button, start + QPoint(2, 3))
+        QTest.mouseRelease(button, LEFT, pos=start + QPoint(2, 3))
+
+    in_dialog(click_with_a_move, lambda dialog: dialog.reject())
+    assert len(cards(wide)) == 1 and drags.seen == []
+
+
+def test_what_is_under_the_mouse_during_a_drag(wide, drags):
+    """The button, half transparent, held where the mouse has taken it."""
+    button = element_button(wide, "Constant")
+    drag_away(button)
+    (picture, held_at, source), = drags.seen
+    assert source is button and held_at == button.rect().center()
+    assert picture.deviceIndependentSize().toSize() == button.size()
+    drawn = picture.toImage()
+    points = [drawn.pixelColor(x, y) for x in range(drawn.width()) for y in range(drawn.height())]
+    assert {point.alpha() for point in points} <= {127, 128}
+    solid = {tuple(point.getRgb()[:3]) for point in points}
+    icon, word = (76, 175, 130), (26, 26, 46)       # green, and the colour of text
+    for colour in (icon, word):
+        assert any(max(abs(a - b) for a, b in zip(colour, point)) <= 40 for point in solid)
+
+
+# ── The place of a new card ───────────────────────────────────────────────────
+
+def scene_with(*elements):
+    scene = HydroScene()
+    for one in elements:
+        scene.add_element(one)
+    return scene
+
+
+def nearest_by_trying(scene, near, new):
+    """How far the nearest free place is, found by laying the card on every one."""
+    size, best = card_size(new), None
+    taken = [card.sceneBoundingRect() for card in scene.element_items.values()]
+    card  = ElementItem(new)
+    for x in range(-2000, 2001, 20):
+        for y in range(-1500, 1501, 20):
+            whole = card.boundingRect().translated(x, y)
+            if not scene.sceneRect().contains(whole) or any(whole.intersects(other) for other in taken):
+                continue
+            far = QPointF(x + size.width() / 2, y + size.height() / 2) - near
+            far = far.x() ** 2 + far.y() ** 2
+            best = far if best is None else min(best, far)
+    return best
+
+
+@pytest.mark.parametrize("near", [(0, 0), (133.7, -48.2), (-1990, -1490), (1999, 1499)])
+@pytest.mark.parametrize("new", [Constant, Switch, Pool])
+def test_a_free_place_is_the_nearest_one(qapp, near, new):
+    chance = random.Random(f"{near}{new.__name__}")
+    scene  = scene_with(*(
+        chance.choice([Constant, Pool, Switch])(f"E{n}", position=(
+            near[0] + chance.uniform(-500, 300), near[1] + chance.uniform(-400, 300))) for n in range(9)))
+    near, new = QPointF(*near), new("New")
+    size  = card_size(new)
+    place = scene.free_place(near, size)
+    assert place.x() % 20 == place.y() % 20 == 0
+    far = place + QPointF(size.width(), size.height()) / 2 - near
+    assert far.x() ** 2 + far.y() ** 2 == pytest.approx(nearest_by_trying(scene, near, new))
+
+
+def test_a_card_lies_around_the_wanted_place(qapp):
+    size = QSizeF(200, 100)
+    assert scene_with().free_place(QPointF(0, 0), size) in (QPointF(-100, -60), QPointF(-100, -40))
+    assert scene_with().free_place(QPointF(7, 13), size) == QPointF(-100, -40)
+
+
+def test_a_place_can_be_found_on_a_full_canvas(qapp):
+    """Where nothing is free, the card lies on others, but where it is looked for."""
+    scene = scene_with(*(Constant(f"C{x}_{y}", position=(float(x), float(y)))
+                         for x in range(-2000, 2000, 200) for y in range(-1500, 1500, 90)))
+    assert scene.free_place(QPointF(7, 13), QSizeF(200, 100)) == QPointF(-100, -40)
+
+
+def test_the_view_moves_to_a_card_that_would_not_be_seen(window):
+    """It does not zoom."""
+    window._canvas.zoom_reset()
+    middle = middle_of_view(window)
+    for n, (x, y) in enumerate(itertools.product(range(-1100, 1101, 210), range(-700, 701, 110))):
+        editing.add(window._graph, Constant(f"C{n}", position=(middle.x() + x, middle.y() + y)))
+    window._after_edit()
+    before = seen(window)
+    new = outline(item(window, add_by_click(window, "Constant").name))
+    assert not before.intersects(new) and seen(window).contains(new)
+    assert seen(window).size() == before.size() and window._statusbar._zoom_pct_lbl.text() == "100%"

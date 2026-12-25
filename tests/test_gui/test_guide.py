@@ -220,7 +220,7 @@ def field_value(field, value):
 
 
 def test_every_element_has_its_place():
-    """In the groups and the order of the list in the window."""
+    """In the groups and the order of the Build tab."""
     headings = re.findall(r"^(#{2,3}) (.+)$", GUIDE.read_text(encoding="utf-8"), flags=re.MULTILINE)
     groups, group = {}, None
     for level, heading in headings:
