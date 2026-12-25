@@ -45,6 +45,11 @@ def is_on(limit: float, storage: float, moved: float) -> bool:
     return abs(storage - limit) < 4 * sys.float_info.epsilon * abs(limit) + _OF_THE_FLOWS * moved
 
 
+def is_nothing(value: float, moved: float) -> bool:
+    """True if a value can be what rounding left of 0, beside flows of the size `moved`."""
+    return abs(value) <= max(_NOTHING, _OF_THE_FLOWS * moved)
+
+
 def largest_noise(largest: np.ndarray) -> np.ndarray:
     """
     How large a value can be and still only stand for 0, in series of which these are the largest

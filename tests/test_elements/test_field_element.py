@@ -21,7 +21,7 @@ from hydrosim.model.elements.field_element import FieldElement
 from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from hydrosim.model.validator import ModelValidator
+from hydrosim.model.validator import WARN_ISOLATED_ELEMENT, ModelValidator
 from tests.helpers import run_graph, run_settings
 
 NAN, INF = float("nan"), float("inf")
@@ -388,9 +388,11 @@ def test_file_where_it_is_unclear_what_applies(method, shares, monkeypatch):
             ModelSerialiser.from_dict(file)
         assert str(error.value).startswith(f"Could not load element 'R': {reason}")
     else:
-        graph = ModelSerialiser.from_dict(file)[0]
-        messages = [e.message for e in ModelValidator(graph).validate_all()]
-        assert messages == (["'R': Method must be one of: Delay, Table"] if method == "gone" else [])
+        validator = ModelValidator(ModelSerialiser.from_dict(file)[0])
+        assert validator.validate_all() == []       # it has no links
+        (message,) = [w.message for w in validator.get_warnings() if w.code == WARN_ISOLATED_ELEMENT]
+        assert message == "'R' is not linked and is left out." + (
+            " It also needs attention: Method must be one of: Delay, Table" if method == "gone" else "")
 
 
 @pytest.mark.parametrize("key, value, reason", [

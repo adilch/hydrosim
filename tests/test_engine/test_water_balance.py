@@ -115,7 +115,7 @@ def test_balances_close(dt, caplog):
         ):
             balance = balance_of(store, run_settings(count, dt), **dict(zip(ports, flows)))
             assert balance.closes and balance.end != balance.start
-    assert not caplog.records
+    assert not any("balance" in record.getMessage() for record in caplog.records)
 
 
 def test_a_balance_that_does_not_close_is_a_warning(monkeypatch, caplog):

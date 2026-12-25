@@ -4,7 +4,7 @@ from __future__ import annotations
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.allocator import SharingElement
 from hydrosim.model.fields import Field, flow_units, number_text
-from hydrosim.model.rounding import is_on, without_rounding
+from hydrosim.model.rounding import is_nothing, is_on, without_rounding
 
 
 class Pool(SharingElement):
@@ -74,6 +74,8 @@ class Pool(SharingElement):
             after = self.lower if given >= available else max(self.lower, after)
         volume = (moved + given) * state.dt
         after  = held = self._at_a_limit(after, volume)
+        if after < 0 and after < self.lower and not is_nothing(after - min(0.0, self.lower), volume):
+            state.troubles.add(f"'{self.name}' was below 0", ", since losses took more than there was.")
         overflow = 0.0
         if self.upper is not None and after > self.upper:
             overflow = without_rounding(after - self.upper, self.upper, volume) / state.dt

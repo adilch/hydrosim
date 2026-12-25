@@ -104,7 +104,7 @@ In the tables of this guide, *Units* stands for the units that you type for the 
 
 Draw a link from an output (right side) to an input (left side). An output can have many links. An input takes one. To bring several flows together, use a [Sum](#sum) or a [Pool](#pool).
 
-An input has to be linked, unless its table says that it may stay open. An element with no links at all is left out of the run, and the log says so.
+An input has to be linked, unless its table says that it may stay open. An element with no links at all is left out of the run, and the log says so, also if something in it still needs attention. It never stops a run.
 
 In a formula, type the name of an element. The link is then made by itself.
 
@@ -581,6 +581,10 @@ The run begins with the *Initial storage*. What goes in is always what comes out
 - An Expression for each loss does not work. Each of them would take the last water once more, and the storage would fall below 0 all the same.
 - The `max(0, …)` is for a store that something else has taken below 0. Without it, the loss would bring water in.
 
+After a run in which a Pool was below 0, the log says so:
+
+> 'Dam' was below 0 in 12 of 365 steps, since losses took more than there was.
+
 Here a dam holds 10 ML at the start, its lower limit is 0, and a town asks for 1 ML/day:
 
 | Day | River | Storage with -4 and -3 | Town with -4 and -3 | Storage with the formula | Town with the formula |
@@ -744,7 +748,11 @@ In GoldSim: Allocator.
 - *Equal amounts*: all get the same, but nobody more than they asked for. What one does not need goes to the others.
 - *In proportion to demand*: all get the same part of what they asked for.
 
-A supply or a demand below 0 counts as 0.
+A supply or a demand below 0 counts as 0. If the supply is, the water that is missing upstream is not taken from anybody. So the log says after the run how often that was:
+
+> 'Weir': the supply was below 0 in 12 of 365 steps, and was taken as 0 there.
+
+To share only what is there, look at the formula or the element that gives the supply.
 
 **Example.** *Equal amounts*.
 
@@ -925,7 +933,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 **What to know.**
 
 - If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the log says in how many steps. See [Division by 0](#division-by-0) for what to do.
-- Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. The log says so only with [many runs](#many-runs), not with a single one.
+- Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the log says in how many steps, and why it was not possible the first time.
 - *Test at t=0* puts in 0 for every element. It shows if the formula can be read, not what the model gives.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
@@ -1178,7 +1186,7 @@ Each random element has its own numbers. If you add another element or change a 
 
 Every run starts with the same water in the stores. What is left at the end of a run does not go into the next one.
 
-At most 50 million values are kept: runs × steps × outputs in charts.
+At most 50 million values are kept: runs × steps × outputs in charts. That holds for a single run too. HydroSim refuses a run with more, and says what to change.
 
 ### The median and the range
 
@@ -1247,7 +1255,7 @@ By hand it is mean + K × standard deviation, with K from the table of frequency
 - **Values that go together.** Each random element is drawn on its own. There is no setting for a correlation.
 - **Real years.** HydroSim cannot draw whole years from a record. A [Time Series](#time-series) is the same in every run.
 - **Starting levels.** What is in a store at the start is a fixed number and cannot be drawn. The same holds for limits, delays and tables.
-- **Single runs.** The window shows the median and the range, not one run out of many. It does not count the runs in which something happened, apart from the overflow of a store and a division by 0, which are in the log. To look at the first run alone, set the number of runs to 1.
+- **Single runs.** The window shows the median and the range, not one run out of many. It does not count the runs in which something happened. The log does that for some things: a store that overflowed or a Pool that was below 0, a formula that could not be worked out, and a supply below 0. To look at the first run alone, set the number of runs to 1.
 - **Other percentiles.** The range is always 5% to 95%.
 
 ## What GoldSim has and HydroSim does not

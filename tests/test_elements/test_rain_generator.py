@@ -243,7 +243,7 @@ def test_the_largest_rain_that_is_not_refused(shape):
 
 @pytest.mark.parametrize("steps, dt, start, is_refused", [
     (4, 0.5, date(9999, 12, 30), False), (5, 0.5, date(9999, 12, 30), True), (1, 7, date(9999, 12, 25), False),
-    (1, 7, date(9999, 12, 26), True), (10 ** 12, 1e-6, date(9999, 1, 1), True), (10 ** 12, 1, None, False),
+    (1, 7, date(9999, 12, 26), True), (3_000_000, 1, date(9999, 1, 1), True), (10 ** 12, 1, None, False),
 ])
 def test_a_run_beyond_the_last_year_is_refused(steps, dt, start, is_refused):
     """A step needs the date of each of its days."""

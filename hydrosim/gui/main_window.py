@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
+from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import catalogue, examples
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
@@ -448,7 +449,7 @@ class MainWindow(QMainWindow):
 
         # Debug mode — off by default
         self._debug_mode:     bool = False
-        self._debug_interval: int  = 10   # log snapshot every 10% of steps
+        self._debug_interval: int  = 10   # log snapshot every 10% of steps, or with 0 every step
 
         from hydrosim.gui.results.hydrograph_widget import ResultWindowManager
         self._result_mgr = ResultWindowManager()
@@ -626,7 +627,7 @@ class MainWindow(QMainWindow):
         verb_menu = sim_menu.addMenu("Debug Verbosity")
         self._verb_actions = {}
         for label, interval in [
-            ("Every step  (verbose)",  1),
+            ("Every step  (verbose)",  0),
             ("Every 5%  (detailed)",   5),
             ("Every 10%  (summary)",  10),
             ("Every 25%  (sparse)",   25),
@@ -719,10 +720,9 @@ class MainWindow(QMainWindow):
     def _on_debug_toggled(self, checked: bool) -> None:
         self._debug_mode = checked
         state_str = "ON" if checked else "OFF"
-        interval  = self._debug_interval
         self.log(
             f"Debug Mode {state_str}  "
-            + (f"(logging every {interval}% of steps)" if checked else "")
+            + (f"(logging {self._snapshots()})" if checked else "")
         )
         if checked:
             self.log(
@@ -742,7 +742,10 @@ class MainWindow(QMainWindow):
         # Un-check all others
         for i, a in self._verb_actions.items():
             a.setChecked(i == interval)
-        self.log(f"Debug verbosity: logging every {interval}% of steps")
+        self.log(f"Debug verbosity: logging {self._snapshots()}")
+
+    def _snapshots(self) -> str:
+        return f"every {self._debug_interval}% of steps" if self._debug_interval else "every step"
 
     # ── Centralised warn / error (respect debug mode) ─────────────────────────
 
@@ -1045,10 +1048,7 @@ class MainWindow(QMainWindow):
                 # In debug mode: log each error with full detail, no popup
                 self.log(f"Model validation failed — {len(errors)} error(s):")
                 for e in errors:
-                    el_name = ""
-                    if e.element_id and e.element_id in graph.elements:
-                        el_name = f" [{graph.elements[e.element_id].name}]"
-                    self.log(f"  ✗  {e.code}{el_name}: {e.message}"
+                    self.log(f"  ✗  {e.message}"
                              + (f"  → {e.suggestion}" if e.suggestion else ""))
             else:
                 QMessageBox.warning(self, f"Model has {len(errors)} error(s)", msgs)
@@ -1058,9 +1058,8 @@ class MainWindow(QMainWindow):
         self.set_simulation_running(True)
         if self._debug_mode:
             self.log(
-                f"[DEBUG] Run started — debug mode ON "
-                f"(snapshots every {self._debug_interval}%,  "
-                f"{max(1, settings.n_steps // self._debug_interval)} step interval)"
+                f"[DEBUG] Run started — debug mode ON (snapshots {self._snapshots()},  "
+                f"{steps_between_snapshots(settings.n_steps, self._debug_interval)} step interval)"
             )
         runs   = validator.number_of_runs(settings)
         amount = steps_text(settings.n_steps) if runs == 1 else runs_text(runs, settings.n_steps)

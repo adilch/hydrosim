@@ -156,7 +156,7 @@ def test_a_run_beyond_the_last_year_is_refused(read_with):
     editing.link(graph, table.id, "value", chart.id, "series_1")
     start = date(9999, 12, 30)
     assert SimulationRunner(graph, run_settings(4, 0.5, start)).run().completed_steps == 4
-    for settings in (run_settings(5, 0.5, start), run_settings(10 ** 12, 1e-6, date(9999, 1, 1))):
+    for settings in (run_settings(5, 0.5, start), run_settings(3_000_000, 1, date(9999, 1, 1))):
         with pytest.raises(SimulationError) as refused:
             SimulationRunner(graph, settings).run()
         (error,) = refused.value.errors

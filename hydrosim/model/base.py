@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from hydrosim.model.troubles import Troubles
+
 if TYPE_CHECKING:
     pass
 
@@ -248,12 +250,9 @@ class SimState:
     run:     RunInfo | None = None
     # memory[element_id]: whatever an element has to remember during a run
     memory:  dict[str, object] = field(default_factory=dict)
-    # In one of several runs: the formulas that failed, by their place, and why each did the
-    # first time. The log tells it once for all runs. None in a single run, which logs each step
-    failures: dict[str, str] | None = None
-    # The formulas that divided by 0, by their place, and in how many steps of this run. The log
-    # tells it once after the run, so that a result of 0 is not taken for a real one
-    divisions_by_0: dict[str, int] = field(default_factory=dict)
+    # What went wrong in the steps of this run, such as a formula that failed. An element adds to
+    # it, and the log tells it after the run, so that a 0 there is not taken for a real result
+    troubles: Troubles = field(default_factory=Troubles)
 
     def begin_step(self) -> None:
         """
@@ -312,6 +311,8 @@ WARN_TIMESERIES_SHORT    = "TIMESERIES_SHORT"
 WARN_MISSING_DESCRIPTION = "MISSING_DESCRIPTION"
 WARN_WATER_BALANCE_ERROR = "WATER_BALANCE_ERROR"
 WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
+WARN_NOTHING_TO_SHOW     = "NOTHING_TO_SHOW"
+WARN_NAME                = "NAME"
 
 # The end of every message about a loop
 BREAK_A_LOOP = "Put a Lag between them to break the loop."

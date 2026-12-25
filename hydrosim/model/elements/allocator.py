@@ -7,7 +7,8 @@ from hydrosim.model.allocation import allocate
 from hydrosim.model.base import ElementCategory, SimState
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import Field
-from hydrosim.model.rounding import without_rounding
+from hydrosim.model.rounding import is_nothing, without_rounding
+from hydrosim.model.troubles import THERE
 
 
 class SharingElement(FieldElement):
@@ -88,6 +89,9 @@ class Allocator(SharingElement):
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         supply = connections_in["supply"]
         given  = self._serve(state, max(0.0, supply), connections_in)
+        # What is unmet is then all that is asked for, which tells the size of the flows here
+        if supply < 0 and not is_nothing(supply, state.get(self.id, "unmet")):
+            state.troubles.add(f"'{self.name}': the supply was below 0", f", and was taken as 0 {THERE}.")
         # A supply that is no number stays one here
         unused = 0.0 if supply <= 0 else supply - given
         state.set(self.id, "unused", without_rounding(unused, 0, supply))

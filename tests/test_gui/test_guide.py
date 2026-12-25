@@ -22,8 +22,8 @@ from hydrosim.gui.examples import EXAMPLES
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, LookupTable, Pool, RandomValue, Routing, Schedule, Switch,
-    TimeHistoryResult, TimeSeries, WaterStore,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RandomValue, Routing, Schedule,
+    Switch, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import ModelGraph
@@ -450,6 +450,26 @@ def test_the_line_in_the_log_about_a_division_by_0():
     runoff = Expression("Runoff", "1 / Area")
     for element in (area, runoff):
         editing.add(graph, element)
+    assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
+
+
+def test_the_line_in_the_log_about_a_pool_below_0():
+    line = only(re.findall(r"^> (.+)$", section("Pool"), re.M), "Pool, a line of the log")
+    graph, dam = ModelGraph(), Pool("Dam")
+    river = Schedule("River", amount=-12, other=1, lasts=1)     # paid back after 12 more days
+    for element in (dam, river):
+        editing.add(graph, element)
+    editing.link(graph, river.id, "value", dam.id, "inflow_1")
+    assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
+
+
+def test_the_line_in_the_log_about_a_supply_below_0():
+    line = only(re.findall(r"^> (.+)$", section("Allocator"), re.M), "Allocator, a line of the log")
+    graph, weir = ModelGraph(), Allocator("Weir", demands=[["Town", 1, 2]])
+    river = Schedule("River", amount=-1, other=1, lasts=12)
+    for element in (weir, river):
+        editing.add(graph, element)
+    editing.link(graph, river.id, "value", weir.id, "supply")
     assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
 
 

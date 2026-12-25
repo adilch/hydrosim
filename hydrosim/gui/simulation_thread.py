@@ -10,7 +10,8 @@ import sys
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from hydrosim.model.base import SimulationSettings, SimulationAborted
+from hydrosim.gui import catalogue
+from hydrosim.model.base import WARN_MISSING_DESCRIPTION, SimulationSettings, SimulationAborted
 from hydrosim.model.fields import runs_text, step_text, steps_text
 
 
@@ -42,7 +43,7 @@ class SimulationThread(QThread):
         graph:          "ModelGraph",    # type: ignore
         settings:       SimulationSettings,
         debug_mode:     bool = False,
-        debug_interval: int  = 10,       # log every N% of total steps
+        debug_interval: int  = 10,       # log every N% of total steps, or with 0 every step
     ):
         super().__init__()
         self._graph          = graph
@@ -82,36 +83,28 @@ class SimulationThread(QThread):
         self.log_msg.emit("\n".join(lines))
 
     def _log_warnings(self) -> None:
-        """Log all non-blocking validation warnings, always."""
+        """Log the warnings of the model check. Those about descriptions only in debug mode."""
         from hydrosim.model.validator import ModelValidator, WARN_ISOLATED_ELEMENT
         validator = ModelValidator(self._graph)
         warnings  = validator.get_warnings(self._settings)
+        apart     = (WARN_ISOLATED_ELEMENT, WARN_MISSING_DESCRIPTION)
+        isolated_warns, no_descriptions = ([w for w in warnings if w.code == code] for code in apart)
+        other_warns = [w for w in warnings if w.code not in apart]
 
-        # Split isolated-element warnings out for prominent display
-        isolated_warns = [w for w in warnings if w.code == WARN_ISOLATED_ELEMENT]
-        other_warns    = [w for w in warnings if w.code != WARN_ISOLATED_ELEMENT]
-
-        # Isolated elements — always shown (not just in debug mode)
         if isolated_warns:
-            self.log_msg.emit(
-                f"Unused elements ({len(isolated_warns)}) — "
-                f"these will be skipped this run:"
-            )
+            self.log_msg.emit(f"Unused elements ({len(isolated_warns)}):")
             for w in isolated_warns:
-                el = self._graph.elements.get(w.element_id or "")
-                name = f"'{el.name}'" if el else "?"
-                cls  = el.__class__.__name__ if el else ""
-                self.log_msg.emit(f"  [unused]  {name}  ({cls}) -- not connected to anything")
+                type_name = type(self._graph.get_element(w.element_id)).__name__
+                self.log_msg.emit(f"  {catalogue.entry(type_name).label} {w.message}")
 
-        # Other warnings
         if other_warns:
-            self.log_msg.emit(f"Validation warnings ({len(other_warns)}):")
+            self.log_msg.emit(f"Warnings ({len(other_warns)}):")
             for w in other_warns:
-                el_name = ""
-                if w.element_id:
-                    el = self._graph.elements.get(w.element_id)
-                    el_name = f" [{el.name}]" if el else ""
-                self.log_msg.emit(f"  ⚠  {w.code}{el_name}: {w.message}")
+                self.log_msg.emit(f"  ⚠  {w.message}")
+
+        if self._debug_mode:
+            for w in no_descriptions:
+                self._dbg(w.message)
 
         if not warnings and self._debug_mode:
             self._dbg("No validation warnings.")
@@ -160,8 +153,7 @@ class SimulationThread(QThread):
             self._dbg(f"Water balance of '{element.name}' in {units}: {start:.3f} at the start, "
                       f"{flows}{end:.3f} at the end")
             if not balance.closes:
-                what = "are missing" if balance.error < 0 else "came from nowhere"
-                self._dbg(f"  This does not add up: {abs(balance.error):.3g} {units} {what}")
+                self._dbg(f"  This does not add up: {balance.gap(units)}")
             overflow, n = balance.steps.get("overflow", 0), results.completed_steps
             if overflow:
                 self._dbg(f"  Overflow in {overflow:,} of {steps_text(n)} ({100 * overflow / n:.1f}%)")
@@ -189,9 +181,10 @@ class SimulationThread(QThread):
             if self._runs < self._settings.runs:
                 self.log_msg.emit(RUN_ONCE.format(self._settings.runs))
 
-            order = self._graph.get_execution_order()
+            order    = self._graph.get_execution_order()
+            isolated = ModelValidator(self._graph).get_isolated_element_ids()
             self.log_msg.emit(
-                "Execution order: " + "  ►  ".join(el.name for el in order)
+                "Execution order: " + "  ►  ".join(el.name for el in order if el.id not in isolated)
             )
 
             # ── Validation warnings ────────────────────────────────────────────

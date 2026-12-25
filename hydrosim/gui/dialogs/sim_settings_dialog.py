@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import NumberBox
 from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
 from hydrosim.model.base import HIGHEST_SEED, MOST_RUNS, SimulationSettings
-from hydrosim.model.fields import number_text
+from hydrosim.model.fields import count_text, number_text
 
 
 class SimulationSettingsDialog(QDialog):
@@ -150,7 +150,7 @@ class SimulationSettingsDialog(QDialog):
     def _update_computed(self) -> None:
         settings = self.get_settings()
         n = max(0, settings.n_steps)
-        text = f"Computed: {n:,} timesteps"
+        text = f"Computed: {count_text(n)} timesteps"
         last_day = number_text(settings.runs_to)
         if n and last_day != number_text(settings.exact_end):
             text += f", up to day {last_day}"
@@ -161,7 +161,7 @@ class SimulationSettingsDialog(QDialog):
             warning = ("A run needs at least 1 timestep. "
                        "Enter a later end time or a smaller timestep.")
         elif n > 100_000:
-            warning = f"⚠ {n:,} timesteps may be slow. Consider a larger Δt."
+            warning = f"⚠ {count_text(n)} timesteps may be slow. Consider a larger Δt."
         self._warn_lbl.setText(warning)
         self._warn_lbl.setVisible(bool(warning))
 

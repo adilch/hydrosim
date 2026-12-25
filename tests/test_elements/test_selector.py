@@ -69,12 +69,10 @@ def test_formulas_that_fail(caplog):
     caplog.clear()
     run_element(Expression("Pick", "log(x)"), {"x": [0]})
     (of_an_expression,) = warnings(caplog)
-    reason = of_an_expression.removeprefix("Expression 'Pick' at t=0.000: ")
-    assert of_a_selector[0] == f"Selector 'Pick', Cases, row 1, If at t=0.000: {reason}"
-    assert reason.endswith(" — using 0.0")
-    assert [text.partition(":")[0] for text in of_a_selector] == [
-        "Selector 'Pick', Cases, row 1, If at t=0.000", "Selector 'Pick', Cases, row 2, Then at t=0.000",
-        "Selector 'Pick', Otherwise at t=1.000"]
+    reason = of_an_expression.removeprefix("Expression 'Pick' could not be worked out in 1 of 1 step, and was 0 there: ")
+    assert reason and [text.partition(" in ")[0] for text in of_a_selector] == [
+        f"Selector 'Pick', {place} could not be worked out" for place in ("Cases, row 1, If", "Cases, row 2, Then", "Otherwise")]
+    assert of_a_selector[0].endswith(f" in 1 of 2 steps, and was 0 there: {reason}")
 
 
 def test_inputs_are_the_names_in_all_formulas():

@@ -22,12 +22,18 @@ from hydrosim.model.base import (
     SimulationSettings,
 )
 from hydrosim.model.fields import runs_text, steps_text
+from hydrosim.model.troubles import Troubles
 
 log = logging.getLogger(__name__)
 
 # What the log says instead of making several runs that would all be the same
 RUN_ONCE = ("The model is run once and not {:,} times, since every run would be the same: "
             "no Random Value or Rain Generator takes part")
+
+
+def steps_between_snapshots(steps: int, percent: int) -> int:
+    """How many steps after each other the debug log shows, given how many per cent. 1 for 0 per cent."""
+    return max(1, steps * percent // 100)
 
 
 class SimulationRunner:
@@ -72,7 +78,8 @@ class SimulationRunner:
           7. return ResultsStore
 
         progress_callback gets the part of all steps that is done, each time that another half
-        per cent of them is. debug_callback gets steps of the first run only.
+        per cent of them is. debug_callback gets steps of the first run only: one each time that
+        another debug_interval per cent of them is done, and the last.
 
         Raises SimulationError if the model is invalid.
         Raises SimulationAborted if stop() was called before the end, also before the start.
@@ -110,13 +117,11 @@ class SimulationRunner:
         solver   = TimeStepSolver(self.graph)
         results  = self._build_results_store(runs)
         progress = _Progress(progress_callback, runs * n) if progress_callback else None
-        troubles = _Troubles()
+        troubles = Troubles()       # those of several runs
 
         for number in range(runs):
             results.begin_run(number)
             state = self._initialise_state(replace(info, run=number))
-            if runs > 1:
-                state.failures = {}
             try:
                 for element in execution_order:
                     element.initialise(state)
@@ -131,18 +136,14 @@ class SimulationRunner:
                 if runs == 1:
                     raise
                 raise RunFailed(number, runs, exc) from exc
-            if runs == 1:
-                results.balances = balances
-                results.warnings = [
-                    f"{place}: a division by 0 in {count:,} of {steps_text(n)}. "
-                    "The whole formula was taken as 0 there."
-                    for place, count in state.divisions_by_0.items()]
-            else:
-                troubles.add(state, {
-                    self.graph.get_element(eid).name: balance for eid, balance in balances.items()})
+            self._check_balances(balances, state.troubles, runs)
+            troubles.add_run(state.troubles)
 
-        if runs > 1:
-            results.warnings = troubles.told(runs)
+        if runs == 1:
+            results.balances = balances
+            results.warnings = state.troubles.told(steps_text(n), "there")
+        else:
+            results.warnings = troubles.told(f"{runs:,} runs", "in those steps")
         results.work_out_ranges(lambda: self._check_stop(results, n, self.settings.runs_to, runs - 1))
         results.run_duration_s = time.perf_counter() - t_start
         self._log_completion(results)
@@ -214,6 +215,23 @@ class SimulationRunner:
                 balances[element.id] = WaterBalance(stored, flows, state.get(element.id, stored))
         return balances
 
+    def _check_balances(self, balances: dict[str, "WaterBalance"], troubles: Troubles, runs: int) -> None:  # type: ignore
+        """
+        What is wrong with the water balances at the end of a run. A single run also shows them
+        in the debug log. Several runs do not, so for them an overflow is told here as well.
+        """
+        for element_id, balance in balances.items():
+            element = self.graph.get_element(element_id)
+            if runs > 1 and balance.steps.get("overflow"):
+                troubles.add_whole(f"'{element.name}' overflowed")
+            if not math.isfinite(balance.error):
+                troubles.add_whole(f"The water balance of '{element.name}' is unknown",
+                                   ", since a flow was not a number")
+            elif not balance.closes:
+                stored, _ = element.balance_ports()
+                gap = f": {balance.gap(element.output_ports[stored].units)}" if runs == 1 else ""
+                troubles.add_whole(f"The water balance of '{element.name}' does not close", gap)
+
     # ── Timestep loop ─────────────────────────────────────────────────────────
 
     def _timestep_loop(
@@ -229,7 +247,7 @@ class SimulationRunner:
     ) -> None:
         ready     = [el for el in execution_order if el.READY_AT_START]
         n         = self.settings.n_steps
-        dbg_every = max(1, n // debug_interval) if debug_interval > 0 else n + 1
+        dbg_every = steps_between_snapshots(n, debug_interval)
 
         for i, t in enumerate(self.settings.timesteps):
             self._check_stop(results, i, t, state.run.run)
@@ -273,13 +291,6 @@ class SimulationRunner:
         for line in results.warnings:
             log.warning(line)
 
-        for element_id, balance in results.balances.items():
-            name = self.graph.get_element(element_id).name
-            if not math.isfinite(balance.error):
-                log.warning("The water balance of '%s' is unknown, since a flow was not a number", name)
-            elif not balance.closes:
-                log.warning("The water balance of '%s' does not close: error %g", name, balance.error)
-
 
 class _Progress:
     """Tells which part of all steps is done, each time that another half per cent of them is."""
@@ -298,32 +309,3 @@ class _Progress:
         if parts > self._told:
             self._told = parts
             self._tell(self._done / self._steps)
-
-
-class _Troubles:
-    """What went wrong in some of several runs, to be told once for all of them."""
-
-    def __init__(self):
-        self._runs: dict[str, int] = {}     # in how many
-        self._more: dict[str, str] = {}     # and what there is to say after that
-
-    def add(self, state: SimState, balances: dict[str, "WaterBalance"]) -> None:  # type: ignore
-        """Those of one run, from its state at the end, and the balance of each store by its name."""
-        for place in state.divisions_by_0:
-            self._add(f"{place}: a division by 0", ". The whole formula was taken as 0 in those steps.")
-        for place, reason in state.failures.items():
-            self._add(f"{place} could not be worked out", f", and was 0 in those steps: {reason}")
-        for name, balance in balances.items():
-            if balance.steps.get("overflow"):
-                self._add(f"'{name}' overflowed")
-            if not math.isfinite(balance.error):
-                self._add(f"The water balance of '{name}' is unknown", ", since a flow was not a number")
-            elif not balance.closes:
-                self._add(f"The water balance of '{name}' does not close")
-
-    def _add(self, what: str, more: str = "") -> None:
-        self._runs[what] = self._runs.get(what, 0) + 1
-        self._more.setdefault(what, more)
-
-    def told(self, runs: int) -> list[str]:
-        return [f"{what} in {count:,} of {runs:,} runs{self._more[what]}" for what, count in self._runs.items()]

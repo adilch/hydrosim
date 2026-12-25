@@ -46,6 +46,11 @@ class WaterBalance:
         moved = abs(self.start) + abs(self.end) + sum(map(abs, self.volumes.values()))
         return abs(self.error) <= 1e-9 * moved
 
+    def gap(self, units: str) -> str:
+        """The error in words: "2 L are missing"."""
+        amount = f"{abs(self.error):.3g}" + ("" if units in ("", "-") else f" {units}")
+        return f"{amount} {'are missing' if self.error < 0 else 'came from nowhere'}"
+
 
 # The median and the range of several runs are worked out for a part of the steps at a time, with
 # so many values in it. That needs little memory besides the results, and a stop can come between
@@ -85,7 +90,7 @@ class ResultsStore:
 
         # The water balance of each store that took part, by element id. Only of a single run
         self.balances: dict[str, WaterBalance] = {}
-        # What went wrong in some of several runs, in plain sentences
+        # What went wrong in some steps or runs, in plain sentences
         self.warnings: list[str] = []
 
         # Runtime metadata

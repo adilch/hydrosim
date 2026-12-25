@@ -1,11 +1,20 @@
 """What the run log says about the water in the stores."""
 import pytest
+from PyQt6.QtWidgets import QMessageBox
 
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing
-from hydrosim.model.elements import Expression, Pool, Reservoir, Sum, WaterStore
+from hydrosim.model.base import SimulationSettings
+from hydrosim.model.elements import (
+    Constant, Expression, Pool, Reservoir, Sum, TimeHistoryResult, TimeSeries, WaterStore,
+)
+from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import run_settings
 from tests.test_engine.test_water_balance import EQUAL_STEPS, EVERY_STORE, Tank, dam, make_store, model
+from tests.test_gui.conftest import in_dialog
+from tests.test_gui.test_many_runs import log
+from tests.test_gui.test_undo import run as run_the_model
 
 
 def run_log(graph, settings, debug=True):
@@ -138,3 +147,109 @@ def test_the_log_names_a_division_by_0(qapp, debug):
     lines = run_log(graph, run_settings(4), debug=debug)
     said  = "  ⚠  Expression 'Depth': a division by 0 in 1 of 4 steps. The whole formula was taken as 0 there."
     assert lines.count(said) == 1 and sum("division" in line for line in lines) == 1
+
+
+# ── What the log says before a run ────────────────────────────────────────────
+
+def with_a_chart(graph, output):
+    chart = TimeHistoryResult("Chart")
+    editing.add(graph, chart)
+    name, port = output.split(".")
+    editing.link(graph, graph.get_element_by_name(name).id, port, chart.id, "series_1")
+    return graph
+
+
+def test_the_log_of_a_run_without_trouble_says_no_more_than_this(qapp):
+    graph = with_a_chart(model(WaterStore("Lake", 5), inflow=3), "Lake.storage")
+    *lines, end = run_log(graph, run_settings(4), debug=False)
+    assert lines == ["Starting simulation: 3 elements, 4 steps  (Δt = 1 day)", "Execution order: to_inflow  ►  Chart  ►  Lake"]
+    assert end.startswith("Simulation complete: 4 steps in ")
+
+
+def test_the_log_names_what_is_left_out_and_what_there_is_to_look_at(qapp):
+    """In plain words: no codes, no class names, and nothing about descriptions."""
+    flow, lake, graph = Constant("Flow", 3, units="m3/day"), WaterStore("Lake", 5, units="ML"), ModelGraph()
+    for element in (flow, lake):
+        editing.add(graph, element)
+    editing.link(graph, flow.id, "value", lake.id, "inflow")
+    for spare in (TimeSeries("Rain"), WaterStore("Tank"), Constant("LAKE", 1)):
+        graph.add_element(spare)
+    lines = run_log(graph, run_settings(4), debug=False)
+    assert lines[1:-1] == [
+        "Execution order: Flow  ►  Lake",
+        "Unused elements (3):",
+        "  Time Series 'Rain' is not linked and is left out. It also needs attention: time series has no data rows",
+        "  Water Store 'Tank' is not linked and is left out.",
+        "  Constant 'LAKE' is not linked and is left out.",
+        "Warnings (3):",
+        "  ⚠  Units mismatch: 'Flow.value' (m3/day) → 'Lake.inflow' (ML/day)",
+        "  ⚠  No output is linked to a Time History, so there will be nothing to show.",
+        "  ⚠  2 elements have the name 'Lake'. Give each a name of its own, so that formulas and results can tell them apart."]
+
+
+def test_missing_descriptions_are_for_the_debug_log(qapp):
+    graph = with_a_chart(model(WaterStore("Lake", 5, description="Behind the weir"), inflow=3), "Lake.storage")
+    lines = run_log(graph, run_settings(4))
+    assert [line for line in lines if "description" in line] == [
+        "[DEBUG] 'to_inflow': description field is empty", "[DEBUG] 'Chart': description field is empty"]
+    assert not any(line.startswith("Warnings") for line in lines)
+
+
+def test_the_log_tells_what_went_wrong_in_a_single_run(qapp, monkeypatch):
+    monkeypatch.setattr(Tank, "LOST", 0.5)
+    graph = model(Tank("Tank"), filling=3)
+    editing.add(graph, Expression("Root", "sqrt(Tank.content - 1000)"))
+    lines = run_log(graph, run_settings(4), debug=False)
+    said = [line for line in lines if "Root" in line or "balance" in line][1:]      # after the order
+    assert len(said) == 2 and all(line.startswith("  ⚠  ") for line in said)
+    assert said[0].startswith("  ⚠  Expression 'Root' could not be worked out in 4 of 4 steps, and was 0 there: ")
+    assert said[1] == "  ⚠  The water balance of 'Tank' does not close: 2 L are missing"
+
+
+# ── In the window ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("label, said, count", [
+    ("Every step  (verbose)", "every step,  1 step interval", 40), ("Every 5%  (detailed)", "every 5% of steps,  2 step interval", 21),
+    ("Every 10%  (summary)", "every 10% of steps,  4 step interval", 11), ("Every 25%  (sparse)", "every 25% of steps,  10 step interval", 5)])
+def test_the_debug_log_shows_as_many_steps_as_the_menu_says(window, qtbot, label, said, count):
+    """The last step is always one of them."""
+    window._start_model(with_a_chart(model(WaterStore("Lake", 5), inflow=3), "Lake.storage"), run_settings(40), saved=True)
+    window._act_debug.setChecked(True)
+    next(action for action in window._verb_actions.values() if action.text() == label).trigger()
+    run_the_model(window, qtbot)
+    lines = log(window)
+    assert f"[DEBUG] Run started — debug mode ON (snapshots {said})" in lines
+    assert sum("── Step " in line for line in lines) == count
+
+
+def test_the_debug_log_names_errors_without_codes(window, qtbot):
+    graph = with_a_chart(model(WaterStore("Lake", 5), inflow=3), "Lake.storage")
+    graph.get_element_by_name("Lake").upper_bound = 1.0
+    window._start_model(graph, run_settings(4), saved=True)
+    window._act_debug.setChecked(True)
+    window._act_run.trigger()
+    (error,) = [line for line in log(window) if "✗" in line]
+    assert error.startswith("  ✗  'Lake': initial_storage (5")
+
+
+@pytest.mark.parametrize("end", [1e300, 60_000_000.0])
+def test_a_run_with_far_too_many_steps(window, boxes, home, end, monkeypatch):
+    """Opening the file, the settings and the check make nothing of the steps."""
+    def refuse(_):
+        raise AssertionError("steps were made")
+
+    monkeypatch.setattr(SimulationSettings, "timesteps", property(refuse))
+    path = home / "long.hydrosim"
+    graph = with_a_chart(model(WaterStore("Lake", 5), inflow=3), "Lake.storage")
+    ModelSerialiser.save(graph, SimulationSettings(0.0, end, 1.0, "elapsed", None), path)
+    window._load_file(path)
+    width = window.width()
+    widths = []
+    in_dialog(window._act_sim_settings.trigger, lambda dialog: (widths.append(dialog.sizeHint().width()), dialog.reject()))
+    assert widths[0] < 800
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    window._act_run.trigger()
+    assert boxes.shown == [("Model has 1 error(s)", (
+        "  • The run settings give too many steps. With 1 charted output at most 50,000,000 are possible\n"
+        "     Enter an earlier end time or a longer timestep"))]
+    assert window.width() == width and window.minimumSizeHint().width() < 2000    # and not 7,700

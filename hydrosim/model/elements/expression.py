@@ -1,7 +1,6 @@
 """Expression element — evaluates a user-defined formula at each timestep."""
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
 
 from hydrosim.model.base import (
@@ -12,6 +11,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.troubles import THERE
 
 if TYPE_CHECKING:
     from hydrosim.engine.parser import ExpressionParser
@@ -21,20 +21,16 @@ def value_or_zero(
     parser: ExpressionParser, inputs: dict[str, float], state: SimState, place: str
 ) -> float:
     """
-    The result of a formula in this step. If it fails, that is 0, and the log says so with
-    the place of the formula, such as "Expression 'Loss'". Of several runs, it does so at the
-    end: see SimState.failures. Of a division by 0, always: see SimState.divisions_by_0.
+    The result of a formula in this step. If it fails, that is 0, and the log says so after the
+    run with the place of the formula, such as "Expression 'Loss'".
     """
     try:
         return parser.work_out(inputs, state.t, state.dt)
     except ZeroDivisionError:
-        state.divisions_by_0[place] = state.divisions_by_0.get(place, 0) + 1
+        state.troubles.add(f"{place}: a division by 0", f". The whole formula was taken as 0 {THERE}.")
         return 0.0
     except Exception as exc:
-        if state.failures is None:
-            logging.warning("%s at t=%.3f: %s — using 0.0", place, state.t, exc)
-        else:
-            state.failures.setdefault(place, str(exc))
+        state.troubles.add(f"{place} could not be worked out", f", and was 0 {THERE}: {exc}")
         return 0.0
 
 

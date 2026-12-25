@@ -1,8 +1,9 @@
 """Tests for Expression element."""
 import pytest
 from hydrosim.model.elements.expression import Expression
+from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.base import (
-    ERR_INVALID_FORMULA, PortType, SimState, SimulationSettings,
+    ERR_INVALID_FORMULA, Connection, PortType, SimState, SimulationSettings,
 )
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
@@ -175,8 +176,10 @@ def test_from_dict_roundtrip():
 @pytest.mark.parametrize("formula", ["(1).__class__", "1" + "+1" * 100000],
                          ids=["unsafe", "too long"])
 def test_a_file_with_a_bad_formula_opens_and_the_check_names_it(tmp_path, formula):
-    graph = ModelGraph()
-    graph.add_element(Expression(name="Losses", formula=formula))
+    graph, losses, chart = ModelGraph(), Expression(name="Losses", formula=formula), TimeHistoryResult("Chart")
+    graph.add_element(losses)
+    graph.add_element(chart)
+    graph.add_connection(Connection("", losses.id, "value", chart.id, "series_1"))
     path = tmp_path / "bad.hydrosim"
     ModelSerialiser.save(graph, SimulationSettings(0.0, 1.0, 1.0, "elapsed", None), path)
     loaded, _, _ = ModelSerialiser.load(path)

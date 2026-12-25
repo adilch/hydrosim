@@ -166,9 +166,15 @@ def step_text(dt: float) -> str:
     return days_text(round(dt, 6) or dt)
 
 
+def count_text(count: int) -> str:
+    """"3,650", or "over 1,000,000,000,000": by mistake, a run can have a number of steps with 300 digits."""
+    most = 10 ** 12
+    return f"{count:,}" if count <= most else f"over {most:,}"
+
+
 def steps_text(steps: int) -> str:
     """"1 step" or "3,650 steps"."""
-    return f"{steps:,} step{'' if steps == 1 else 's'}"
+    return f"{count_text(steps)} step{'' if steps == 1 else 's'}"
 
 
 def runs_text(runs: int, steps: int) -> str:

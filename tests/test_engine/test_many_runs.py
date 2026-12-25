@@ -401,14 +401,44 @@ def test_too_many_values(monkeypatch):
     assert ModelValidator(graph).validate_all(many(1000, steps=25_000)) == []      # just 50 million
 
 
-def test_the_limit_is_for_several_runs_only():
-    """No single run is refused, also if the settings ask for more and nothing is random."""
-    graph = filled_store()
-    assert ModelValidator(graph).validate_all(many(1, steps=60_000_000)) == []
-    (error,) = ModelValidator(graph).validate_all(many(2, steps=60_000_000))
+def test_too_many_values_for_more_than_one_run():
+    (error,) = ModelValidator(filled_store()).validate_all(many(2, steps=40_000_000))
     assert error.suggestion == "Make a single run, or use a longer timestep or fewer outputs in charts"
     still = model(Constant("Flow", 1.0), charts=["Flow.value"])
-    assert ModelValidator(still).validate_all(many(1000, steps=60_000_000)) == []
+    assert ModelValidator(still).validate_all(many(1000, steps=40_000_000)) == []      # it is run once
+
+
+ONE_CHART, TWO_CHARTS = [Constant("Flow", 1.0)], [RainGenerator("Rain"), Constant("Flow", 1.0)]
+
+
+@pytest.mark.parametrize("runs", [1, 1000])
+@pytest.mark.parametrize("elements, charts, most, with_so_many", [
+    (ONE_CHART, ["Flow.value"], 50_000_000, "With 1 charted output at"),
+    (TWO_CHARTS, ["Rain.value", "Flow.value"], 25_000_000, "With 2 charted outputs at"),
+    ([Constant("Flow", 1.0), WaterStore("Lake")], [], 50_000_000, "At"),       # as many as with one
+])
+def test_too_many_steps_for_a_single_run(monkeypatch, runs, elements, charts, most, with_so_many):
+    """Nothing is made of the steps before that is known: an array of so many values is an error itself."""
+    links = [] if charts else ["Flow.value > Lake.inflow"]
+    graph = model(*elements, links=links, charts=charts)
+    monkeypatch.setattr(SimulationSettings, "timesteps", property(lambda _: pytest.fail("steps were made")))
+    for end in (most + 1, 1e18, 1e300):
+        settings = SimulationSettings(0.0, end, 1.0, "calendar", date(2020, 1, 1), runs=runs)
+        (error,) = ModelValidator(graph).validate_all(settings)
+        assert error.message == f"The run settings give too many steps. {with_so_many} most {most:,} are possible"
+        assert error.suggestion == "Enter an earlier end time or a longer timestep"
+        with pytest.raises(SimulationError):
+            run(graph, settings)
+    if runs == 1:
+        assert ModelValidator(graph).validate_all(many(1, steps=1_000_000)) == []
+
+
+def test_as_many_steps_as_there_can_be():
+    """The limit itself is allowed, also without charts."""
+    flow, lake = Constant("Flow", 1.0), WaterStore("Lake")
+    assert ModelValidator(model(flow, charts=["Flow.value"])).validate_all(many(1, steps=50_000_000)) == []
+    graph = model(Constant("Flow", 1.0), lake, links=["Flow.value > Lake.inflow"])
+    assert ModelValidator(graph).validate_all(many(1, steps=50_000_000)) == []
 
 
 @pytest.mark.parametrize("numbers, message", [
@@ -469,6 +499,17 @@ def test_stop_while_the_ranges_are_worked_out(monkeypatch):
     with pytest.raises(SimulationAborted):
         runner.run()
     assert len(worked_out) == 2
+
+
+@pytest.mark.parametrize("steps, percent, between", [
+    (200, 5, 10), (200, 10, 20), (200, 25, 50), (365, 10, 36), (365, 25, 91), (7, 25, 1), (3, 5, 1),
+    (200, 0, 1), (7, 0, 1)])
+def test_a_snapshot_every_so_many_per_cent_of_the_steps(steps, percent, between):
+    """With 0 there is one of every step. The last step always has one."""
+    seen = []
+    run(filled_store(), many(1, steps), debug_callback=lambda state, order, step: seen.append(step),
+        debug_interval=percent)
+    assert seen == sorted({*range(0, steps, between), steps - 1})
 
 
 def test_snapshots_are_those_of_the_first_run():
@@ -537,8 +578,10 @@ def test_a_formula_that_fails_is_told_once_with_the_number_of_runs(caplog):
     caplog.clear()
     alone = run(graph, many(1, steps=20, seed=next(
         seed for seed in range(50) if runs_of(run(graph, many(1, 1, seed=seed)), "Feed.value")[0, 0] < 1)))
-    assert alone.warnings == []
-    assert len([line for line in warnings(caplog) if line.startswith("Expression 'Loss' at t=") and "using 0.0" in line]) >= 20
+    assert [line.partition(":")[0] for line in alone.warnings] == [
+        "Expression 'Loss' could not be worked out in 20 of 20 steps, and was 0 there",
+        "Selector 'Pick', Otherwise could not be worked out in 20 of 20 steps, and was 0 there"]
+    assert warnings(caplog)[-2:] == alone.warnings
 
 
 def test_a_balance_that_does_not_close_is_told_once(caplog, monkeypatch):

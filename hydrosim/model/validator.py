@@ -18,6 +18,8 @@ from hydrosim.model.base import (
     MOST_RUNS,
     WARN_FEEDBACK_DELAY,
     WARN_MISSING_DESCRIPTION,
+    WARN_NAME,
+    WARN_NOTHING_TO_SHOW,
     WARN_UNITS_MISMATCH,
     WARN_TIMESERIES_SHORT,
     SimulationSettings,
@@ -28,7 +30,7 @@ from hydrosim.model.fields import number_text, runs_text
 
 WARN_ISOLATED_ELEMENT = "ISOLATED_ELEMENT"
 
-# What several runs can keep: 400 MB
+# What all runs together can keep: 400 MB
 MOST_VALUES = 50_000_000
 
 
@@ -53,14 +55,14 @@ class ModelValidator:
         With settings, the elements also check whether a run with them can work.
         """
         errors: list[ValidationError] = []
+        of_the_runs = [] if settings is None else self._check_runs(settings)
         errors.extend(self._check_model_not_empty())
-        errors.extend(self._check_element_parameters(settings))
+        # An element need not look at a run that is too long
+        errors.extend(self._check_element_parameters(None if of_the_runs else settings))
         errors.extend(self._check_required_ports_connected())
         errors.extend(self._check_no_circular_dependencies())
         errors.extend(self._check_formula_references())
-        if settings is not None:
-            errors.extend(self._check_runs(settings))
-        return errors
+        return errors + of_the_runs
 
     def validate_element(self, element_id: str) -> list[ValidationError]:
         """Validate a single element's own parameters. Used by GUI for live feedback."""
@@ -77,6 +79,8 @@ class ModelValidator:
         warnings.extend(self._warn_feedback_delay())
         warnings.extend(self._warn_units_mismatch())
         warnings.extend(self._warn_timeseries_too_short(settings))
+        warnings.extend(self._warn_nothing_to_show())
+        warnings.extend(self._warn_names())
         warnings.extend(self._warn_missing_descriptions())
         return warnings
 
@@ -117,20 +121,22 @@ class ModelValidator:
         self, settings: SimulationSettings | None
     ) -> list[ValidationError]:
         """
-        Call validate() on every element, and check_run() on those that passed and
-        take part in the run.
+        Call validate() on every element that takes part in the run, and check_run() on
+        those that passed. What is wrong with the others is in _warn_isolated_elements().
         """
         isolated = self.get_isolated_element_ids()
         errors: list[ValidationError] = []
         for el in self.graph.elements.values():
+            if el.id in isolated:
+                continue
             found = el.validate()
-            if not found and settings is not None and el.id not in isolated:
+            if not found and settings is not None:
                 found = el.check_run(settings)
             errors.extend(found)
         return errors
 
     def _check_runs(self, settings: SimulationSettings) -> list[ValidationError]:
-        """The number of runs and the seed must be allowed, and the results of several runs not too large."""
+        """The number of runs and the seed must be allowed, and the results not too large."""
         errors = [
             ValidationError(ERR_INVALID_PARAMETER, None, f"{what} must be a whole number from {low} to {high:,}")
             for what, value, low, high in (
@@ -142,7 +148,19 @@ class ModelValidator:
 
         runs, steps = self.number_of_runs(settings), settings.n_steps
         series = len(self.graph.get_charted_outputs())
-        if runs == 1 or runs * steps * series <= MOST_VALUES:
+        charts = f"{series:,} charted output{'' if series == 1 else 's'}"
+        # Without a chart, a run still has its times
+        most_steps = MOST_VALUES // max(series, 1)
+        if steps > most_steps:      # by far, perhaps: the number itself can have 300 digits
+            return [ValidationError(
+                code=ERR_TOO_MANY_VALUES,
+                element_id=None,
+                message=(
+                    f"The run settings give too many steps. {f'With {charts} at' if series else 'At'} "
+                    f"most {most_steps:,} are possible"),
+                suggestion="Enter an earlier end time or a longer timestep",
+            )]
+        if runs * steps * series <= MOST_VALUES:
             return []
         fitting = MOST_VALUES // (steps * series)
         fewer   = f"Make at most {fitting:,} runs" if fitting > 1 else "Make a single run"
@@ -150,7 +168,7 @@ class ModelValidator:
             code=ERR_TOO_MANY_VALUES,
             element_id=None,
             message=(
-                f"{runs_text(runs, steps)} with {series:,} charted output{'' if series == 1 else 's'} "
+                f"{runs_text(runs, steps)} with {charts} "
                 f"give {runs * steps * series:,} values, and at most {MOST_VALUES:,} can be kept"),
             suggestion=f"{fewer}, or use a longer timestep or fewer outputs in charts",
         )]
@@ -252,22 +270,56 @@ class ModelValidator:
     def _warn_isolated_elements(self) -> list[ValidationWarning]:
         """
         Warn for every element that has no connections at all.
-        These elements exist on the canvas but play no role in the simulation
-        and will be silently skipped.
+        These elements exist on the canvas but play no role in the simulation.
+        What is wrong with one does not stop a run, and is named here.
         """
         isolated = self.get_isolated_element_ids()
         warnings = []
-        for eid in isolated:
-            el = self.graph.elements[eid]
+        for el in self.graph.elements.values():
+            if el.id not in isolated:
+                continue
+            message  = f"'{el.name}' is not linked and is left out."
+            problems = [error.message.removeprefix(f"'{el.name}': ") for error in el.validate()]
+            if problems:
+                message += f" It also needs attention: {'; '.join(problems)}"
             warnings.append(ValidationWarning(
-                code=WARN_ISOLATED_ELEMENT,
-                element_id=eid,
-                message=(
-                    f"'{el.name}' ({el.__class__.__name__}) has no connections "
-                    f"and will not be used in this simulation run."
-                ),
-            ))
+                code=WARN_ISOLATED_ELEMENT, element_id=el.id, message=message))
         return warnings
+
+    def _warn_nothing_to_show(self) -> list[ValidationWarning]:
+        """A run keeps only what is linked to a chart."""
+        if self.graph.get_charted_outputs():
+            return []
+        return [ValidationWarning(
+            code=WARN_NOTHING_TO_SHOW,
+            element_id=None,
+            message="No output is linked to a Time History, so there will be nothing to show.",
+        )]
+
+    def _warn_names(self) -> list[ValidationWarning]:
+        """
+        Names that two elements have, or that a formula cannot use. The window accepts none of
+        them, but a file that was made by hand or by an earlier version can have them, and runs.
+        """
+        from hydrosim.engine.parser import spelling_problem
+        same: dict[str, list[str]] = {}     # in formulas, "Rain" and "rain" are the same
+        for el in self.graph.elements.values():
+            same.setdefault(el.name.strip().lower(), []).append(el.name)
+
+        messages = []
+        for first, *others in same.values():
+            count = 1 + len(others)
+            if not first.strip():
+                messages.append(f"{'An element has' if count == 1 else f'{count} elements have'} no name. "
+                                f"Give {'it' if count == 1 else 'each'} one, so that formulas and results can name it.")
+                continue
+            if others:
+                messages.append(f"{count} elements have the name '{first}'. Give each a name of its own, "
+                                "so that formulas and results can tell them apart.")
+            problem = spelling_problem(first)
+            if problem:
+                messages.append(f"'{first}' needs another name. {problem}.")
+        return [ValidationWarning(code=WARN_NAME, element_id=None, message=message) for message in messages]
 
     def _warn_feedback_delay(self) -> list[ValidationWarning]:
         """Warn for each stock flow that a loop forces to arrive one step late."""
@@ -322,10 +374,11 @@ class ModelValidator:
             return []
 
         from hydrosim.model.elements.timeseries import TimeSeries
+        isolated = self.get_isolated_element_ids()
         warnings: list[ValidationWarning] = []
 
         for el in self.graph.elements.values():
-            if not isinstance(el, TimeSeries) or not el.data:
+            if not isinstance(el, TimeSeries) or not el.data or el.id in isolated:
                 continue
             data_end = el.data[-1][0]
             # No step begins after the end time, also if the last one ends after it. Whole

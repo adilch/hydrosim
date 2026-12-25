@@ -373,6 +373,10 @@ def _reference(node: ast.Name | ast.Attribute) -> str:
 
 # ── ExpressionParser ──────────────────────────────────────────────────────────
 
+_TOO_LARGE    = "The result is too large"
+_NOT_A_NUMBER = "The result is not a number"
+
+
 class ExpressionParser:
     """
     Safe formula evaluator using stdlib ast + eval.
@@ -423,24 +427,25 @@ class ExpressionParser:
             result = eval(self._code, _RESTRICTED_GLOBALS, local_ns)  # noqa: S307
             result = float(result)
             if not math.isfinite(result):
-                raise ExpressionEvaluationError(
-                    f"Formula produced non-finite result: {result}"
-                )
+                raise ExpressionEvaluationError(_NOT_A_NUMBER if math.isnan(result) else _TOO_LARGE)
             return result
         except ExpressionEvaluationError:
             raise
         except ZeroDivisionError:
             raise
         except OverflowError as exc:
-            raise ExpressionEvaluationError("The result is too large") from exc
+            raise ExpressionEvaluationError(_TOO_LARGE) from exc
         except NameError as exc:
             raise ExpressionEvaluationError(f"Unknown variable: {exc}") from exc
         except TypeError as exc:
-            # Only a power can give a complex number, which nothing but abs() takes
-            message = "A number below 0 can only be raised to a whole power"
-            raise ExpressionEvaluationError(message if "complex" in str(exc) else str(exc)) from exc
+            # Only a power can give a complex number, which nothing but abs() takes. And of the
+            # functions only round() has a value that must be whole
+            raise ExpressionEvaluationError(
+                "A number below 0 can only be raised to a whole power" if "complex" in str(exc)
+                else "round() takes a whole number of decimals") from exc
         except Exception as exc:
-            raise ExpressionEvaluationError(str(exc)) from exc
+            # floor(), ceil() and round() say in their own words that they got no number
+            raise ExpressionEvaluationError(_NOT_A_NUMBER if "NaN" in str(exc) else str(exc)) from exc
 
     # ── Static utilities ──────────────────────────────────────────────────────
 
