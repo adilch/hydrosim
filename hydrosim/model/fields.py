@@ -197,21 +197,25 @@ def amount_errors(
     been accepted then. The results are no numbers either.)
     """
     (name, amount), (low_name, low), (high_name, high) = first, lowest, highest
-    code     = ERR_INVALID_PARAMETER
-    problems = [f"{label} must be a number" for label, value in (lowest, highest)
-                if value is not None and not is_finite(value)]
-    if problems:
-        pass
-    elif high is not None and high <= low:
-        problems = [f"{high_name} ({number_text(high)}) must be greater than {low_name.lower()} ({number_text(low)})"]
-    elif amount < low if high is None else not low <= amount <= high:
-        if is_finite(amount):
-            code     = ERR_BOUNDS_VIOLATION
-            allowed  = f"{number_text(low)} or more" if high is None else f"from {number_text(low)} to {number_text(high)}"
-            problems = [f"{name} ({number_text(amount)}) must be {allowed}"]
-        else:
-            problems = [f"{name} must be a number"]
-    return [ValidationError(code, element.id, f"'{element.name}': {problem}") for problem in problems]
+
+    def wrong(problem: str, code: str = ERR_INVALID_PARAMETER) -> ValidationError:
+        return ValidationError(code, element.id, f"'{element.name}': {problem}")
+
+    no_numbers = [label for label, value in (lowest, highest) if value is not None and not is_finite(value)]
+    if no_numbers:
+        return [wrong(f"{label} must be a number") for label in no_numbers]
+    if high is not None and high <= low:
+        return [wrong(f"{high_name} ({number_text(high)}) must be greater than {low_name.lower()} ({number_text(low)})")]
+
+    if high is None:
+        is_outside, allowed = amount < low, f"{number_text(low)} or more"
+    else:
+        is_outside, allowed = not low <= amount <= high, f"from {number_text(low)} to {number_text(high)}"
+    if not is_outside:
+        return []
+    if not is_finite(amount):
+        return [wrong(f"{name} must be a number")]
+    return [wrong(f"{name} ({number_text(amount)}) must be {allowed}", ERR_BOUNDS_VIOLATION)]
 
 
 def is_finite(value: float) -> bool:

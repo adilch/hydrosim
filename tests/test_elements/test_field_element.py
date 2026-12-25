@@ -563,7 +563,8 @@ def test_loop_message_names_lag():
     for element in (x, y):
         editing.add(graph, element)
     x.set_formula("A")
-    ending = "Put a Lag between them to break the loop."
+    ending = ("Put a Lag between them to break the loop. If the element after the Lag has a formula, "
+              "use the Lag in the formula.")
     with pytest.raises(editing.EditError) as error:
         editing.link(graph, y.id, "value", x.id, "A")
     assert str(error.value).endswith(ending)

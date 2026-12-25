@@ -318,8 +318,10 @@ WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
 WARN_NOTHING_TO_SHOW     = "NOTHING_TO_SHOW"
 WARN_NAME                = "NAME"
 
-# What to do about a loop. Every message about one ends with it
-BREAK_A_LOOP = "Put a Lag between them to break the loop"
+# What to do about a loop. Every message about one ends with it. A Lag alone does not help if the
+# formula after it still has the name of the element before it
+BREAK_A_LOOP = ("Put a Lag between them to break the loop. If the element after the Lag has a formula, "
+                "use the Lag in the formula")
 
 
 # ── Exception hierarchy ────────────────────────────────────────────────────────

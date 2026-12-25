@@ -158,7 +158,7 @@ In GoldSim: Time Series.
 |---|---|---|---|
 | out | `value` | Units | the number that holds at the start of the step |
 
-**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end before the last step of the run begins.
+**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end too early for the run. With *Linear*, the rows have to reach the start of the last step. With *Step*, the last row holds as long as the longest distance between the last five rows: daily data are complete with the row of the last day, and monthly data with the row of the last month.
 
 **What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 

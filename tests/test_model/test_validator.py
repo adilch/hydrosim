@@ -289,8 +289,8 @@ def test_names_that_are_there_more_than_once():
 @pytest.mark.parametrize("names, message", [
     ([""], "An element has no name. Give it one, so that formulas and results can name it."),
     (["", " "], "2 elements have no name. Give each one, so that formulas and results can name it."),
-    (["max"], "'max' needs another name. Name 'max' has its own meaning in formulas and cannot be used."),
-    (["dt"], "'dt' needs another name. Name 'dt' has its own meaning in formulas and cannot be used."),
+    (["max"], "'max' has its own meaning in formulas and cannot be used. Give it another name."),
+    (["dt"], "'dt' has its own meaning in formulas and cannot be used. Give it another name."),
 ])
 def test_names_that_a_formula_cannot_use(names, message):
     assert _about_names(*names) == [message]
@@ -360,9 +360,12 @@ def test_warn_timeseries_too_short():
     (8, 11, 4, None), (7, 11, 4, "12"),         # and here on day 8
 ])
 def test_a_time_series_must_last_until_the_last_step_begins(data_end, end, dt, runs_to):
-    """No value is read later. The run need not end at the end time, if that is no whole number of steps away."""
+    """
+    Daily data, and steps of a day or more: no value is read later. The run need not end at the end
+    time, if that is no whole number of steps away.
+    """
     g = ModelGraph()
-    rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
+    rain, chart = TimeSeries(name="R", data=[[n, 5] for n in range(data_end + 1)]), TimeHistoryResult(name="Plot")
     g.add_element(rain); g.add_element(chart)
     g.add_connection(_conn(rain, "value", chart, "series_1"))
     warnings = ModelValidator(g).get_warnings(SimulationSettings(0.0, end, dt, "elapsed", None))
@@ -372,15 +375,19 @@ def test_a_time_series_must_last_until_the_last_step_begins(data_end, end, dt, r
 
 @pytest.mark.parametrize("start, end, dt, data_end, runs_to", [
     (0.2083, 3.2083, 0.25, 2.9583, None), (0.2083, 3.2083, 0.25, 2.958333, None),
-    (0.2083, 3.2083, 0.25, 2.95, "3.208333333"), (0, 3.6667, 2, 2, None), (0, 3.6667, 2, 1.99, "4"),
+    (0.2083, 3.2083, 0.25, 2.7083, "3.208333333"), (0, 3.6667, 2, 2, None), (0, 3.6667, 2, 0, "4"),
     # Typed like the start, 1/18, which exact_time() knows only on the first day
     (0.0556, 3.0556, 1, 2.0556, None), (0.0556, 3.0556, 1, 1.0556, "3.055555556"),
     # As typed, the first of these end a hair before the last step begins
     (0, 1, 0.25, 0.749999, None), (0, 3.083333, 1 / 24, 3.041666, None), (0.1111, 0.2222, 1 / 90, 0.2111, None),
+    (0, 1, 0.25, 0.499999, "1"), (0, 3.083333, 1 / 24, 3, "3.083333333"), (0.1111, 0.2222, 1 / 90, 0.2, "0.2222222222"),
 ])
-def test_a_time_series_that_ends_with_a_rounded_time(start, end, dt, data_end, runs_to):
+@pytest.mark.parametrize("interpolation", InterpolationType)
+def test_a_time_series_that_ends_with_a_rounded_time(start, end, dt, data_end, runs_to, interpolation):
+    """A row for each step, and the last one is there or not."""
     g = ModelGraph()
-    rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
+    data = [[round(data_end - n * dt, 6), 5] for n in range(6, 0, -1)] + [[data_end, 5]]
+    rain, chart = TimeSeries(name="R", data=data, interpolation=interpolation), TimeHistoryResult(name="Plot")
     g.add_element(rain); g.add_element(chart)
     g.add_connection(_conn(rain, "value", chart, "series_1"))
     warnings = ModelValidator(g).get_warnings(SimulationSettings(start, end, dt, "elapsed", None))

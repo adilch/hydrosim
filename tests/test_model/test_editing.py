@@ -1469,7 +1469,8 @@ def test_an_open_spelling_when_the_outlet_is_renamed(before, after, removed, lin
     ({"otherwise": "pick + 1"}, "'Pick': Otherwise: 'Pick' cannot use its own value"),
     ({"cases": [["Rain", "2"], ["1", "Later"]]},
      "'Pick': Cases, row 2, Then: 'Pick' cannot use 'Later', because 'Later' is itself calculated from 'Pick'. "
-     "Put a Lag between them to break the loop."),
+     "Put a Lag between them to break the loop. If the element after the Lag has a formula, "
+     "use the Lag in the formula."),
     # In another case it is linked by hand, but not in this one
     ({"cases": [["late", "Late"]]}, "'Pick': Cases, row 1, Then: 'Pick' cannot use 'Late'"),
 ])

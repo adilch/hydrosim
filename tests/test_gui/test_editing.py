@@ -864,7 +864,7 @@ def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
     assert element(window, "X").formula == "Weir.Town * 2" and sources(window, "X") == {}
     assert refused == "Model has 1 error(s)"
     assert problems == ("  • 'X': The formula uses 'Weir.Town', but 'Weir' has no output 'Town'\n"
-                        "     Use one of its outputs: 'Farm', 'remainder'")
+                        "     Use one of the outputs of 'Weir': 'Farm', 'remainder'")
     assert window._sim_thread is None
     assert_in_step(window)
 

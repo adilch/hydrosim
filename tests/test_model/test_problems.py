@@ -3,8 +3,9 @@ import copy
 import json
 import math
 import random
+import re
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -21,7 +22,7 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level, Problem, counted, problems_of
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.helpers import run_settings, words_of_a_programmer
+from tests.helpers import run_settings, series_of, words_of_a_programmer
 from tests.test_engine.test_many_runs import model
 from tests.test_model.test_examples import EXAMPLES
 from tests.test_model.test_validator import _valid_graph
@@ -104,7 +105,9 @@ def test_a_missing_link_is_said_in_plain_words():
 
 
 FINISH = 'The formula is not finished: something is missing after "("'
-BY_LAG = "Put a Lag between them to break the loop"
+BY_LAG = ("Put a Lag between them to break the loop. If the element after the Lag has a formula, "
+          "use the Lag in the formula")
+DMA    = "Did you mean 'Dam'? If not, add an element with the name 'Dma'"
 
 
 @pytest.mark.parametrize("element, text", [
@@ -152,8 +155,8 @@ def test_a_chart_with_its_axis_upside_down():
 
 
 @pytest.mark.parametrize("formula, text, advice", [
-    ("Dma * 2", "The formula uses 'Dma', but no element has that name", "Did you mean 'Dam'?"),
-    ("Dma + dma + Dma.storage", "The formula uses 'Dma', but no element has that name", "Did you mean 'Dam'?"),
+    ("Dma * 2", "The formula uses 'Dma', but no element has that name", DMA),
+    ("Dma + dma + Dma.storage", "The formula uses 'Dma', but no element has that name", DMA),
     ("Evaporation", "The formula uses 'Evaporation', but no element has that name",
      "Correct the name, or add an element with this name"),
     # It never proposes the element itself, a chart, or a name that no formula can use
@@ -162,8 +165,8 @@ def test_a_chart_with_its_axis_upside_down():
     ("Chart_1", "The formula uses 'Chart_1', but no element has that name",
      "Correct the name, or add an element with this name"),
     ("Dam.spill", "The formula uses 'Dam.spill', but 'Dam' has no output 'spill'",
-     "Use one of its outputs: 'storage', 'overflow', 'deficit'"),
-    ("Chart_0", "The formula uses 'Chart_0', but 'Chart_0' has no output", "Use an element that has one"),
+     "Use one of the outputs of 'Dam': 'storage', 'overflow', 'deficit'"),
+    ("Chart_0", "The formula uses 'Chart_0', but 'Chart_0' has no output", "Use an element that has an output"),
     ("Losses + 1", "The formula uses 'Losses' itself",
      "For its value in the step before, link it to a Lag and use the Lag in the formula"),
     ("losses.value + LOSSES", "The formula uses 'Losses' itself",
@@ -175,6 +178,14 @@ def test_a_name_in_a_formula_that_cannot_be_used(formula, text, advice):
     graph.add_element(Constant("Los se", 1.0))
     graph.get_element_by_name("Losses").set_formula(formula)
     assert found(graph) == [(f"'Losses': {text}", advice, "Losses")]
+
+
+def test_a_name_that_is_gone_is_not_only_a_misspelt_one():
+    """The user deleted Inflow. To use Outflow in its place would make a wrong model."""
+    graph = charted(Expression("Losses", "Inflow * 2"), Constant("Inflow", 1.0), Constant("Outflow", 1.0))
+    editing.delete(graph, [graph.get_element_by_name("Inflow").id])
+    assert found(graph) == [("'Losses': The formula uses 'Inflow', but no element has that name",
+                             "Did you mean 'Outflow'? If not, add an element with the name 'Inflow'", "Losses")]
 
 
 def test_a_formula_that_only_lacks_the_link():
@@ -202,7 +213,7 @@ def test_an_element_that_only_lacks_the_link_of_a_formula_is_told_once():
 def test_a_selector_has_several_formulas():
     graph = charted(Selector("Pick", cases=[["Dma > 1", "Dma"], ["Dam > 1", "2"]], otherwise="dma"), WaterStore("Dam"))
     assert found(graph) == [
-        ("'Pick': A formula uses 'Dma', but no element has that name", "Did you mean 'Dam'?", "Pick")]
+        ("'Pick': A formula uses 'Dma', but no element has that name", DMA, "Pick")]
 
 
 @pytest.mark.parametrize("formula", ["Foo(3)", "Foo (3) + 1", "Dam(3)", "2 * Dam (1, 2)"])
@@ -225,7 +236,7 @@ def test_an_unknown_name_with_a_link_is_still_refused():
     graph = charted(Expression("Losses", "Dma * 2"), Constant("Dam", 1.0))
     editing.link(graph, graph.get_element_by_name("Dam").id, "value", graph.get_element_by_name("Losses").id, "Dma")
     assert found(graph) == [
-        ("'Losses': The formula uses 'Dma', but no element has that name", "Did you mean 'Dam'?", "Losses")]
+        ("'Losses': The formula uses 'Dma', but no element has that name", DMA, "Losses")]
 
 
 @pytest.mark.parametrize("name", ["Dam.spill", "Dam"])
@@ -334,8 +345,41 @@ def test_the_shortest_loop_is_told_whatever_the_order_of_the_links():
 def test_a_long_loop_is_shortened():
     graph = ring(*(f"F{i}" for i in range(300)))
     assert found(graph) == [(
-        "'F0' → 'F1' → 'F2' → 'F3' → … → 'F298' → 'F299' → 'F0' is a loop of 300 elements, "
+        "'F0' → 'F1' → 'F2' → … → 'F299' → 'F0' is a loop of 300 elements, "
         "so none of them can be calculated first", BY_LAG, "F0")]
+
+
+@pytest.mark.parametrize("names, loop", [
+    ("ABCDE", "'A' → 'B' → 'C' → 'D' → 'E' → 'A' is a loop"),
+    ("ABCDEF", "'A' → 'B' → 'C' → … → 'F' → 'A' is a loop of 6 elements"),
+])
+def test_a_loop_is_shown_with_at_most_5_elements(names, loop):
+    assert texts(ring(*names)) == [f"{loop}, so none of them can be calculated first"]
+
+
+def test_the_lag_of_the_advice_breaks_the_loop():
+    """Only if the formula uses it. The names of the Lag and of what it delays are both in the model."""
+    graph = charted(Expression("X", "Y + 1"), Expression("Y", "1"))
+    ids = {element.name: element.id for element in graph.elements.values()}
+    graph.get_element_by_name("Y").set_formula("X * 2")
+    (loop,) = found(graph)
+    assert loop == ("'X' → 'Y' → 'X' is a loop, so none of them can be calculated first", BY_LAG, "X")
+    late = Lag("Late")
+    editing.add(graph, late)
+    editing.link(graph, ids["X"], "value", late.id, "input")
+    assert found(graph) == [loop]
+    editing.set_formula(graph, ids["Y"], "Late * 2")
+    assert counted(problems_of(graph, run_settings(5))) == 0
+
+
+def test_the_lag_of_the_advice_also_breaks_a_loop_without_formulas():
+    graph = model(Sum("S"), Splitter("Weir", outlets=[["Town", 1.0]]), charts=["S.total"])
+    link_by_hand(graph, "S", "Weir", "inflow")
+    link_by_hand(graph, "Weir", "S", "in_1", "Town")
+    assert found(graph) == [("'S' → 'Weir' → 'S' is a loop, so none of them can be calculated first", BY_LAG, "S")]
+    graph = model(Sum("S"), Splitter("Weir", outlets=[["Town", 1.0]]), Lag("Late"), charts=["S.total"],
+                  links=["S.total > Late.input", "Late.value > Weir.inflow", "Weir.Town > S.in_1"])
+    assert counted(problems_of(graph, run_settings(5))) == 0
 
 
 def test_a_level_or_a_lag_makes_no_loop():
@@ -362,34 +406,131 @@ def test_units_that_do_not_match(output, target, text):
     assert found(graph, level=WARNING) == [(text, "Check the numbers and the units, as nothing is converted", "Dam")]
 
 
-@pytest.mark.parametrize("data_end, settings, text, advice", [
-    (300, run_settings(365), "The data of 'Rain' end on day 300, and the run goes on to day 365 with the last value",
-     "Add rows up to day 364, or enter an earlier end time in Run > Settings"),
-    (363, run_settings(365), "The data of 'Rain' end on day 363, and the run goes on to day 365 with the last value",
-     "Add rows up to day 364, or enter an earlier end time in Run > Settings"),
-    (364, run_settings(365), None, None),           # the last step begins with the last row
-    (400, run_settings(365), None, None),
-    (356, SimulationSettings(0, 365, 7, "elapsed", None),
-     "The data of 'Rain' end on day 356, and the run goes on to day 364 with the last value",
-     "Add rows up to day 357, or enter an earlier end time in Run > Settings"),
-    (1.142857, SimulationSettings(0, 9 / 7, 1 / 7, "elapsed", None), None, None),       # with six decimals, as exported
+def every(distance, last, first=0.0, decimals=6):
+    """Rows at these distances, with times as they are typed or exported. The last one is at `last`."""
+    count = round((last - first) / distance)
+    return [[round(last - n * distance, decimals), n % 3] for n in range(count, -1, -1)]
+
+
+def too_short(rows, settings, interpolation=InterpolationType.STEP):
+    """(the day that the data end on, the day that the run goes on to, the day up to which rows are needed) or None."""
+    warnings = found(charted(TimeSeries("Rain", data=rows, interpolation=interpolation)), settings, WARNING)
+    if not warnings:
+        return None
+    ((text, advice, name),) = warnings
+    said = re.fullmatch("The data of 'Rain' end on day (.+), and the run goes on to day (.+) with the last value", text)
+    needed = re.fullmatch("Add rows up to day (.+), or enter an earlier end time in Run > Settings", advice)
+    assert name == "Rain"
+    return (*said.groups(), needed[1])
+
+
+@pytest.mark.parametrize("data_end, settings, expected", [
+    (300, run_settings(365), ("300", "365", "364")),
+    (363, run_settings(365), ("363", "365", "364")),
+    (364, run_settings(365), None),             # the last step begins with the last row
+    (400, run_settings(365), None),
+    (356, SimulationSettings(0, 365, 7, "elapsed", None), ("356", "364", "357")),
+    (357, SimulationSettings(0, 365, 7, "elapsed", None), None),
 ])
 @pytest.mark.parametrize("interpolation", InterpolationType)
-def test_a_time_series_that_is_too_short(data_end, settings, text, advice, interpolation):
-    graph = charted(TimeSeries("Rain", data=[[0, 1], [data_end, 2]], interpolation=interpolation))
-    assert found(graph, settings, WARNING) == ([] if text is None else [(text, advice, "Rain")])
+def test_daily_data_that_are_too_short(data_end, settings, expected, interpolation):
+    assert too_short(every(1, data_end), settings, interpolation) == expected
+
+
+@pytest.mark.parametrize("dt", [1 / 4, 1 / 24, 1 / 96, 1 / 1440])
+def test_with_step_the_last_row_holds_for_its_whole_day(dt):
+    """And so daily data are complete with the last day, however short the steps are."""
+    settings = SimulationSettings(0, 365, dt, "elapsed", None)
+    assert too_short(every(1, 364), settings) is None
+    assert too_short(every(1, 363), settings) == ("363", "365", "364")
+    assert too_short(every(1, 300), settings) == ("300", "365", "364")
+
+
+@pytest.mark.parametrize("decimals", [4, 6, 12])
+@pytest.mark.parametrize("dt", [1 / 24, 1 / 96])
+def test_hourly_data(decimals, dt):
+    """Rounded times add up to the same limit."""
+    settings = SimulationSettings(0, 40, dt, "elapsed", None)
+    hour = 1 / 24
+    assert too_short(every(hour, 40 - hour, decimals=decimals), settings) is None
+    lacks_one = too_short(every(hour, 40 - 2 * hour, decimals=decimals), settings)
+    assert lacks_one[1:] == ("40", "39.95833333")
+    # The last row that is needed is not found by adding up a month of rounded hours
+    lacks_720 = too_short(every(hour, 10 - hour, decimals=decimals), settings)
+    assert lacks_720[1:] == ("40", "39.95833333")
+
+
+def dates(months):
+    """The first days of every so many months from 2015 to 2030, and the day after them."""
+    return [date(2015 + n // 12, n % 12 + 1, 1) for n in range(0, 16 * 12, months)] + [date(2031, 1, 1)]
+
+
+@pytest.mark.parametrize("months", [1, 3, 12])
+def test_months_quarters_and_years_are_not_equally_long(months):
+    """The run ends with the last month. Whichever that is, its row is enough, and without it the data are too short."""
+    days, cases = [(day - date(2015, 1, 1)).days for day in dates(months)], 0
+    for count in range(5, len(days)):
+        rows, end = [[day, 1.0] for day in days[:count]], days[count]
+        assert too_short(rows, run_settings(end)) is None, count
+        ends_on, _, needed = too_short(rows[:-1], run_settings(end))
+        assert (ends_on, needed) == (str(rows[-2][0]), str(end - 1))
+        cases += 1
+    assert cases == {1: 188, 3: 60, 12: 12}[months]
+
+
+def test_the_rows_that_are_needed_are_enough():
+    """Whoever adds rows up to the day of the advice does not read it again."""
+    days = [(day - date(2015, 1, 1)).days for day in dates(1)]
+    for end in range(400, 1400, 7):
+        *_, needed = too_short([[day, 1.0] for day in days[:12]], run_settings(end))
+        assert too_short([[day, 1.0] for day in days if day <= float(needed)], run_settings(end)) is None
+
+
+def test_the_longest_of_the_last_distances_counts():
+    """The last five rows, and so four distances. A hole in the data long ago tells nothing."""
+    assert too_short([[0, 1], [3, 1], [4, 1], [5, 1], [6, 1]], run_settings(9)) is None
+    assert too_short([[0, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1]], run_settings(10)) == ("7", "10", "9")
+    assert too_short([[0, 1], [10, 1]], run_settings(20)) is None
+    assert too_short([[0, 1], [10, 1]], run_settings(21)) == ("10", "21", "20")
+
+
+def test_linear_and_a_single_row_have_no_time_after_the_last_row():
+    """A line needs a row at its end, and one row has no distance."""
+    quarters = SimulationSettings(0, 365, 1 / 4, "elapsed", None)
+    assert too_short(every(1, 364), quarters, InterpolationType.LINEAR) == ("364", "365", "364.75")
+    assert too_short(every(1, 365), quarters, InterpolationType.LINEAR) is None
+    for interpolation in InterpolationType:
+        assert too_short([[5, 1]], run_settings(10), interpolation) == ("5", "10", "9")
+        assert too_short([[5, 1]], run_settings(6), interpolation) is None
+
+
+@pytest.mark.parametrize("interpolation", InterpolationType)
+def test_times_with_six_decimals_and_rows_of_a_few_seconds(interpolation):
+    assert too_short(every(1 / 7, 8 / 7), SimulationSettings(0, 9 / 7, 1 / 7, "elapsed", None), interpolation) is None
+    seconds = 5 / 86400     # shorter than what rounded times are allowed
+    settings = SimulationSettings(0, 100 * seconds, seconds, "elapsed", None)
+    assert too_short(every(seconds, 99 * seconds, decimals=12), settings, interpolation) is None
+    assert too_short(every(seconds, 98 * seconds, decimals=12), settings, interpolation) == (
+        "0.005671296296", "0.005787037037", "0.005729166667")
+    # So close together that they are the same time in a run
+    assert too_short([[0.5, 1], [0.5000001, 2]], run_settings(4), interpolation) == ("0.5000001", "4", "3")
 
 
 def test_a_time_series_with_wrong_rows_is_not_too_short_as_well():
-    graph = charted(TimeSeries("Rain", data=[[0, 1], [400, 2], [30, 4]]))
+    graph = charted(TimeSeries("Rain", data=[[0, 1], [40, 2], [30, 4]]))
     assert texts(graph, run_settings(365), WARNING) == ["'Rain': Time values must be strictly increasing (row 3)"]
+    graph = charted(TimeSeries("Rain", data=[[0, 1], [10 ** 400, 2], [30, 4]]))
+    assert texts(graph, run_settings(365), WARNING) == ["'Rain': Row 2 must have a number for its time and for its value"]
+
+
+LATE = "Put a Lag there if the delay is right, or use a shorter timestep to make it smaller"
 
 
 def test_a_flow_that_a_loop_delays():
     """Told once for each element that receives it."""
     graph = model(WaterStore("A"), WaterStore("B"), links=["A.overflow > B.inflow", "B.overflow > A.inflow"],
                   charts=["A.storage"])
-    advice = "Use a shorter timestep if this delay matters"
+    advice = LATE
     assert found(graph, level=WARNING) == [
         ("'B.overflow' → 'A' is part of a loop, so it arrives one timestep late", advice, "A"),
         ("'A.overflow' → 'B' is part of a loop, so it arrives one timestep late", advice, "B")]
@@ -397,6 +538,28 @@ def test_a_flow_that_a_loop_delays():
                   charts=["P.storage"])
     assert found(graph, level=WARNING) == [
         ("'P.overflow' → 'S' is part of a loop, so it arrives one timestep late", advice, "S")]
+
+
+@pytest.mark.parametrize("dt", [1.0, 0.25])
+def test_a_lag_says_that_the_delay_is_right(dt):
+    """It takes the warning away, and nothing else changes: the Lag gives what came late before."""
+    def returning(*between, use, links):
+        """Half of what a store spills comes back to it."""
+        return model(Constant("Rain", 4.0), Pool("Dam", initial=9, upper=10), *between, Expression("Recycle", f"{use} * 0.5"),
+                     links=["Rain.value > Dam.inflow_1", "Recycle.value > Dam.inflow_2", *links],
+                     charts=["Dam.storage", "Dam.overflow", "Recycle.value"])
+
+    settings = run_settings(20, dt)
+    without  = returning(use="Dam.overflow", links=[])
+    assert found(without, settings, WARNING) == [
+        ("'Dam.overflow' → 'Recycle' is part of a loop, so it arrives one timestep late", LATE, "Recycle")]
+    with_lag = returning(Lag("Late", days=dt), use="Late", links=["Dam.overflow > Late.input"])
+    assert counted(problems_of(with_lag, settings)) == 0
+
+    before, after = (SimulationRunner(graph, settings).run() for graph in (without, with_lag))
+    for name, port in (("Dam", "storage"), ("Dam", "overflow"), ("Recycle", "value")):
+        values = series_of(before, name, port)
+        assert values.tobytes() == series_of(after, name, port).tobytes() and values.any()
 
 
 APART = "so that formulas and results can tell them apart"
@@ -407,10 +570,10 @@ APART = "so that formulas and results can tell them apart"
     (["Snow", "snow", "SNOW"], [("3 elements have the name 'Snow'", f"Give each a name of its own, {APART}", 1)]),
     (["Snow", ""], [("An element has no name", "Give it one, so that formulas and results can name it", 1)]),
     (["", "Snow", " "], [("2 elements have no name", "Give each one, so that formulas and results can name it", 0)]),
-    (["Snow", "max"], [("'max' needs another name",
-                        "Name 'max' has its own meaning in formulas and cannot be used", 1)]),
-    (["my dam", "Snow"], [("'my dam' needs another name", "Name must start with a letter/underscore and contain "
-                           "only letters, digits, underscores", 0)]),
+    (["Snow", "max"], [("'max' has its own meaning in formulas and cannot be used", "Give it another name", 1)]),
+    (["my dam", "Snow"], [("'my dam': Name must start with a letter/underscore and contain only letters, digits, "
+                           "underscores", "Give it another name", 0)]),
+    (["__a"], [("'__a': Name must not start with two underscores", "Give it another name", 0)]),
 ])
 def test_names(names, expected):
     """The second of two elements with the same name can be shown, and so it is the one to change."""
@@ -442,19 +605,28 @@ def test_notes():
     assert counted(problems_of(graph, run_settings(10))) == 0
 
 
-@pytest.mark.parametrize("formula, reason", [
-    ("Dma * 2", ". It also needs attention: The formula uses 'Dma', but no element has that name"),
-    ("Dam.spill", ". It also needs attention: The formula uses 'Dam.spill', but 'Dam' has no output 'spill'"),
-    ("X + 1", ". It also needs attention: The formula uses 'X' itself"),
-    ("Dam * 2", ""), ("Y", ""),         # they lack a link, and nothing else
+@pytest.mark.parametrize("formula, reason, advice", [
+    ("Dma * 2", "The formula uses 'Dma', but no element has that name", f"{DMA}. "),
+    ("Dam.spill", "The formula uses 'Dam.spill', but 'Dam' has no output 'spill'",
+     "Use one of the outputs of 'Dam': 'storage', 'overflow', 'deficit'. "),
+    ("X + 1", "The formula uses 'X' itself",
+     "For its value in the step before, link it to a Lag and use the Lag in the formula. "),
+    ("Dma + Damm", "The formula uses 'Dma', but no element has that name; "
+     "The formula uses 'Damm', but no element has that name",
+     f"{DMA}. Did you mean 'Dam'? If not, add an element with the name 'Damm'. "),
+    ("2 * (", FINISH, ""),
+    ("Dam * 2", "", ""), ("Y", "", ""),         # they lack a link, and nothing else
 ])
-def test_what_is_wrong_with_a_formula_that_is_not_linked(formula, reason):
+def test_what_is_wrong_with_a_formula_that_is_not_linked(formula, reason, advice):
+    """With the advice for it, as if the element was linked."""
     graph = charted(WaterStore("Dam"))
     graph.add_element(Expression("X", formula))
     graph.add_element(Expression("Y", "X"))
     problems = [p for p in problems_of(graph, run_settings(10)) if "description" not in p.text]
-    assert [(p.level, p.text) for p in problems] == [
-        (NOTE, f"'X' is not linked and is left out{reason}"), (NOTE, "'Y' is not linked and is left out")]
+    assert [(p.level, p.text, p.advice) for p in problems] == [
+        (NOTE, "'X' is not linked and is left out" + (f". It also needs attention: {reason}" if reason else ""),
+         f"{advice}Link {chr(39) + 'X' + chr(39) if advice else 'it'}, or delete it if it is not needed"),
+        (NOTE, "'Y' is not linked and is left out", "Link it, or delete it if it is not needed")]
 
 
 # ── All together ──────────────────────────────────────────────────────────────

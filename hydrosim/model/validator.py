@@ -27,19 +27,23 @@ from hydrosim.model.base import (
     WARN_UNITS_MISMATCH,
     WARN_TIMESERIES_SHORT,
     ElementBase,
+    InterpolationType,
     SimulationSettings,
     ValidationError,
     ValidationWarning,
 )
-from hydrosim.model.fields import is_finite, number_text, runs_text
+from hydrosim.model.fields import is_finite, number_text, runs_text, sentences
 
 WARN_ISOLATED_ELEMENT = "ISOLATED_ELEMENT"
 
 # What all runs together can keep: 400 MB
 MOST_VALUES = 50_000_000
 
-# A longer loop is shown without its middle
-_MOST_SHOWN = 8
+# A loop of more elements is shown without its middle
+_MOST_SHOWN = 5
+
+# Times that were typed with four decimals add up to so many days too much at the most
+_ROUNDED = 1e-4
 
 
 @dataclass(frozen=True)
@@ -297,14 +301,16 @@ class ModelValidator:
                 unknown.add(element_name.lower())
                 code, problem = ERR_UNKNOWN_REFERENCE, f"'{element_name}', but no element has that name"
                 similar = self._similar_name(element_name, name.user)
-                advice  = f"Did you mean '{similar}'?" if similar else "Correct the name, or add an element with this name"
+                # A name can be similar by chance, if the element that was meant is deleted
+                advice  = (f"Did you mean '{similar}'? If not, add an element with the name '{element_name}'" if similar
+                           else "Correct the name, or add an element with this name")
             elif name.output is None and not name.is_linked:
                 code, outputs = ERR_MISSING_REQUIRED_INPUT, name.means.output_ports
                 problem = f"'{name.reference}', but '{name.means.name}' has no output"
                 if output:
                     problem += f" '{output}'"
-                advice = (f"Use one of its outputs: {_quoted(outputs)}" if outputs
-                          else "Use an element that has one")
+                advice = (f"Use one of the outputs of '{name.means.name}': {_quoted(outputs)}" if outputs
+                          else "Use an element that has an output")
             else:
                 continue
             errors.append(ValidationError(
@@ -328,7 +334,7 @@ class ModelValidator:
             shown = [f"'{el.name}'" for el in (first, *others, first)]
             many  = f" of {len(loop):,} elements" if len(loop) > _MOST_SHOWN else ""
             if many:
-                shown[4:-3] = ["…"]
+                shown[3:-2] = ["…"]
             message    = f"{' → '.join(shown)} is a loop{many}, so none of them can be calculated first"
             suggestion = BREAK_A_LOOP
         return ValidationError(ERR_CIRCULAR_DEPENDENCY, first.id, message, suggestion)
@@ -354,14 +360,16 @@ class ModelValidator:
             errors    = el.validate() + self._wrong_names(its_names)
             if any(name.lacks_a_link and name.means is el for name in its_names):
                 errors.append(self._loop_error([el.id]))
+            if not errors and el.id in needed:
+                continue
             message = f"'{el.name}' is not linked and is left out"
             if errors:
                 problems = (error.message.removeprefix(f"'{el.name}': ") for error in errors)
                 message += f". It also needs attention: {'; '.join(problems)}"
-            elif el.id in needed:
-                continue
+            advice = [error.suggestion for error in errors if error.suggestion]
+            link   = f"Link {_quoted([el.name]) if advice else 'it'}, or delete it if it is not needed"
             warnings.append(ValidationWarning(
-                WARN_ISOLATED_ELEMENT, el.id, message, "Link it, or delete it if it is not needed"))
+                WARN_ISOLATED_ELEMENT, el.id, message, sentences(*advice, link).removesuffix(".")))
         return warnings
 
     def _warn_nothing_to_show(self) -> list[ValidationWarning]:
@@ -399,11 +407,16 @@ class ModelValidator:
                     "Give each a name of its own, so that formulas and results can tell them apart"))
             problem = spelling_problem(first.name)
             if problem:
-                warnings.append(ValidationWarning(WARN_NAME, first.id, f"'{first.name}' needs another name", problem))
+                its_own = f"Name '{first.name}' "
+                message = problem.removeprefix("Name ") if problem.startswith(its_own) else f"'{first.name}': {problem}"
+                warnings.append(ValidationWarning(WARN_NAME, first.id, message, "Give it another name"))
         return warnings
 
     def _warn_feedback_delay(self) -> list[ValidationWarning]:
-        """Warn for each stock flow that a loop forces to arrive one step late."""
+        """
+        Warn for each stock flow that a loop forces to arrive one step late. With a Lag in the same
+        place the results are the same, but the user has said that it is right.
+        """
         # Two links from the same output to the same element are told once
         flows = dict.fromkeys((conn.from_element_id, conn.from_port_name, conn.to_element_id)
                               for conn in self.graph.get_feedback_connections())
@@ -415,7 +428,7 @@ class ModelValidator:
                     f"'{self.graph.get_element(from_id).name}.{output}' → '{self.graph.get_element(to_id).name}' is "
                     f"part of a loop, so it arrives one timestep late"
                 ),
-                suggestion="Use a shorter timestep if this delay matters",
+                suggestion="Put a Lag there if the delay is right, or use a shorter timestep to make it smaller",
             )
             for from_id, output, to_id in flows
         ]
@@ -453,8 +466,9 @@ class ModelValidator:
         self, settings: "SimulationSettings | None"
     ) -> list[ValidationWarning]:
         """
-        Warn if the data of a TimeSeries end before the last step begins. That is when a value is
-        read for the last time.
+        Warn if the data of a TimeSeries end too early for the last step. When that begins, a value
+        is read for the last time. With Linear the rows have to go so far. With Step the last row
+        holds on, see _last_row_needed(), unless there is only this one.
         """
         if settings is None or settings.n_steps < 1:
             return []
@@ -468,18 +482,25 @@ class ModelValidator:
             if not isinstance(el, TimeSeries) or not el.data or el.id in isolated:
                 continue
             data_end = el.data[-1][0]
-            is_short = is_finite(data_end) and settings.exact_point(data_end) < last_step - POINT_TOLERANCE
-            if is_short and not el.validate():      # rows in a wrong order are told already
-                warnings.append(ValidationWarning(
-                    code=WARN_TIMESERIES_SHORT,
-                    element_id=el.id,
-                    message=(
-                        f"The data of '{el.name}' end on day {number_text(data_end)}, and the run goes on "
-                        f"to day {number_text(settings.runs_to)} with the last value"
-                    ),
-                    suggestion=(f"Add rows up to day {number_text(last_step)}, or enter an earlier end time "
-                                "in Run > Settings"),
-                ))
+            if not is_finite(data_end) or settings.exact_point(data_end) >= last_step - POINT_TOLERANCE:
+                continue
+            if el.validate():       # rows in a wrong order are told already
+                continue
+            needed: float | None = last_step
+            if el.interpolation == InterpolationType.STEP and len(el.data) > 1:
+                needed = _last_row_needed([settings.exact_point(row[0]) for row in el.data[-5:]], last_step)
+            if needed is None:
+                continue
+            warnings.append(ValidationWarning(
+                code=WARN_TIMESERIES_SHORT,
+                element_id=el.id,
+                message=(
+                    f"The data of '{el.name}' end on day {number_text(data_end)}, and the run goes on "
+                    f"to day {number_text(settings.runs_to)} with the last value"
+                ),
+                suggestion=(f"Add rows up to day {number_text(needed)}, or enter an earlier end time "
+                            "in Run > Settings"),
+            ))
         return warnings
 
     def _warn_missing_descriptions(self) -> list[ValidationWarning]:
@@ -494,6 +515,26 @@ class ModelValidator:
                     suggestion="Write what it stands for, for others who read the model",
                 ))
         return warnings
+
+
+# ── Time series ───────────────────────────────────────────────────────────────
+
+def _last_row_needed(times: list[float], last_step: float) -> float | None:
+    """
+    The day up to which a series needs rows, if each row holds until the next one, or None if
+    its rows are enough. `times` are those of its last five rows.
+
+    The last row holds for as long as the longest distance between these. So daily data are
+    complete with the last day, and monthly data with the last month. Five rows, because months
+    and years are not equally long: of four years in a row, one is a leap year.
+    """
+    distances = [later - time for time, later in zip(times, times[1:])]
+    longest   = max(distances)
+    if last_step <= times[-1] + longest - _ROUNDED:
+        return None
+    if longest - min(distances) > 1e-9 or longest <= _ROUNDED:
+        return last_step        # nobody knows on which days the next rows would be
+    return times[-1] + (last_step - times[-1] + _ROUNDED) // longest * longest
 
 
 # ── Parts of the texts ────────────────────────────────────────────────────────

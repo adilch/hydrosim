@@ -183,7 +183,7 @@ The bottom line shows the model name, problems, the state of the run, the time s
 - Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step.
 - Grey, in the list only: an element with no links, or without a description. These are not counted and put no mark on the canvas, because every new element starts that way.
 
-The "too short" check is corrected to look at the start of the last step. With that, all three example models show "No problems".
+The "too short" check is corrected to look at the start of the last step. With *Step*, the last row also holds as long as the longest distance between the last five rows: it warns if the last step begins later than the end of the data + that distance − 0.0001 day, so that daily data with steps of an hour, or monthly data with steps of a day, are not called too short. *Linear* and a series with one row have no such time. With that, all three example models show "No problems".
 
 **After a run** the bottom line says "Finished, 365 steps" and the Charts button becomes available. Charts do not open by themselves. When results are out of date, the bottom line says "Results out of date" with a Run button next to it, replacing today's yellow banner. Old charts can still be opened, and carry the same note.
 
