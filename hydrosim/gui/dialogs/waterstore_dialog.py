@@ -71,7 +71,6 @@ class WaterStoreDialog(BaseElementDialog):
         self._name_field = None
         self._name_err   = None
         super().__init__(element, graph, parent, min_width=500)
-        self.setWindowTitle(f"WaterStore — {element.name}")
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()
@@ -203,7 +202,7 @@ class WaterStoreDialog(BaseElementDialog):
     def apply_changes(self) -> None:
         self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description     = self._desc_field.text().strip()
-        self.element.units           = self._units_field.text().strip() or "m3"
+        self.element.units           = self._units_field.text().strip() or "-"
         self.element.initial_storage = self._initial_spin.number()
         self.element.lower_bound     = self._lower_spin.number()
         self.element.upper_bound     = (

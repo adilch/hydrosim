@@ -29,6 +29,7 @@ from hydrosim.gui.styles.theme import (
 )
 from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
 from hydrosim.model.elements.field_element import FieldElement
+from hydrosim.model.elements.reservoir import Reservoir
 
 if TYPE_CHECKING:
     pass
@@ -348,9 +349,11 @@ class ElementItem(QGraphicsItem):
         painter.drawRoundedRect(track, 4, 4)
 
         # Fill
-        lo  = getattr(self.element, "lower_bound",     0.0)
-        hi  = getattr(self.element, "upper_bound",     None)
-        val = getattr(self.element, "initial_storage", 0.0)
+        store = self.element
+        if isinstance(store, Reservoir):
+            lo, hi, val = store.min_volume, store.max_volume, store.initial_volume
+        else:
+            lo, hi, val = store.lower_bound, store.upper_bound, store.initial_storage
         if hi and hi > lo:
             pct  = max(0.0, min(1.0, (val - lo) / (hi - lo)))
             fill = QRectF(bar_x, bar_top, bar_w * pct, bar_h)

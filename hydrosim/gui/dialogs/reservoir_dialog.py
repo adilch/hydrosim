@@ -95,7 +95,6 @@ class ReservoirDialog(BaseElementDialog):
         self._name_field  = None
         self._name_err    = None
         super().__init__(element, graph, parent, min_width=560)
-        self.setWindowTitle(f"Reservoir — {element.name}")
         self.resize(560, 620)
 
     def _build_body(self) -> QWidget:

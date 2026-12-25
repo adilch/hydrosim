@@ -123,6 +123,8 @@ class TimeSeries(ElementBase):
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
+        # The sum is taken in this order, from the left. A row can be exactly this far from a
+        # step, and then the last digit decides: with another order some results would change.
         self._interpolator = (lambda t: read(t + POINT_TOLERANCE + late)) if is_stepped else read
         self._prepared = True
 

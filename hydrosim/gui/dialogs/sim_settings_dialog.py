@@ -89,7 +89,7 @@ class SimulationSettingsDialog(QDialog):
 
         # Timestep
         root.addWidget(self._label("Timestep (days)"))
-        self._dt_spin = self._make_spin(self._settings.dt, 1e-6, 365, decimals=6)
+        self._dt_spin = self._make_spin(self._settings.dt, 1e-6, 365)
         root.addWidget(self._dt_spin)
 
         # Computed info
@@ -181,7 +181,8 @@ class SimulationSettingsDialog(QDialog):
         return lbl
 
     @staticmethod
-    def _make_spin(value: float, lo: float, hi: float, decimals: int = 4) -> NumberBox:
+    def _make_spin(value: float, lo: float, hi: float, decimals: int = 6) -> NumberBox:
+        # A time needs six, such as 0.010417 for a quarter hour: see the guide, "Times and dates"
         s = NumberBox(value, decimals, lo, hi)
         s.setFont(QFont(FONT_MONO, 12))
         return s

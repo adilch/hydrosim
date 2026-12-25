@@ -356,6 +356,26 @@ def test_the_same_problem_is_told_once(formula, problems):
     assert sorted(ExpressionParser.validate_syntax(formula)) == sorted(problems)
 
 
+POWER, POINT = "For a power write **, as in Rain ** 2", "Write decimals with a point, as in 0.35"
+OTHERS = "Only numbers, names, functions, + - * / ** %, comparisons, and, or, not can be used"
+
+
+@pytest.mark.parametrize("formula, problems", [
+    ("Rain^2", [POWER]), ("2 ^ (Rain ^ 2)", [POWER]), ("max(Rain ^ 2, 1)", [POWER]), ("Rain^0,5", [POWER, POINT]),
+    ("0,35*Rain", [POINT]), ("Rain * 1,5 + 2", [POINT]), ("max(2, (0,35*Rain))", [POINT]), ("0,35", [POINT]),
+    ("0,05*Rain", [POINT]), ("Rain*0,08", [POINT]), ("max(0,05*Rain, 1)", [POINT]),      # Python takes no 05
+    ("Rain, Snow", [OTHERS]), ("(Rain, 1)", [OTHERS]), ("Rain | 2", [OTHERS]), ("Rain1,2*Snow", [OTHERS]),
+])
+def test_two_common_typing_errors(formula, problems):
+    assert sorted(ExpressionParser.validate_syntax(formula)) == sorted(problems)
+
+
+@pytest.mark.parametrize("formula, value", [("max(1,2)", 2), ("min(0,35, 7)", 0), ("max(0.35,2)", 2), ("if_(1,2,3)", 2)])
+def test_a_comma_between_the_values_of_a_function(formula, value):
+    """Without a space too. What was meant with min(0,35, x) cannot be known."""
+    assert value_of(formula) == value
+
+
 @pytest.mark.parametrize("formula, name", [("round(1, 2, 3)", "round"), ("round()", "round"), ("if_(1, 2)", "if_")])
 def test_a_wrong_number_of_values_names_the_function_as_it_was_typed(formula, name):
     with pytest.raises(ExpressionEvaluationError) as caught:

@@ -18,11 +18,12 @@ from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
 from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
 from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.model import editing
-from hydrosim.model.base import SimulationSettings
+from hydrosim.model.base import InterpolationType, SimulationSettings
 from hydrosim.model.elements import (
-    Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
+    Constant, Expression, LookupTable, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
+from tests.helpers import run_graph
 from tests.test_gui.conftest import WITHOUT_A_CHANGE
 
 DIALOGS = {
@@ -206,7 +207,37 @@ def test_number_box_takes_what_the_user_enters(number_box, qtbot, number, change
     assert seen[-1] == result   # a slot of valueChanged gets the new number
 
 
+# ── Units ─────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("element", [
+    Constant("A", units="mm"), TimeSeries("A", data=[[0, 1]], units="mm"), WaterStore("A", units="ML")],
+    ids=lambda element: type(element).__name__)
+def test_cleared_units(dialog_of, element):
+    """No units, and not other ones than before."""
+    dialog = dialog_of(element)
+    dialog._units_field.clear()
+    dialog._ok_btn.click()
+    assert dialog.result() == dialog.DialogCode.Accepted and element.units == "-"
+
+
 # ── Run settings ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("table", [
+    lambda rows: TimeSeries("Table", data=rows, interpolation=InterpolationType.STEP),
+    lambda rows: LookupTable("Table", read_with="elapsed", between="previous", points=rows),
+], ids=["TimeSeries", "LookupTable"])
+def test_a_run_from_a_quarter_hour(settings_dialog, qtbot, table):
+    """The boxes for the start and the end take 0:15 as exactly as the rows are typed."""
+    dialog = settings_dialog(0.0, 365.0, 1.0, "elapsed", None)
+    for box, text in ((dialog._start_spin, "0.010417"), (dialog._end_spin, "3.010417"), (dialog._dt_spin, "0.010417")):
+        type_into(qtbot, box, text)
+    settings = dialog.get_settings()
+    assert (settings.start_time, settings.end_time, settings.n_steps) == (0.010417, 3.010417, 288)
+
+    graph, gauge = ModelGraph(), table([[round(n / 96, 6), n] for n in range(300)])
+    graph.add_element(gauge)
+    assert run_graph(graph, settings, [(gauge, "value")]) == [list(range(1, 289))]
+
 
 def test_settings_without_a_step_are_refused(settings_dialog, qtbot):
     dialog = settings_dialog(0.0, 365.0, 1.0, "elapsed", None)

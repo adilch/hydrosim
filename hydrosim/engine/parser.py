@@ -112,6 +112,9 @@ _BAD_CHARACTER = "The formula has a character that cannot be used"
 _COMMENT    = re.compile(r"#[^\r\n]*")
 _NEW_LINE   = re.compile(r"\r\n?|\n")
 _NEVER_USED = re.compile(r"[^\w\s.,()+\-*/%<>=!\\]")     # such as "$", "[" and quotes
+# In "0,35", but not in "Rain1,2". Between the values of a function it can be right
+_DECIMAL_COMMA = re.compile(r"(?<!\w)\d+,\d")
+_USE_A_POINT   = "Write decimals with a point, as in 0.35"
 # The signs after a value, and any spaces between them, up to the one of a negative number
 _SIGNS      = re.compile(r"(?<=[\w.)]) *([=<>!*/%+-](?: *[=<>!*/%])*)")
 # At the end of a formula: a sign, a word, an open bracket, or a dot as in "Dam."
@@ -131,6 +134,8 @@ def _unreadable(formula: str, error: SyntaxError) -> str:
         return _TOO_COMPLEX
     if error.lineno is None:
         return _BAD_CHARACTER
+    if "leading zeros" in error.msg and _DECIMAL_COMMA.search(formula):     # as in "0,05"
+        return _USE_A_POINT
     if isinstance(error, IndentationError) and formula[0].isspace():
         return "The formula must not begin with a space"
 
@@ -229,14 +234,18 @@ def _shown(text: str, of_end: bool = False) -> str:
 MOST_CHARACTERS = 10_000
 
 
-def _problems(tree: ast.AST) -> list[str]:
+def _problems(tree: ast.AST, formula: str) -> list[str]:
     """What in a parsed formula is not allowed, each thing once; empty = nothing."""
     problems: list[str] = []
     in_place: set[ast.AST] = set()   # the "max" in "max(…)", and the "S" in "S.overflow"
 
     # ast.walk() comes to a node before the nodes inside it
     for node in ast.walk(tree):
-        if type(node) not in SAFE_AST_NODES:
+        if isinstance(node, ast.BitXor):
+            problems.append("For a power write **, as in Rain ** 2")
+        elif isinstance(node, ast.Tuple) and _DECIMAL_COMMA.search(formula):
+            problems.append(_USE_A_POINT)
+        elif type(node) not in SAFE_AST_NODES:
             problems.append(
                 "Only numbers, names, functions, + - * / ** %, comparisons, "
                 "and, or, not can be used"
@@ -319,7 +328,7 @@ def _compile(formula: str) -> tuple[CodeType | None, list[str]]:
                       f"and {MOST_CHARACTERS} is the most"]
     try:
         tree = ast.parse(formula, mode="eval")
-        problems = _problems(tree)
+        problems = _problems(tree, formula)
         if problems:
             return None, problems
         for node in ast.walk(tree):
@@ -429,9 +438,7 @@ class ExpressionParser:
             if not math.isfinite(result):
                 raise ExpressionEvaluationError(_NOT_A_NUMBER if math.isnan(result) else _TOO_LARGE)
             return result
-        except ExpressionEvaluationError:
-            raise
-        except ZeroDivisionError:
+        except (ExpressionEvaluationError, ZeroDivisionError):
             raise
         except OverflowError as exc:
             raise ExpressionEvaluationError(_TOO_LARGE) from exc

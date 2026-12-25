@@ -10,6 +10,7 @@ from operator import itemgetter
 from hydrosim.model.base import (
     POINT_TOLERANCE,
     ElementCategory,
+    RunInfo,
     SimState,
     SimulationSettings,
     ValidationError,
@@ -87,21 +88,20 @@ class LookupTable(FieldElement):
         how = {"month": " by month", "day_of_year": " by day of year", "elapsed": " by day"}
         return f"{count} {'point' if count == 1 else 'points'}{how.get(str(self.read_with), '')}"
 
-    def initialise(self, state: SimState) -> None:
+    def prepare_run(self, run: RunInfo) -> None:
         """
         The days since the start are times. If they are read step by step, the points are at
         their exact times. A line has no jump that a rounded time could move to another step.
         """
         points, ahead = sorted(self.points, key=itemgetter(0)), 0.0
         if self.between != "line" and self.read_with == "elapsed":
-            settings = state.run.settings
-            exact  = settings.exact_points([at for at, _ in points])
+            exact  = run.settings.exact_points([at for at, _ in points])
             points = [(at, value) for at, (_, value) in zip(exact, points)]
-            ahead  = POINT_TOLERANCE + settings.typed_late
-        state.memory[self.id] = _Curve(points, self.between == "line", self._continues(), ahead)
+            ahead  = POINT_TOLERANCE + run.settings.typed_late
+        self._curve = _Curve(points, self.between == "line", self._continues(), ahead)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
-        curve = state.memory[self.id]
+        curve = self._curve
         if self.read_with == "input":
             at = connections_in["input"]
         elif self.read_with == "elapsed":

@@ -53,7 +53,6 @@ class ExpressionDialog(BaseElementDialog):
         self._formula_edit = None
         self._words = FormulaWords(graph, element)
         super().__init__(element, graph, parent, min_width=580)
-        self.setWindowTitle(f"Expression — {element.name}")
         self.resize(580, 520)
 
     def _build_body(self) -> QWidget:

@@ -18,7 +18,6 @@ class TimeHistoryDialog(BaseElementDialog):
         self._name_field = None
         self._name_err   = None
         super().__init__(element, graph, parent, min_width=480)
-        self.setWindowTitle(f"Time History Result — {element.name}")
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()

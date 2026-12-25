@@ -659,9 +659,7 @@ class MainWindow(QMainWindow):
 
         # ── Help ──────────────────────────────────────────────────────────
         help_menu = mb.addMenu("Help")
-        self._act_docs  = QAction("Documentation", self)
         self._act_about = QAction("About HydroSim", self)
-        help_menu.addAction(self._act_docs)
         help_menu.addAction(self._act_about)
 
     # ── Signal wiring ─────────────────────────────────────────────────────────

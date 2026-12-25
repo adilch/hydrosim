@@ -66,7 +66,7 @@ Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.041
 
 - **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for 1/2, 1/3 and so on up to 1/24 of the first day: 0.1429 is taken as 1/7, but 0.7143 not as 5/7.
 - **All other times need six decimals**, such as quarter hours and minutes. A time with six decimals stays as it is typed.
-- **Let a run start at a whole or half hour.** The box for the start has only four decimals. With 0.0104 for 0:15, all steps begin a little too early, and a row can come one step late, also with six decimals. Rows that are whole days after the start are right all the same, if they are typed like it: 0.0104, 1.0104, 2.0104.
+- **Type the start of a run in the same way**, with 0.010417 for 0:15. With 0.0104 all steps begin a little too early, and a row can come one step late, also with six decimals. Rows that are whole days after the start are right all the same, if they are typed like it: 0.0104, 1.0104, 2.0104.
 
 A quarter hour with four decimals can be a little too late. Then the step that begins there still gets the row before it, and no message says so. Here the value of each row is the number of its quarter hour:
 

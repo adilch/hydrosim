@@ -8,7 +8,7 @@ import pytest
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing
 from hydrosim.model.base import RunInfo, SimState, SimulationError, SimulationSettings
-from hydrosim.model.elements import Constant, LookupTable, TimeHistoryResult
+from hydrosim.model.elements import Constant, LookupTable, RandomValue, TimeHistoryResult, lookup_table
 from hydrosim.model.graph import ModelGraph
 from tests.helpers import run_element, run_graph, run_settings
 
@@ -23,6 +23,7 @@ def messages(**parameters):
 def read(table, *inputs):
     """What the table gives for these inputs, also for some that a Time Series does not hold."""
     state = SimState(0, 1, 0, {}, {}, run=RunInfo(run_settings(len(inputs)), {}))
+    table.prepare_run(state.run)
     table.initialise(state)
     values = []
     for state.step, x in enumerate(inputs):
@@ -73,13 +74,37 @@ def test_what_is_no_number_gives_none(between, outside, points):
 
 
 def test_every_run_starts_anew():
-    """What a run prepares does not stay on the element."""
-    table  = LookupTable("Curve", points=T)
-    before = copy.deepcopy(vars(table))
+    """It reads the points of now, and changes none of them."""
+    table  = LookupTable("Curve", points=copy.deepcopy(T))
+    before = table.to_dict()
     first  = read(table, 5, 25)
-    assert repr(vars(table)) == repr(before)
+    assert table.points == T and table.to_dict() == before
     table.set_parameters({"points": [[0, 1], [10, 2]]})
     assert first == [50, 150] and read(table, 5, 25) == [1.5, 2]
+
+
+def test_many_runs_prepare_the_points_once(monkeypatch):
+    """With some thousand rows this takes longer than the run."""
+    made = []
+
+    class Counted(lookup_table._Curve):
+        def __init__(self, *args):
+            made.append(self)
+            super().__init__(*args)
+
+    monkeypatch.setattr(lookup_table, "_Curve", Counted)
+    graph = ModelGraph()
+    table = LookupTable("Curve", read_with="elapsed", between="previous", points=T)
+    rain  = RandomValue("Rain", low=0, high=1, drawn="step")
+    chart = TimeHistoryResult("Chart")
+    for element in (table, rain, chart):
+        editing.add(graph, element)
+    editing.link(graph, table.id, "value", chart.id, "series_1")
+    editing.link(graph, rain.id, "value", chart.id, "series_2")
+    settings = SimulationSettings(0, 30, 1, "elapsed", None, runs=5)
+    results  = SimulationRunner(graph, settings).run()
+    assert results.get_runs(table.id, "value").tolist() == [[0] * 10 + [100] * 10 + [150] * 10] * 5
+    assert len(made) == 1
 
 
 # ── By the time ───────────────────────────────────────────────────────────────

@@ -24,7 +24,6 @@ class TimeSeriesDialog(BaseElementDialog):
         self._name_field  = None
         self._name_err    = None
         super().__init__(element, graph, parent, min_width=520)
-        self.setWindowTitle(f"TimeSeries — {element.name}")
         self.resize(520, 580)
 
     def _build_body(self) -> QWidget:

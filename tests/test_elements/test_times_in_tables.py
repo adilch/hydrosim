@@ -123,6 +123,18 @@ def test_data_every_5_seconds_with_five_decimals(table):
     assert read(table(data), 17_280, 5 / 86_400, 0.0417) == list(range(17_280))
 
 
+def test_a_row_that_is_as_far_from_a_step_as_it_looks_ahead():
+    """
+    Data every 3 seconds from 1:00 on, and a start that was typed as 0.0417, 2.9 seconds later.
+    Then the last digit of the sum of time, tolerance and start decides for many rows. In
+    another order 94 more steps would read the row after their own.
+    """
+    data  = rows(((3600 + 3 * step) / DAY for step in range(28_801)), 6)
+    given = read(time_series(data), 28_800, 3 / DAY, 0.0417, 1.0417)
+    assert {value - step for step, value in enumerate(given)} == {0, 1}
+    assert sum(value != step for step, value in enumerate(given)) == 3693
+
+
 def test_a_row_is_moved_by_half_of_its_last_decimal_at_the_most():
     settings = SimulationSettings(0, 1, 1 / 24, "elapsed", None)
     assert settings.exact_points([0.04169, 0.05885, 0.14286]) == [0.04169, 0.05885, 1 / 7]

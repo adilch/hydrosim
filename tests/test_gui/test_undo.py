@@ -407,6 +407,7 @@ def test_random_edits_never_end_the_app():
 def test_the_edit_menu(window, qtbot):
     menus = [action.menu() for action in window.menuBar().actions()]
     assert [menu.title() for menu in menus][:3] == ["File", "Edit", "Simulation"]
+    assert [action.text() for action in menus[-1].actions()] == ["About HydroSim"]
     entries = [action for action in menus[1].actions() if not action.isSeparator()]
     assert entries == [window._act_undo, window._act_redo, window._act_delete]
     assert [entry.text() for entry in entries] == ["Undo", "Redo", "Delete\tDel"]
@@ -882,7 +883,7 @@ def test_chart_added_after_the_run(window, qtbot):
     titles = []
     in_dialog(lambda: double_click(window, qtbot, "Result_1"),
               lambda dialog: titles.append(dialog.windowTitle()))
-    assert titles == ["Time History Result — Result_1"]
+    assert titles == ["Time History — Result_1"]
     assert not item(window, "Result_1")._has_results
 
     double_click(window, qtbot, "SoilMoisture_Plot")

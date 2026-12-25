@@ -28,7 +28,7 @@ from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings, ValidationError
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Constant, Expression, Lag, LookupTable, Pool, Reservoir, Routing, RunningTotal,
-    Splitter, Sum, TimeHistoryResult,
+    Splitter, Sum, TimeHistoryResult, WaterStore,
 )
 from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
@@ -236,6 +236,23 @@ def picture_of_card(window, name):
     window._scene.render(painter, QRectF(image.rect()), item(window, name).sceneBoundingRect())
     painter.end()
     return image
+
+
+@pytest.mark.parametrize("make", [
+    lambda name, low, high, now: WaterStore(name, now, low, high),
+    lambda name, low, high, now: Reservoir(name, now, low, high)], ids=["WaterStore", "Reservoir"])
+def test_the_bar_on_the_card_of_a_store(window, make):
+    """How full it is at the start, between its lowest and its highest amount."""
+    def picture(*amounts):
+        editing.delete(window._graph, [e for e in list(window._graph.elements)], [])
+        editing.add(window._graph, make("Dam", *amounts))
+        window._after_edit()
+        return picture_of_card(window, "Dam")
+
+    empty, half, full = picture(0, 100, 0), picture(0, 100, 50), picture(0, 100, 100)
+    assert empty != half != full != empty
+    assert picture(50, 150, 100) == half and picture(50, 150, 50) == empty
+    assert picture(0, None, 50) == empty        # how full it is cannot be said
 
 
 def test_canvas_shows_the_summary(window):
@@ -1353,6 +1370,12 @@ def test_columns_of_other_kinds(qtbot):
     set_cell(rules, 1, 0, "t")
     set_cell(rules, 1, 3, "")
     assert form.values()["rules"][1] == ["t", "above", True, None] and form.problem() == ""
+
+
+@EVERY_ENTRY
+def test_the_title_names_the_element_as_the_list_does(dialog_of, entry):
+    dialog = dialog_of(ELEMENT_TYPES[entry.type_name]("Elm"), kind=entry.dialog)
+    assert dialog.windowTitle() == f"{entry.label} — Elm"
 
 
 # ── Room ──────────────────────────────────────────────────────────────────────
