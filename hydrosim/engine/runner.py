@@ -195,6 +195,7 @@ class SimulationRunner:
                 el.id: el.name for el in self.graph.elements.values()
             },
             runs=runs,
+            dt=self.settings.dt,
         )
 
     def _open_balances(self, execution_order: list, state: SimState) -> dict[str, "WaterBalance"]:  # type: ignore

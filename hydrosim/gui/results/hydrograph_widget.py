@@ -4,10 +4,11 @@ Results Dashboard — GoldSim-style result viewer using Matplotlib.
 Architecture:
   ResultsDashboard   QMainWindow — single window, always-on-top of canvas
     QTabWidget       one tab per TimeHistoryResult element
-      ResultTab      series manager (left) | chart + table (right)
+      ResultTab      series manager (left) | chart, table or statistics (right)
         SeriesManagerPanel   checkbox / axis / colour per series
         PlotCanvas           Matplotlib FigureCanvas + MATLAB-style toolbar
         DataTableWidget      scrollable table, rows = visible time range (Option A)
+        StatisticsWidget     one row per series, also of the visible time range
 """
 from __future__ import annotations
 
@@ -19,27 +20,32 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg,
     NavigationToolbar2QT,
 )
 
 from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor, QFont, QValidator
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
+    QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
     QTabWidget, QTableView,
     QVBoxLayout, QWidget,
 )
 
+from hydrosim.engine.statistics import summarise
+from hydrosim.gui.results.range_band import RangeBand
+from hydrosim.gui.results.statistics_view import SeriesStatistics, Statistics, StatisticsWidget
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, FONT_MONO, FONT_UI,
     PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.elements.timehistory import TimeHistoryResult
-from hydrosim.model.fields import runs_text, step_text
+from hydrosim.model.fields import number_text, runs_text, step_text
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -88,8 +94,7 @@ _COLOURS = [
 class SeriesConfig:
     """
     Configuration for one plotted series.
-    unc_low / unc_high are None in Phase 1; Phase 2 Monte Carlo sets them
-    to arrays for the uncertainty band (fill_between).
+    unc_low / unc_high are the ends of the band of several runs, None for a single one.
     """
     element_id: str
     port_name:  str
@@ -97,8 +102,8 @@ class SeriesConfig:
     axis:       str = "left"   # "left" | "right"
     colour:     str = ""       # hex, auto-assigned when empty
     visible:    bool = True
+    units:      str = "-"
 
-    # Phase 2 ensemble support — leave None in Phase 1
     unc_low:  np.ndarray | None = None
     unc_high: np.ndarray | None = None
 
@@ -272,6 +277,7 @@ class PlotCanvas(QWidget):
         self.ax1 = self.fig.add_subplot(111)   # left Y-axis
         self.ax2 = self.ax1.twinx()            # right Y-axis
         self.ax2.set_visible(False)
+        self._auto_y: tuple[float | None, float | None] = (None, None)      # see set_y_range()
 
         self.canvas  = FigureCanvasQTAgg(self.fig)
         self.canvas.setStyleSheet("background: white;")
@@ -306,6 +312,7 @@ class PlotCanvas(QWidget):
             self.ax2.set_visible(True)
 
         lines_for_legend = []
+        has_band = False
 
         for cfg in configs:
             if not cfg.visible:
@@ -325,12 +332,19 @@ class PlotCanvas(QWidget):
                           label=cfg.label, zorder=3)
             lines_for_legend.append(ln)
 
-            # Phase 2: uncertainty band
             if cfg.unc_low is not None and cfg.unc_high is not None:
-                ax.fill_between(
+                RangeBand(
                     t, cfg.unc_low[:n], cfg.unc_high[:n],
-                    alpha=0.18, color=col, zorder=2,
-                )
+                    alpha=0.18, facecolor=col, zorder=2,
+                ).add_to(self.ax1, scale=ax)
+                has_band = True
+
+        if has_band:        # in grey, for all the series
+            lines_for_legend += [
+                Line2D([], [], color="#808080", linewidth=1.5,
+                       label=f"median of {results_store.runs:,} runs"),
+                Patch(facecolor="#808080", alpha=0.3, linewidth=0, label="5% to 95% of the runs"),
+            ]
 
         # Axis labels
         y_label = result_element.y_axis_label or ""
@@ -350,11 +364,8 @@ class PlotCanvas(QWidget):
         title = (title[:50] + "…") if len(title) > 50 else title
         self.ax1.set_title(title, pad=10)
 
-        # Manual Y-range
-        if result_element.y_min is not None:
-            self.ax1.set_ylim(bottom=result_element.y_min)
-        if result_element.y_max is not None:
-            self.ax1.set_ylim(top=result_element.y_max)
+        self._auto_y = (result_element.y_min, result_element.y_max)
+        self._set_y_limits(*self._auto_y)
 
         # Legend — position controlled by caller
         # Remove any existing legend from both axes first
@@ -398,6 +409,31 @@ class PlotCanvas(QWidget):
                 spine.set_color("#AAAAAA")
 
         self.canvas.draw_idle()
+
+    def _set_y_limits(self, low: float | None, high: float | None) -> None:
+        """Of the left axis. An end that is None stays as it is, which is automatic at first."""
+        if low is not None:
+            self.ax1.set_ylim(bottom=low)
+        if high is not None:
+            self.ax1.set_ylim(top=high)
+
+    def set_y_range(self, low: float | None, high: float | None) -> None:
+        """
+        The left axis from low to high. None is Auto: as redraw() or show_all() left that end,
+        whatever it is now.
+        """
+        auto_low, auto_high = self._auto_y
+        self.ax1.yaxis.set_inverted(False)      # as after a range from 60 to 40, which autoscale() keeps
+        self.ax1.autoscale(axis="y")
+        self._set_y_limits(auto_low if low is None else low, auto_high if high is None else high)
+
+    def show_all(self) -> None:
+        """All steps and all values, also those beyond the limits in the settings of the chart."""
+        self.ax1.xaxis.set_inverted(False)
+        self.ax1.autoscale(axis="x")
+        self._auto_y = (None, None)
+        self.set_y_range(None, None)
+        self.ax2.autoscale(axis="y")
 
     def get_xlim(self) -> tuple[float, float]:
         return self.ax1.get_xlim()
@@ -561,12 +597,13 @@ class DataTableWidget(QWidget):
         time_arr:      np.ndarray,
         configs:       list[SeriesConfig],
         results_store: "ResultsStore",
-        x_lo:          float | None = None,
-        x_hi:          float | None = None,
+        steps:         slice = slice(None),
+        days:          str = "",
     ) -> None:
         """
         Swap in a new virtual model — O(1) regardless of row count.
         Only the rows visible in the viewport are ever rendered.
+        `days` says which `steps` these are, if not all.
         """
         if time_arr is None or results_store is None:
             return
@@ -574,13 +611,7 @@ class DataTableWidget(QWidget):
         n     = results_store.completed_steps
         t_all = time_arr[:n]
 
-        # Build filtered index array
-        if x_lo is not None or x_hi is not None:
-            lo   = x_lo if x_lo is not None else float(t_all[0])
-            hi   = x_hi if x_hi is not None else float(t_all[-1])
-            indices = np.where((t_all >= lo) & (t_all <= hi))[0]
-        else:
-            indices = np.arange(n)
+        indices = np.arange(n)[steps]
 
         # Build series list (only visible series, only completed rows)
         series: list[tuple[str, np.ndarray]] = []
@@ -597,13 +628,8 @@ class DataTableWidget(QWidget):
         self._model = _ResultTableModel(t_all, series, indices)
         self._view.setModel(self._model)
 
-        n_vis = len(indices)
-        if x_lo is not None or x_hi is not None:
-            self._row_count_lbl.setText(
-                f"Day {x_lo:.0f} – {x_hi:.0f}  ({n_vis:,} rows)"
-            )
-        else:
-            self._row_count_lbl.setText(f"{n_vis:,} rows")
+        rows = f"{len(indices):,} rows"
+        self._row_count_lbl.setText(f"{days}  ({rows})" if days else rows)
 
     def _copy_to_clipboard(self) -> None:
         """Copy visible table data as tab-separated text to the clipboard."""
@@ -627,11 +653,60 @@ class DataTableWidget(QWidget):
         QApplication.clipboard().setText("\n".join(lines))
 
 
+# ── Boxes for the Y axis ──────────────────────────────────────────────────────
+
+class _AutoBox(QDoubleSpinBox):
+    """
+    A box for a number, or "Auto". Qt shows such a text only for the smallest number of a box, so
+    that is what stands for it, also in a box for an upper limit.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setRange(-1e12, 1e12)
+        self.setSpecialValueText("Auto")
+        self.set_auto()
+
+    def set_auto(self) -> None:
+        self.setValue(self.minimum())
+
+    def number(self) -> float | None:
+        """None for Auto."""
+        return None if self.value() == self.minimum() else self.value()
+
+    def validate(self, text: str, pos: int) -> tuple[QValidator.State, str, int]:
+        """What is typed into the word takes its place, wherever in it the cursor is."""
+        word = self.specialValueText()
+        if text == word:
+            return QValidator.State.Acceptable, text, pos
+        if any(letter in word for letter in text):
+            text = "".join(letter for letter in text if letter not in word)
+            pos  = len(text)
+        return super().validate(text, pos)
+
+    def valueFromText(self, text: str) -> float:
+        return self.minimum() if text == self.specialValueText() else super().valueFromText(text)
+
+    def fixup(self, text: str) -> str:
+        """An empty box is Auto again."""
+        return super().fixup(text) if text.strip() else self.specialValueText()
+
+    def stepEnabled(self) -> QDoubleSpinBox.StepEnabledFlag:
+        """There is nothing below Auto."""
+        return QDoubleSpinBox.StepEnabledFlag.StepUpEnabled if self.number() is None else super().stepEnabled()
+
+    def stepBy(self, steps: int) -> None:
+        if self.number() is not None:
+            super().stepBy(steps)
+        elif steps > 0:
+            self.setValue(0.0)
+
+
 # ── ResultTab ─────────────────────────────────────────────────────────────────
 
 class ResultTab(QWidget):
     """
-    One tab's content: SeriesManagerPanel | PlotCanvas / DataTableWidget.
+    One tab's content: SeriesManagerPanel | PlotCanvas / DataTableWidget / StatisticsWidget.
     """
 
     def __init__(
@@ -647,6 +722,7 @@ class ResultTab(QWidget):
         self._graph          = graph
         self._configs:       list[SeriesConfig] = []
         self._drawn_look:    tuple = ()
+        self._summaries:     dict[tuple, dict] = {}     # what summarise() gave for these results
 
         self._build_configs()
 
@@ -705,16 +781,14 @@ class ResultTab(QWidget):
 
         self._btn_chart = QPushButton("Chart")
         self._btn_table = QPushButton("Data Table")
-        for b in (self._btn_chart, self._btn_table):
+        self._btn_statistics = QPushButton("Statistics")
+        self._view_buttons = (self._btn_chart, self._btn_table, self._btn_statistics)
+        for index, b in enumerate(self._view_buttons):
             b.setFixedHeight(28)
             b.setFont(QFont(FONT_UI, 12))
-        self._btn_chart.setStyleSheet(self._btn_style_active)
-        self._btn_table.setStyleSheet(self._btn_style_inactive)
-        self._btn_chart.clicked.connect(lambda: self._switch_view(0))
-        self._btn_table.clicked.connect(lambda: self._switch_view(1))
-
-        b1_lay.addWidget(self._btn_chart)
-        b1_lay.addWidget(self._btn_table)
+            b.setStyleSheet(self._btn_style_inactive if index else self._btn_style_active)
+            b.clicked.connect(lambda _checked, index=index: self._switch_view(index))
+            b1_lay.addWidget(b)
         b1_lay.addStretch()
 
         # Legend position — right side of row 1
@@ -785,6 +859,7 @@ class ResultTab(QWidget):
         b2_lay.addWidget(_axis_lbl("X Axis:"))
         self._x_lo = _spin(_t0 - 1, _t1 + 1, _t0)
         self._x_hi = _spin(_t0 - 1, _t1 + 1, _t1)
+        self._x_untouched = (self._x_lo.value(), self._x_hi.value())    # see _x_range()
         b2_lay.addWidget(self._x_lo)
         b2_lay.addWidget(_range_lbl("to"))
         b2_lay.addWidget(self._x_hi)
@@ -797,19 +872,17 @@ class ResultTab(QWidget):
         b2_lay.addSpacing(6)
 
         b2_lay.addWidget(_axis_lbl("Y Axis:"))
-        self._y_lo = _DSB(); self._y_lo.setRange(-1e9, 1e9)
-        self._y_lo.setValue(self._y_lo.minimum()); self._y_lo.setSpecialValueText("Auto")
-        self._y_lo.setFixedSize(88, 28); self._y_lo.setFont(QFont(FONT_MONO, 11))
-        self._y_hi = _DSB(); self._y_hi.setRange(-1e9, 1e9)
-        self._y_hi.setValue(self._y_hi.maximum()); self._y_hi.setSpecialValueText("Auto")
-        self._y_hi.setFixedSize(88, 28); self._y_hi.setFont(QFont(FONT_MONO, 11))
+        self._y_lo, self._y_hi = _AutoBox(), _AutoBox()
+        for box in (self._y_lo, self._y_hi):
+            box.setFixedSize(88, 28)
+            box.setFont(QFont(FONT_MONO, 11))
         b2_lay.addWidget(self._y_lo)
         b2_lay.addWidget(_range_lbl("to"))
         b2_lay.addWidget(self._y_hi)
 
         b2_lay.addStretch()
 
-        apply_btn = QPushButton("Apply")
+        self._apply_btn = apply_btn = QPushButton("Apply")
         apply_btn.setProperty("compact", True)
         apply_btn.setStyleSheet(
             "QPushButton { background: #2E86C1; color: white; border: none; "
@@ -818,7 +891,7 @@ class ResultTab(QWidget):
         )
         apply_btn.clicked.connect(self._apply_range)
 
-        reset_btn = QPushButton("Reset")
+        self._reset_btn = reset_btn = QPushButton("Reset")
         reset_btn.setProperty("compact", True)
         reset_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {TEXT_SECONDARY}; "
@@ -840,9 +913,11 @@ class ResultTab(QWidget):
 
         self._plot  = PlotCanvas()
         self._table = DataTableWidget()
-        self._stack.addWidget(self._plot)    # index 0 = chart
-        self._stack.addWidget(self._table)   # index 1 = table
-        self._stack.setCurrentIndex(0)       # chart by default
+        self._statistics = StatisticsWidget(self._work_out_statistics)
+        self._stack.addWidget(self._plot)        # index 0 = chart
+        self._stack.addWidget(self._table)       # index 1 = table
+        self._stack.addWidget(self._statistics)  # index 2 = statistics
+        self._stack.setCurrentIndex(0)           # chart by default
 
         right_col.addWidget(self._stack, stretch=1)
 
@@ -858,80 +933,90 @@ class ResultTab(QWidget):
         return self._legend_combo.currentData()
 
     def _switch_view(self, index: int) -> None:
-        """Toggle between chart (0) and data table (1)."""
+        """Show the chart (0), the data table (1) or the statistics (2)."""
         self._stack.setCurrentIndex(index)
-        if index == 0:
-            self._btn_chart.setStyleSheet(self._btn_style_active)
-            self._btn_table.setStyleSheet(self._btn_style_inactive)
-        else:
-            self._btn_chart.setStyleSheet(self._btn_style_inactive)
-            self._btn_table.setStyleSheet(self._btn_style_active)
-            # Populate table with current X range
-            self._refresh_table()
+        for i, button in enumerate(self._view_buttons):
+            button.setStyleSheet(self._btn_style_active if i == index else self._btn_style_inactive)
+        self._refresh_numbers()
 
-    def _get_range(self) -> tuple[float | None, float | None, float | None, float | None]:
-        """Read spin-box values. Returns (x_lo, x_hi, y_lo, y_hi); None = Auto."""
-        from PyQt6.QtWidgets import QDoubleSpinBox as _DSB
-        x_lo = self._x_lo.value() if self._x_lo.value() != self._x_lo.minimum() else None
-        x_hi = self._x_hi.value() if self._x_hi.value() != self._x_hi.maximum() else None
-        y_lo = self._y_lo.value() if self._y_lo.value() != self._y_lo.minimum() else None
-        y_hi = self._y_hi.value() if self._y_hi.value() != self._y_hi.maximum() else None
-        # Use spin values as set (they start at t0/t1, not min/max)
-        x_lo = self._x_lo.value()
-        x_hi = self._x_hi.value()
-        y_lo = None if self._y_lo.value() <= -1e8 else self._y_lo.value()
-        y_hi = None if self._y_hi.value() >= 1e8  else self._y_hi.value()
-        return x_lo, x_hi, y_lo, y_hi
+    def _x_range(self) -> tuple[float, float]:
+        """
+        From which day to which day to show. The boxes have one decimal, so the first and the last
+        step can be beyond what they say, as 0.6667 is before 0.7. An end is that of the run
+        until something else is typed there.
+        """
+        low, high = self._x_lo.value(), self._x_hi.value()
+        return (self._t0 if low == self._x_untouched[0] else low,
+                self._t1 if high == self._x_untouched[1] else high)
 
-    def _apply_range(self) -> None:
-        """Apply X/Y axis range to both chart and table."""
-        x_lo, x_hi, y_lo, y_hi = self._get_range()
-        ax = self._plot.ax1
-
-        # X range — chart
-        ax.set_xlim(x_lo, x_hi)
-
-        # Y range — chart (left axis)
-        if y_lo is not None or y_hi is not None:
-            lo = y_lo if y_lo is not None else ax.get_ylim()[0]
-            hi = y_hi if y_hi is not None else ax.get_ylim()[1]
-            ax.set_ylim(lo, hi)
-
-        self._plot.canvas.draw_idle()
-
-        # Update table with filtered rows
-        if self._stack.currentIndex() == 1:
-            self._refresh_table()
-
-    def _reset_range(self) -> None:
-        """Reset chart to full auto-range and table to full data."""
-        # Reset spinboxes
+    def _show_whole_run(self) -> None:
+        """In the boxes of the X axis."""
         self._x_lo.setValue(self._t0)
         self._x_hi.setValue(self._t1)
-        self._y_lo.setValue(-1e9)
-        self._y_hi.setValue(1e9)
+        self._x_untouched = (self._x_lo.value(), self._x_hi.value())
 
-        # Reset chart axes
-        self._plot.ax1.autoscale()
+    def _steps_in_range(self) -> slice:
+        times = self._results_store.get_completed_timesteps()
+        low, high = self._x_range()
+        first = int(np.searchsorted(times, low))
+        return slice(first, max(first, int(np.searchsorted(times, high, side="right"))))
+
+    def _apply_range(self) -> None:
+        """Apply the X range to all three views, and the Y range to the chart."""
+        self._plot.ax1.set_xlim(*self._x_range())
+        self._plot.set_y_range(self._y_lo.number(), self._y_hi.number())
         self._plot.canvas.draw_idle()
+        self._refresh_numbers()
 
-        # Reset table to full range
-        if self._stack.currentIndex() == 1:
-            time_arr = self._results_store.get_completed_timesteps()
-            self._table.set_data(time_arr, self._configs, self._results_store)
+    def _reset_range(self) -> None:
+        """Show the whole run, and all values of the chart."""
+        self._show_whole_run()
+        self._y_lo.set_auto()
+        self._y_hi.set_auto()
+        self._plot.show_all()
+        self._plot.canvas.draw_idle()
+        self._refresh_numbers()
 
-    def _refresh_table(self) -> None:
-        """Populate the table using the current X range from spinboxes."""
-        time_arr = self._results_store.get_completed_timesteps()
-        x_lo = self._x_lo.value()
-        x_hi = self._x_hi.value()
-        # If range == full range, pass None (shows "full range" in header)
-        is_full = (abs(x_lo - self._t0) < 0.01 and abs(x_hi - self._t1) < 0.01)
-        self._table.set_data(
-            time_arr, self._configs, self._results_store,
-            x_lo=None if is_full else x_lo,
-            x_hi=None if is_full else x_hi,
-        )
+    def _refresh_numbers(self) -> None:
+        """Those of the table or the statistics, if one of them is in front."""
+        if self._stack.currentWidget() is self._table:
+            times, steps = self._results_store.get_completed_timesteps(), self._steps_in_range()
+            is_whole = steps == slice(0, len(times))
+            self._table.set_data(times, self._configs, self._results_store, steps,
+                                 "" if is_whole else "Day {} – {}".format(*self._days(*self._x_range())))
+        elif self._stack.currentWidget() is self._statistics:
+            self._statistics.refresh()
+
+    @staticmethod
+    def _days(*times: float) -> list[str]:
+        return [number_text(round(time, 2)) for time in times]
+
+    def _work_out_statistics(self) -> Statistics:
+        """
+        Those of the shown series, for the steps of the X range, like the rows of the table. So
+        the first days, in which a model settles, can be left out.
+        """
+        store, steps = self._results_store, self._steps_in_range()
+        times = store.get_completed_timesteps()
+        low, high = self._days(*self._x_range())
+        boxes = "as in the boxes of the X axis. Reset shows the whole run."
+        if steps.start == steps.stop:
+            return Statistics(f"The run has no step from day {low} to {high}, {boxes}")
+        shown = Statistics(f"Only of day {low} to {high}, {boxes}", store.runs)
+        if steps == slice(0, len(times)):
+            shown.steps = "Of the whole run, day {} to {}.".format(*self._days(times[0], times[-1]))
+        for cfg in self._configs:
+            if not cfg.visible:
+                continue
+            key = (cfg.element_id, cfg.port_name, steps.start, steps.stop)
+            if key not in self._summaries:
+                try:
+                    runs = store.get_runs(cfg.element_id, cfg.port_name)
+                except KeyError:
+                    continue
+                self._summaries[key] = summarise(runs[:, steps], store.dt)
+            shown.series.append(SeriesStatistics(cfg.label, cfg.units, self._summaries[key]))
+        return shown
 
     def _build_configs(self) -> None:
         """Create a SeriesConfig for each connection feeding this result element."""
@@ -947,27 +1032,36 @@ class ResultTab(QWidget):
                 port_name=conn.from_port_name,
                 label=label,
                 colour=_COLOURS[i % len(_COLOURS)],
+                units=src.output_ports[conn.from_port_name].units,
             )
             self._configs.append(cfg)
 
     def _draw(self) -> None:
         time_arr   = self._results_store.get_completed_timesteps()
         legend_loc = self._get_legend_loc()
+        for cfg in self._configs:
+            try:
+                band = self._results_store.get_band(cfg.element_id, cfg.port_name)
+            except KeyError:
+                band = None
+            cfg.unc_low, cfg.unc_high = band or (None, None)
         self._plot.redraw(time_arr, self._configs, self._results_store,
                           self._result_element, legend_loc=legend_loc)
         self._drawn_look = self._look()
-        # Table is populated lazily when user switches to table view
+        # Table and statistics are populated lazily when user switches to them
 
     def _on_series_changed(self) -> None:
         self._draw()
+        self._refresh_numbers()
 
     @property
     def title(self) -> str:
         return self._result_element.title or self._result_element.name
 
     @property
-    def shows_table(self) -> bool:
-        return self._stack.currentIndex() == 1
+    def view(self) -> int:
+        """What is in front, by the number that _switch_view() takes."""
+        return self._stack.currentIndex()
 
     def _look(self) -> tuple:
         """What the drawing takes from the chart's settings."""
@@ -986,15 +1080,16 @@ class ResultTab(QWidget):
 
     def refresh(self, results_store: "ResultsStore") -> None:
         self._results_store = results_store
+        self._summaries.clear()
         t = results_store.get_completed_timesteps()
         if len(t):
             self._t0 = float(t[0])
             self._t1 = float(t[-1])
-            self._x_lo.setValue(self._t0)
-            self._x_hi.setValue(self._t1)
             self._x_lo.setRange(self._t0 - 1, self._t1 + 1)
             self._x_hi.setRange(self._t0 - 1, self._t1 + 1)
+            self._show_whole_run()
         self._draw()
+        self._refresh_numbers()
 
     def close_for_good(self) -> None:
         """Results of many runs can take 400 MB, so they are let go of at once."""
@@ -1122,19 +1217,19 @@ class ResultsDashboard(QMainWindow):
     ) -> None:
         """
         Show new results of these charts in place of all that is shown. A chart that was
-        shown before is still in front, and still as a table if it was.
+        shown before is still in front, and each still as a table or statistics if it was.
         """
         in_front  = next((eid for eid, tab in self._tabs.items() if tab is self._current_tab()), None)
-        as_tables = [eid for eid, tab in self._tabs.items() if tab.shows_table]
+        views     = {eid: tab.view for eid, tab in self._tabs.items()}
         self.setUpdatesEnabled(False)
         try:
             self.close_all_tabs()
             for chart in charts:
                 self.show_result(chart, results_store, graph)
-            for element_id in as_tables:
-                if element_id in self._tabs:
-                    self._tabs[element_id]._switch_view(1)
             self._select_tab(in_front)
+            for element_id, view in views.items():
+                if element_id in self._tabs:
+                    self._tabs[element_id]._switch_view(view)
             self._update_status(results_store)
         finally:
             self.setUpdatesEnabled(True)
@@ -1237,8 +1332,6 @@ class ResultsDashboard(QMainWindow):
     def _update_status(self, results_store: "ResultsStore") -> None:
         if results_store:
             n   = results_store.completed_steps
-            dt  = float(results_store.timesteps[1] - results_store.timesteps[0]) \
-                  if len(results_store.timesteps) > 1 else 1.0
             ms  = results_store.run_duration_s * 1000
             tab_n = self._tab_widget.count()
             amount = (f"{n:,} step{'' if n == 1 else 's'}" if results_store.runs == 1
@@ -1246,7 +1339,7 @@ class ResultsDashboard(QMainWindow):
             self._status.showMessage(
                 f"  Tab {self._tab_widget.currentIndex()+1} of {tab_n}  "
                 f"•  {amount}  "
-                f"•  Δt = {step_text(dt)}  "
+                f"•  Δt = {step_text(results_store.dt)}  "
                 f"•  {ms:.0f} ms"
             )
 

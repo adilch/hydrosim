@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import sys
 
+import numpy as np
+
 # Every step is rounded at the size of what a store holds, and a steady flow that fills or
 # empties the store adds that up. Over 365 equal steps it comes to 4e-14 of the limit where
 # it ends, or, if that is 0, to 4e-12 of the volume of one step. Over 1000 steps it can be
 # more than these.
 _OF_THE_LIMIT = 1e-13
 _OF_THE_FLOWS = 1e-11
+
+# What a formula leaves instead of 0, as "Inflow - Use" can, is as small beside the values that it
+# works with. These are not known where only its results are, but this is more than it leaves for
+# values up to a million, and is nothing in any of the units.
+_NOTHING = 1e-9
 
 
 def without_rounding(difference: float, limit: float, moved: float) -> float:
@@ -36,3 +43,11 @@ def is_on(limit: float, storage: float, moved: float) -> bool:
     beside large flows, less than 1e-11 of these is dropped.
     """
     return abs(storage - limit) < 4 * sys.float_info.epsilon * abs(limit) + _OF_THE_FLOWS * moved
+
+
+def largest_noise(largest: np.ndarray) -> np.ndarray:
+    """
+    How large a value can be and still only stand for 0, in series of which these are the largest
+    sizes. The stores show just 0 on their own where without_rounding() says so, a formula does not.
+    """
+    return np.maximum(_NOTHING, np.where(np.isfinite(largest), _OF_THE_FLOWS * largest, 0.0))

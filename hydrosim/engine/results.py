@@ -67,10 +67,12 @@ class ResultsStore:
         tracked:       list[tuple[str, str]],   # [(element_id, port_name), ...]
         element_names: dict[str, str],           # {element_id: element_name}
         runs:          int = 1,
+        dt:            float = 1.0,              # days in a step
     ):
         self.timesteps     = timesteps
         self.element_names = element_names
         self.runs          = runs
+        self.dt            = dt
         self._n            = len(timesteps)
 
         # Pre-allocate one float64 array of (runs, steps) per tracked (element_id, port_name) pair
