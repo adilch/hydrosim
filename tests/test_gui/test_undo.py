@@ -581,11 +581,10 @@ def test_a_file_with_a_rounded_time_step(window, qtbot, boxes, stored, dt, shown
     change_settings(window, 4)
     undo(window, qtbot)
     assert state(window) == before and not starred(window)
-    boxes.replies = [path]
-    window._act_save_as.trigger()       # Save is off, as nothing is changed
+    window._act_save.trigger()
     assert json.loads(path.read_text(encoding="utf-8"))["simulation_settings"] == {
         **data["simulation_settings"], "dt": dt}
-    assert boxes.shown == [("Save Model As", str(path))]
+    assert boxes.shown == []
 
 
 def test_opening_starts_a_new_history(window, qtbot):

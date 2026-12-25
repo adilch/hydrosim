@@ -6,7 +6,7 @@ import json
 from collections import Counter
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -44,7 +44,6 @@ KEYS = {
 # Why commands are off
 NOTHING_DONE = {"Undo": "There is nothing to undo", "Redo": "There is nothing to redo"}
 UNSELECTED   = {"Delete": "Select an element or a link first"}
-UNCHANGED    = {"Save": "There are no changes to save"}
 NO_RUN       = {"Stop": "No run is going on"}
 NEVER_OPENED = {"Recent": "You have not opened a model yet"}
 OF_RESULTS   = ("Charts", "Export chart", "Export all")
@@ -227,6 +226,30 @@ def test_escape_in_a_dialog_does_not_stop_the_run(window, qtbot, held_run):
     assert pill(window) == "Stopped"
 
 
+def test_escape_in_a_menu_closes_that_only(look, window, qtbot, held_run):
+    """During a run. The next one stops it."""
+    open_example(window, HAWKESBURY)
+    click_command(window, window._act_run)
+    thread, seen = window._sim_thread, []
+
+    def escape():
+        menu = QApplication.activePopupWidget()
+        QTest.keyClick(menu.windowHandle(), Qt.Key.Key_Escape)      # Qt finds out who gets it
+        seen.append((menu, menu.isVisible()))
+        menu.close()        # in any case, or the click below never returns
+
+    QTimer.singleShot(30, escape)
+    window._ribbon.show_tab("Home")
+    click(next(button for button in window._ribbon.findChildren(QToolButton) if button.text() == "Examples"))
+    qtbot.waitUntil(lambda: bool(seen))
+    assert seen == [(window._example_menu, False)]
+    assert window._sim_thread is thread and not thread._stop_requested
+    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Escape)
+    assert thread._stop_requested
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert pill(window) == "Stopped"
+
+
 def test_run_keeps_the_keyboard_when_a_run_begins_and_ends(window, qtbot, held_run):
     open_example(window, HAWKESBURY)
     button = window._ribbon._run
@@ -235,6 +258,57 @@ def test_run_keeps_the_keyboard_when_a_run_begins_and_ends(window, qtbot, held_r
     assert button.text() == "Stop" and QApplication.focusWidget() is button
     finish(window, qtbot, held_run)
     assert button.text() == "Run" and QApplication.focusWidget() is button
+
+
+def buttons_of(window, command):
+    """In the row, and at the top right if there is one."""
+    for name, tab in window._ribbon._rows.items():
+        if command in [button.action for button in tab.widgets]:
+            window._ribbon.show_tab(name)
+    return [button for button in window._ribbon.findChildren(QToolButton)
+            if button.isVisible() and button.defaultAction() is command]
+
+
+@pytest.mark.parametrize("at", [0, 1])
+def test_a_key_pressed_twice_on_undo_deletes_nothing(window, qtbot, at):
+    """Delete is the next button that is on."""
+    open_example(window, HAWKESBURY)
+    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    item(window, "PET").setSelected(True)
+    buttons_of(window, window._act_undo)[at].setFocus()
+    for _ in range(2):
+        qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
+    assert QApplication.focusWidget() is window._canvas
+    assert element(window, "PET") is not None and window._act_redo.isEnabled()
+    assert window._act_delete.isEnabled()
+
+
+@pytest.mark.parametrize("word, at, switch_off", [
+    *((word, at, None) for word in ("Undo", "Redo") for at in (0, 1)), ("Delete", 0, None), ("Clear results", 0, None),
+    ("Delete", 0, "clear the selection"), *((word, 0, "Clear results") for word in OF_RESULTS),
+    ("Run", 0, "New"), ("Run", 1, "New"),
+])
+def test_the_canvas_gets_the_keyboard_of_a_button_that_goes_off(window, qtbot, word, at, switch_off):
+    """By a key on the button itself, or by something else."""
+    start(window, runs=3)
+    run(window, qtbot)
+    if word in ("Undo", "Redo"):
+        set_runs(window, 4)
+    if word == "Redo":
+        window._act_undo.trigger()
+    item(window, "Lake_chart").setSelected(True)
+    window._saved_state = window._history.current
+    command = commands(window)[word]
+    button = buttons_of(window, command)[at]
+    button.setFocus()
+    assert QApplication.focusWidget() is button
+    if switch_off is None:
+        qtbot.keyClick(button, Qt.Key.Key_Space)
+    elif switch_off in commands(window):
+        commands(window)[switch_off].trigger()
+    else:
+        window._scene.clearSelection()
+    assert not command.isEnabled() and QApplication.focusWidget() is window._canvas
 
 
 # ── Why a command is off ──────────────────────────────────────────────────────
@@ -251,20 +325,19 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
         "Run": "Add elements first"}
 
     open_example(window, HAWKESBURY)
-    assert off(window) == {**at_the_start, **UNCHANGED}
+    assert off(window) == at_the_start
     item(window, "PET").setSelected(True)
-    assert off(window) == {**NOTHING_DONE, **NO_RUN, **NO_RESULTS, **UNCHANGED}
+    assert off(window) == {**NOTHING_DONE, **NO_RUN, **NO_RESULTS}
     next(iter(window._scene.connection_items.values())).setSelected(True)
     item(window, "PET").setSelected(False)
     assert "Delete" not in off(window)
     window._scene.clearSelection()
 
     press(window, qtbot, Qt.Key.Key_F5)
-    during = {**NOTHING_DONE, **UNSELECTED, **UNCHANGED, **nothing_to_show("A run is going on"), **RUNNING}
+    during = {**NOTHING_DONE, **UNSELECTED, **nothing_to_show("A run is going on"), **RUNNING}
     assert off(window) == during
     finish(window, qtbot, held_run)
-    with_results = {**NOTHING_DONE, **UNSELECTED, **UNCHANGED, **NO_RUN}
-    assert off(window) == with_results
+    assert off(window) == {**NOTHING_DONE, **UNSELECTED, **NO_RUN}
 
     edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
     assert window._stale_banner.isVisible()
@@ -273,7 +346,7 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **RUNNING}
     finish(window, qtbot, held_run)
     window._act_save.trigger()
-    assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, **UNCHANGED}
+    assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN}
     undo(window, qtbot)
     assert off(window) == {"Undo": NOTHING_DONE["Undo"], **UNSELECTED, **NO_RUN}
 
@@ -305,7 +378,7 @@ def test_what_is_off_after_a_run_without_results(window, qtbot, boxes, held_run,
     kept = results_before and ending in ("stop", "error")
     assert off(window) == {
         **NOTHING_DONE, **UNSELECTED, **NO_RUN, **({} if kept else NO_RESULTS),
-        **({"Run": "Add elements first"} if ending == "new" else UNCHANGED)}
+        **({"Run": "Add elements first"} if ending == "new" else {})}
 
 
 def test_a_model_that_is_emptied_during_a_run(window, qtbot, held_run):
@@ -353,14 +426,21 @@ def test_the_reason_stands_beside_the_mouse(look, window):
     assert tooltip(window._ribbon._run) == "Run (F5)\nAdd elements first"
 
 
-def test_save_is_on_for_a_model_without_a_file(window, boxes, home):
+def test_save_is_always_on(window, qtbot, boxes, home):
+    """Without a change too: it writes the file again, and says so."""
+    path = home / "mine.hydrosim"
     assert window._act_save.isEnabled()
     window._on_open_example(examples.FIRST)
     assert not window._modified and window._act_save.isEnabled()
-    boxes.replies = [home / "mine.hydrosim"]
+    boxes.replies = [path]
     click_command(window, window._act_save)
-    assert (home / "mine.hydrosim").exists() and off(window)["Save"] == UNCHANGED["Save"]
-    assert window._act_save_as.isEnabled()
+    written = path.stat().st_mtime_ns
+    run(window, qtbot)
+    assert not window._modified and pill(window).startswith("Complete")
+    click_command(window, window._act_save)
+    assert path.stat().st_mtime_ns > written and pill(window) == "Saved"
+    press(window, qtbot, Qt.Key.Key_S, CTRL)
+    assert window._act_save.isEnabled() and window._act_save_as.isEnabled()
 
 
 # ── Recent files and examples ─────────────────────────────────────────────────

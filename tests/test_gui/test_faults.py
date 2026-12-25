@@ -12,7 +12,7 @@ from hydrosim.gui import faults
 from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.test_gui.conftest import element, open_example, press, repaint, run_alone
+from tests.test_gui.conftest import click_command, element, open_example, press, repaint, run_alone
 from tests.test_gui.test_files import (
     OK, YES, add, autosaves, elements_in, fail_to_replace, names, next_start,
 )
@@ -92,6 +92,34 @@ def test_the_backup_fails_too(window, boxes, seen_by_tests, monkeypatch):
     happen(fail)
     assert boxes.shown == [message(
         "LookupError: no such thing", "A backup of your model could not be saved.")]
+
+
+def test_the_commands_after_an_edit_that_could_not_be_drawn(window, boxes, seen_by_tests, monkeypatch):
+    """The message says that it is safer to save the model."""
+    path = open_example(window, HAWKESBURY)
+    told = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *_: told.append(
+        [command.isEnabled() for command in (window._act_save, window._act_undo, window._act_redo)]))
+    with monkeypatch.context() as broken:
+        broken.setattr(window._scene, "sync", lambda *_: fail())
+        happen(lambda: add(window, "Rain"))
+    assert len(seen_by_tests) == 1 and window._modified
+    assert told == [[True, True, False]]        # while the message is open already
+    click_command(window, window._act_save)
+    assert "Rain" in elements_in(path) and not window._modified
+    click_command(window, window._act_undo)
+    assert element(window, "Rain") is None and window._graph.element_count == 11
+
+
+def test_an_error_while_the_commands_are_shown(window, boxes, seen_by_tests, monkeypatch):
+    """The user still hears of the first one, and the other one is in the log."""
+    add(window, "Rain")
+    monkeypatch.setattr(window, "_show_commands", lambda: [][1])
+    boxes.replies = [OK]
+    happen(fail)
+    assert [kind for kind, _, _ in seen_by_tests] == [LookupError]
+    assert boxes.shown == [message("LookupError: no such thing", SAVED)]
+    assert "IndexError" in window._log_dock._text.toPlainText()
 
 
 def test_one_message_for_an_error_in_every_repaint(window, boxes, seen_by_tests, monkeypatch):

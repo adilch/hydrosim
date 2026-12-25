@@ -356,9 +356,14 @@ class Ribbon(QWidget):
     The logo, the tabs and, on the right, what can always be reached: the actions of `always` as
     icons, and Run or Stop. Below them are the buttons of the current tab, which a double click on
     a tab hides and a click brings back.
+
+    `keyboard_left` says that the button with the keyboard went off or was hidden. Whoever hears it
+    takes the keyboard: the next button must not get it, or a key that is pressed twice would run
+    that command too.
     """
 
-    row_toggled = pyqtSignal(bool)
+    row_toggled   = pyqtSignal(bool)
+    keyboard_left = pyqtSignal()
 
     def __init__(self, tabs: Mapping[str, Sequence[Group]], always: Sequence[QAction],
                  run: QAction, stop: QAction):
@@ -438,6 +443,14 @@ class Ribbon(QWidget):
         super().resizeEvent(event)
         self._top.setGeometry(0, 0, self.width(), TABS_HEIGHT)
         self._show_row()
+
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        """Qt asks for the next widget after a Tab key, and also when the one with the keyboard cannot keep it."""
+        holder = self.window().focusWidget()
+        if holder is None or (holder.isEnabled() and holder.isVisible()):
+            return super().focusNextPrevChild(forward)
+        self.keyboard_left.emit()
+        return self.window().focusWidget() is not holder
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

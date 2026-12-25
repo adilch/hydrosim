@@ -202,16 +202,16 @@ def test_the_tooltip_of_a_command(qapp):
 
 
 def test_a_command_that_is_off_says_why(qapp):
-    save = Command(None, "Save", "save", "Save the model", ("Ctrl+S",))
-    assert save.isEnabled()
-    save.set_available(False, "There are no changes to save")
-    assert not save.isEnabled()
-    assert save.toolTip() == "Save (Ctrl+S)\nThere are no changes to save"
-    save.set_available(True, "There are no changes to save")
-    assert save.isEnabled()
-    assert save.toolTip() == "Save (Ctrl+S)\nSave the model"
-    save.set_available(False)       # nothing is known, so the tip is better than an empty line
-    assert save.toolTip() == "Save (Ctrl+S)\nSave the model"
+    undo = Command(None, "Undo", "undo", "Take back the last change", ("Ctrl+Z",))
+    assert undo.isEnabled()
+    undo.set_available(False, "There is nothing to undo")
+    assert not undo.isEnabled()
+    assert undo.toolTip() == "Undo (Ctrl+Z)\nThere is nothing to undo"
+    undo.set_available(True, "There is nothing to undo")
+    assert undo.isEnabled()
+    assert undo.toolTip() == "Undo (Ctrl+Z)\nTake back the last change"
+    undo.set_available(False)       # nothing is known, so the tip is better than an empty line
+    assert undo.toolTip() == "Undo (Ctrl+Z)\nTake back the last change"
 
 
 # ── What the ribbon shows ─────────────────────────────────────────────────────
@@ -287,18 +287,18 @@ def test_the_names_of_the_tabs_do_not_move(bold_font, bench):
 # ── Commands that are off, and menus ──────────────────────────────────────────
 
 def test_a_button_that_is_off_is_grey_and_says_why(look, bench):
-    save = bench.commands["Save"]
-    for button in (bench.button("Save"), bench.always()[0]):
+    undo = bench.commands["Undo"]
+    for button in (bench.button("Undo"), bench.always()[1]):
         assert theme.TEXT_PRIMARY.lower() in colours(button.grab())
-        assert tooltip(button) == "Save (Ctrl+S)\nAll about Save"
-        save.set_available(False, "There are no changes to save")
+        assert tooltip(button) == "Undo (Ctrl+Z)\nAll about Undo"
+        undo.set_available(False, "There is nothing to undo")
         assert not button.isEnabled()
         assert theme.TEXT_PRIMARY.lower() not in colours(button.grab())
         assert theme.TEXT_FAINT.lower() in colours(button.grab())
-        assert tooltip(button) == "Save (Ctrl+S)\nThere are no changes to save"
-        save.set_available(True)
+        assert tooltip(button) == "Undo (Ctrl+Z)\nThere is nothing to undo"
+        undo.set_available(True)
     click(button)
-    assert bench.ran == ["Save"]
+    assert bench.ran == ["Undo"]
 
 
 def test_an_action_with_a_menu_shows_an_arrow(look, bench):
@@ -795,6 +795,46 @@ def test_the_keyboard_runs_commands_and_opens_menus(look, bench, qtbot):
     bench.ribbon.show_tab("Run")
     debug = bench.button("Debug")
     assert menu_opened_by(lambda: QTest.keyClick(debug, Qt.Key.Key_Down), qtbot) is debug.defaultAction().menu()
+
+
+@pytest.mark.parametrize("place", ["row", "always"])
+def test_the_keyboard_never_moves_to_another_button_by_itself(look, bench, place):
+    """Else a key that is pressed twice would run another command the second time."""
+    bench.ribbon.keyboard_left.connect(bench.field.setFocus)
+    for button in bench.row() if place == "row" else bench.always():
+        button.setFocus()
+        assert button.hasFocus()
+        for other in bench.commands.values():
+            if other is not button.defaultAction():
+                other.setEnabled(False)
+                other.setEnabled(True)
+        assert button.hasFocus()        # what happens to others does not matter
+        button.defaultAction().setEnabled(False)
+        assert bench.field.hasFocus(), button.text()
+        button.defaultAction().setEnabled(True)
+        assert bench.field.hasFocus()
+
+
+def test_the_keyboard_leaves_a_button_that_is_hidden(real_font, bench):
+    """By another tab, by the row, or because it goes into More."""
+    bench.ribbon.keyboard_left.connect(bench.field.setFocus)
+    bench.resize(2000, 300)
+    for hide in (lambda: bench.click_tab("Run"), lambda: bench.ribbon.set_row_shown(False),
+                 lambda: bench.resize(420, 300)):
+        bench.ribbon.set_row_shown(True)
+        bench.ribbon.show_tab("Home")
+        button = bench.button("Exit")
+        button.setFocus()
+        assert button.hasFocus()
+        hide()
+        assert not button.isVisible() and bench.field.hasFocus()
+
+
+def test_a_button_that_is_off_lets_go_of_the_keyboard_if_nobody_takes_it(look, bench):
+    button = bench.button("Undo")
+    button.setFocus()
+    bench.commands["Undo"].setEnabled(False)
+    assert bench.focusWidget() is None
 
 
 def test_what_has_the_keyboard_can_be_seen(real_font, bench):

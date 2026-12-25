@@ -5,6 +5,7 @@ Contains the tabs with the commands, the list of elements, the canvas, the log a
 from __future__ import annotations
 
 import re
+import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -477,7 +478,8 @@ class MainWindow(QMainWindow):
     def _show_commands(self) -> None:
         """
         Switch every command on or off, with the reason for the user, as the window is now. To
-        call after anything that one of them depends on.
+        call after anything that one of them depends on. Save is always on: the file can be gone
+        without the window knowing, and to look for it can take long on a network drive.
         """
         running = "A run is going on" if self._sim_thread is not None else ""
         no_results = "" if self._results_store is not None else running or "Run the model first"
@@ -485,7 +487,6 @@ class MainWindow(QMainWindow):
             "The last run had no chart: add a Time History and run again"))
         for command, why_not in (
             (self._act_recent, "You have not opened a model yet" if self._recent_menu.isEmpty() else ""),
-            (self._act_save, "There are no changes to save" if self._model_path and not self._modified else ""),
             (self._act_undo, "" if self._history.can_undo else "There is nothing to undo"),
             (self._act_redo, "" if self._history.can_redo else "There is nothing to redo"),
             (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
@@ -530,6 +531,7 @@ class MainWindow(QMainWindow):
         self._act_zoom_fit.triggered.connect(self._canvas.zoom_to_fit)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
+        self._ribbon.keyboard_left.connect(self._canvas.setFocus)
 
         self._act_about.triggered.connect(self._on_about)
 
@@ -591,6 +593,10 @@ class MainWindow(QMainWindow):
         """
         saved = self._autosave()
         self.log(f"ERROR — {trace}")
+        try:
+            self._show_commands()       # an edit that failed halfway did not come to this
+        except Exception:
+            self.log(f"ERROR — {traceback.format_exc()}")
         if self._telling_fault:
             return
         backup = {
@@ -794,6 +800,11 @@ class MainWindow(QMainWindow):
         try:
             ModelSerialiser.save(self._graph, self._sim_settings, path, metadata)
         except Exception as exc:
+            if isinstance(exc, OSError) and not path.parent.is_dir():
+                self._error("Save Error", (
+                    f"{path.name} could not be saved, because its folder cannot be found:\n{path.parent}\n\n"
+                    "Choose another folder with Home > Save as."))
+                return False
             reason = getattr(exc, "strerror", None) or exc
             self._error("Save Error", f"{path.name} could not be saved: {reason}")
             return False

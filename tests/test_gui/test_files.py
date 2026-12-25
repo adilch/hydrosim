@@ -17,7 +17,7 @@ from hydrosim.model.elements import Constant
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    _close_without_question, element, in_dialog, open_example, press,
+    _close_without_question, click_command, element, in_dialog, open_example, press,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -200,6 +200,55 @@ def test_saving_keeps_the_description(window, home):
     after = metadata(path)
     assert after.pop("modified") > before.pop("modified")
     assert after == before
+
+
+@pytest.fixture
+def saved(window, boxes, tmp_path):
+    """The file of the model on screen, alone in its folder. Nothing was changed since."""
+    path = tmp_path / "models" / "Dam.hydrosim"
+    path.parent.mkdir()
+    add(window, "Rain")
+    boxes.replies = [path]
+    window._act_save.trigger()
+    assert elements_in(path) == {"Rain"} and not window._modified
+    boxes.shown.clear()
+    return path
+
+
+@pytest.mark.parametrize("gone", ["file", "folder"])
+def test_save_writes_a_file_that_is_gone(window, qtbot, boxes, saved, gone):
+    """Whoever saves to be safe closes the window after that, and nothing asks, as nothing was changed."""
+    saved.unlink()
+    if gone == "folder":
+        saved.parent.rmdir()
+    press(window, qtbot, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert elements_in(saved) == {"Rain"} and window._statusbar._pill.text() == "Saved"
+    assert window.close() is True and boxes.shown == []
+
+
+@pytest.mark.parametrize("gone", ["folder", "drive"])
+def test_save_where_there_is_no_folder_any_more(window, boxes, saved, home, gone):
+    if gone == "folder":
+        saved.unlink()
+        saved.parent.rmdir()
+        saved.parent.write_text("a file in its place, so it cannot be made again")
+    elif hasattr(os, "listdrives"):
+        free = next(f"{letter}:\\" for letter in "ZYXWVUTSRQPONML" if f"{letter}:\\" not in os.listdrives())
+        window._model_path = Path(free, "models", "Dam.hydrosim")
+    else:
+        pytest.skip("only Windows has drives")
+    path = window._model_path
+    boxes.replies = [OK]
+    click_command(window, window._act_save)
+    assert boxes.shown == [("Save Error", (
+        f"Dam.hydrosim could not be saved, because its folder cannot be found:\n{path.parent}\n\n"
+        "Choose another folder with Home > Save as."))]
+    assert window._model_path == path and names(window) == {"Rain"}
+
+    boxes.replies = [home / "Dam.hydrosim"]
+    click_command(window, window._act_save_as)
+    assert boxes.shown[-1] == ("Save Model As", str(path))
+    assert elements_in(home / "Dam.hydrosim") == {"Rain"} and window._model_path == home / "Dam.hydrosim"
 
 
 def test_metadata_does_not_reach_the_next_model(window, home, boxes):
