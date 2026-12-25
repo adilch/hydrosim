@@ -64,7 +64,7 @@ All times are in days. An hour is 1/24 of a day, and a minute is 1/1440.
 
 Most parts of a day cannot be typed exactly. HydroSim knows what is meant: 0.0417 is taken as 1 hour and 0.3333 as 8 hours. This holds for the timestep, the start and the end, and for the days in Schedule, Lag and Routing. It also holds for the times in a table that is read step by step: a [Time Series](#time-series) with *Step*, and a [Lookup Table](#lookup-table) that is read with *Days since the start* and *Previous value*. It does not hold in formulas.
 
-- **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for one part of a day that is cut into up to 24 equal parts: 0.1429 is 1/7. And they are enough in a table whose rows are a whole number of steps after a start that is typed in the same way: 0.0556, 1.0556, 2.0556.
+- **Four decimals are enough** for hours and half hours on every day, such as 0.7083 or 365.0417. They are also enough for 1/2, 1/3 and so on up to 1/24 of the first day: 0.1429 is taken as 1/7, but 0.7143 not as 5/7. And they are enough in a table whose rows are a whole number of steps after a start that is typed in the same way: 0.0556, 1.0556, 2.0556.
 - **All other times need six decimals**, such as quarter hours and minutes. A time with six decimals stays as it is typed.
 
 A quarter hour with four decimals can be a little too late. Then the step that begins there still gets the row before it, and no message says so. Here the value of each row is the number of its quarter hour:
@@ -159,7 +159,7 @@ In GoldSim: Time Series.
 
 **Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end before the run does.
 
-**What to know.** With *Step*, give times that are parts of a day with at least six decimals, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
+**What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
 **Example.** *Step*, for daily totals.
 
@@ -218,9 +218,9 @@ In GoldSim: Lookup Table. There it can have two or three inputs. Here it has one
 - *The month (1 to 12)* or *The day of the year (1 to 366)*: at the date on which the step begins.
 - *Days since the start*: at the time of the step. Day 0 is the start date, or time 0.
 
-Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. *Outside the points* you choose *Hold the end value* or *Continue the line*.
+Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. With a straight line you also choose what is *Outside the points*: *Hold the end value* or *Continue the line*. With the previous value, the end values hold.
 
-**What to know.** With *Days since the start*, give times that are parts of a day with at least six decimals, or some values come [one step late](#times-and-dates).
+**What to know.** With *Days since the start* and *Previous value*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates).
 
 The year is not closed: there is no line from December to January. For a monthly pattern, give all twelve months and choose *Previous value*. With a straight line, the value still changes only once a month, because the month is a whole number.
 
@@ -489,7 +489,7 @@ In GoldSim: Reservoir, with Lookup Tables for the level and the area.
 | out | `level` | m | the water level. It is there if the table has two rows or more |
 | out | `area` | m2 | the surface area. It is there if two rows or more have an area |
 
-**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial*, *Minimum* and *Maximum*. The level is read from the table of elevations and volumes, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table.
+**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial*, *Minimum* and *Maximum*. With *Unbounded* there is no maximum. The level is read from the table of elevations and volumes, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table.
 
 **What to know.** *Volume units* and *Flow units* are chosen from lists, but they are labels as well. HydroSim adds flow × days to the volume, whatever you choose. Only pairs such as m3 with m3/day or ML with ML/day are right. With m3/s, ML/s or cfs the volume is wrong.
 
@@ -570,7 +570,23 @@ In GoldSim: Pool.
 
 The run begins with the *Initial storage*. What goes in is always what comes out or stays.
 
-**What to know.** Evaporation and seepage have no input of their own. Link them as a negative inflow. They can take the storage below the lower limit, and the users then wait until inflow has filled it up again.
+**What to know.** Evaporation and seepage have no input of their own. Link them as a negative inflow. The *Lower limit* holds for the users and not for losses, as a dam goes on drying up below its outlet. The users then wait until inflow has filled it up again.
+
+**A loss has to stop by itself when the store is empty.** The Pool takes out all that you link, also from an empty store. Then the storage falls below 0, and later inflow pays that back first, so the shortages come out too high. For a loss of 4 ML/day, do not link a Constant of -4, but an Expression with this formula:
+
+`-min(4, Dam / dt)`
+
+`Dam / dt` is the flow that empties the dam in one step. Here a dam holds 5 ML at the start, its lower limit is 0, and a town asks for 1 ML/day:
+
+| Day | River | Storage with -4 | Town with -4 | Storage with the formula | Town with the formula |
+|---|---|---|---|---|---|
+| 0 | 0 | 0 | 1 | 0 | 1 |
+| 1 | 0 | -4 | 0 | 0 | 0 |
+| 2 | 0 | -8 | 0 | 0 | 0 |
+| 3 | 10 | -2 | 0 | 9 | 1 |
+| 4 | 10 | 3 | 1 | 14 | 1 |
+
+On day 3 the river brings 10 ML. With -4 the town still gets nothing.
 
 **Example.**
 
@@ -822,7 +838,7 @@ The travel time is the mean time that the water takes. *Starting flow* is a flow
 
 Day 0: 100 × 0.213 = 21.3 leave, and 78.7 stay. Day 1: 78.7 × 0.3935 = 31.0 leave.
 
-**Example.** The same with two reservoirs. Each holds the water for 2 / 2 = 1 day on average. Water runs from the first into the second all day long, and not only at the end of the step. So some of it passes both in one day:
+**Example.** The same with two reservoirs. Each holds the water for 2 / 2 = 1 day on average. Water runs from the first into the second all day long, and not only at the end of the step. So some of it passes both in one day. The shares are those of volumes: the water that flows in during a step is `inflow` × step, and the `outflow` is the water that has left, divided by the step. With steps of a day the numbers are the same.
 
 | Setting | Value |
 |---|---|
@@ -846,7 +862,13 @@ Day 0: 100 × 0.104 = 10.4 leave. Day 1: 63.2 × 0.264 + 26.4 × 0.632 = 33.4 le
 
 For another step or travel time, let r be the step divided by the time in *one* reservoir, here 1, and e^(−r) = 0.368. The first row is then (1 − e^(−r)) / r, (1 − (1 + r) × e^(−r)) / r and the rest. The second row is e^(−r), r × e^(−r) and the rest. The third is 0, e^(−r) and the rest. With more reservoirs, the water runs on from each to the next in the same way.
 
-**Example.** *Muskingum*. With K = 2, X = 0.25 and steps of a day, the outflow is half of the inflow of the day before and half of the outflow of the day before.
+**Example.** *Muskingum*. With K = 2, X = 0.25 and steps of a day, the outflow is half of the inflow of the day before and half of the outflow of the day before. Other numbers give other shares. With D = 2 × K × (1 − X) + step, which is 4 here, they are:
+
+| Share of … | Formula | Here |
+|---|---|---|
+| the inflow of this step | (step − 2 × K × X) / D | 0 |
+| the inflow of the step before | (step + 2 × K × X) / D | 0.5 |
+| the outflow of the step before | (2 × K × (1 − X) − step) / D | 0.5 |
 
 | Setting | Value |
 |---|---|
@@ -897,7 +919,8 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 
 **What to know.**
 
-- If anything in a formula is divided by 0, the whole formula gives 0, without a message. See [Division by 0](#division-by-0) for what to do. Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step and a line in the log.
+- If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the log says in how many steps. See [Division by 0](#division-by-0) for what to do.
+- Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. The log says so only with [many runs](#many-runs), not with a single one.
 - *Test at t=0* puts in 0 for every element. It shows if the formula can be read, not what the model gives.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
@@ -926,7 +949,7 @@ In GoldSim: Selector.
 
 **Rule.** The *Cases* have an *If* and a *Then* in each row. From the top, the first row whose condition is true gives the value. If none is true, *Otherwise* does. Both columns take formulas. Only the chosen one is worked out.
 
-**What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
+**What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true, and the log names its row. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
 
 **Example.** The supply of a farm, by the water in the dam.
 
@@ -1032,9 +1055,16 @@ In GoldSim: Time History result. What Distribution and Final Value results show 
 - *Data Table*: the values of all steps.
 - *Statistics*: for each line the lowest, highest, mean and last value, the total, and the days above 0.
 
+The settings change how the chart looks, and not what is calculated:
+
+- *Chart Title* is also the name of the tab. If it is empty, the name of the element stands there.
+- *Y-axis Label* and *Y-axis Units* are written beside the left axis. No number is converted.
+- *Y-axis Range* has a *Minimum* and a *Maximum* for the left axis. With *Auto* the chart finds its own. *Reset* in the window with the results shows all values, also those outside this range.
+- *Show grid lines* is stored with the model, but the chart always has them.
+
 The boxes beside *X Axis* choose a part of the run: press *Apply*. The statistics are then of this part only. The File menu of this window saves the data of a chart as CSV.
 
-**What to know.** *Total* is value × days, and is only shown for units that end in "/day" or "/d". *Days above 0* is a time, not a number of events: two floods of three days are 6 days.
+**What to know.** *Total* is value × days, and is only shown for units that end in "/day" or "/d". For a [Peak](#peak) it is not shown whatever the units are, because the highest values so far, added up day by day, mean nothing. *Days above 0* is a time, not a number of events: two floods of three days are 6 days.
 
 **Example.** What the *Statistics* say of a flow in steps of a day.
 
@@ -1079,7 +1109,7 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 | `or` | between bare numbers: one of the two, not 1 | `Rain or Dam` | 30 |
 | `not` | turns true and false around | `not Rain > 10` | 0 |
 | `if` `else` | one value or the other. Only the chosen one is worked out | `6 if Dam > 600 else 3` | 3 |
-| `if_` | condition, value if true, value if not. Both values are always worked out, so it is no help against a [division by 0](#division-by-0) | `if_(Rain > 10, 1, 0.5)` | 1 |
+| `if_` | condition, value if true, value if not. Only the chosen one is worked out | `if_(Rain > 10, 1, 0.5)` | 1 |
 | `True` `False` | 1 and 0 | `(Dam > 300) == True` | 1 |
 | `min` | the lowest of two values or more | `min(Rain, 25)` | 25 |
 | `max` | the highest of two values or more | `max(0, Rain - 10)` | 20 |
@@ -1212,7 +1242,7 @@ By hand it is mean + K × standard deviation, with K from the table of frequency
 - **Values that go together.** Each random element is drawn on its own. There is no setting for a correlation.
 - **Real years.** HydroSim cannot draw whole years from a record. A [Time Series](#time-series) is the same in every run.
 - **Starting levels.** What is in a store at the start is a fixed number and cannot be drawn. The same holds for limits, delays and tables.
-- **Single runs.** The window shows the median and the range, not one run out of many. It does not count the runs in which something happened, apart from the overflow of a store, which is in the log. To look at the first run alone, set the number of runs to 1.
+- **Single runs.** The window shows the median and the range, not one run out of many. It does not count the runs in which something happened, apart from the overflow of a store and a division by 0, which are in the log. To look at the first run alone, set the number of runs to 1.
 - **Other percentiles.** The range is always 5% to 95%.
 
 ## What GoldSim has and HydroSim does not
@@ -1253,15 +1283,15 @@ The median of the shortage is 0: in most years nobody runs short. The upper end 
 
 **Two changes to try.** Run the model after each, and look at the shortage again.
 
-1. *Add what was left out.* The dam has no evaporation and no seepage. Its description estimates them at up to 1,000 ML a year, which is 2.7 ML/day. Put in a Constant and link it to the free input of `Inflow`. It takes the same every day; in truth the loss is larger in summer:
+1. *Add what was left out.* The dam has no evaporation and no seepage. Its description estimates them at up to 1,000 ML a year, which is 2.7 ML/day. Put in an Expression and link it to the free input of `Inflow`. It takes the same every day, and stops [when the dam is empty](#pool). In truth the loss is larger in summer:
 
 | Setting | Value |
 |---|---|
 | Name | Losses |
-| Value | -2.7 |
-| Units | ML/day |
+| Formula | `-min(2.7, Dam / dt)` |
+| Output Units | ML/day |
 
-2. *Take the borehole away.* Open the example again, so that the Constant is gone, and change the formula of `Borehole` to `Pump * 0`.
+2. *Take the borehole away.* Open the example again, so that the losses are gone, and change the formula of `Borehole` to `Pump * 0`.
 
 HydroSim does not count runs for you. For this guide they were counted outside of it:
 

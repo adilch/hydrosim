@@ -1,7 +1,7 @@
 """
 docs/elements.md says what HydroSim does: every element, input, output, setting and word for a
-formula is in it, and the numbers of its examples are what the elements give. The numbers stand
-in the tables of the guide only, and are read from there.
+formula is in it, and the numbers in its tables are what the elements give. They are read from
+there. The numbers in its sentences are not checked: who changes the program has to read those too.
 """
 import ast
 import re
@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PyQt6.QtWidgets import QCheckBox, QLabel
 
 from hydrosim.engine.parser import _RESERVED, SAFE_AST_NODES, SAFE_FUNCTIONS, ExpressionParser
 from hydrosim.engine.results import ResultsStore
@@ -21,27 +22,31 @@ from hydrosim.gui.examples import EXAMPLES
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, LookupTable, RandomValue, Routing, Schedule, Switch, TimeHistoryResult,
-    TimeSeries, WaterStore,
+    ELEMENT_TYPES, Constant, Expression, LookupTable, Pool, RandomValue, Routing, Schedule, Switch,
+    TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import run_element, run_graph, run_settings
 
-ROOT  = Path(__file__).resolve().parents[2]
-GUIDE = ROOT / "docs" / "elements.md"
+ROOT   = Path(__file__).resolve().parents[2]
+GUIDE  = ROOT / "docs" / "elements.md"
+README = ROOT / "README.md"
 
-# The labels in the dialogs of the first elements, which have no list of fields
+# The labels in the dialogs of the first elements, which have no list of fields, and what each
+# sets. None: no example of the guide has it
 LABELS = {
     "Constant":   {"Value": "value", "Units": "units"},
-    "TimeSeries": {"Units": "units", "Interpolation": "interpolation"},
+    "TimeSeries": {"Units": "units", "Data Type": None, "Interpolation": "interpolation"},
     "WaterStore": {"Initial Storage": "initial_storage", "Lower Bound": "lower_bound",
-                   "Upper Bound": "upper_bound", "Units": "units"},
+                   "Upper Bound": "upper_bound", "Unbounded": None, "Units": "units"},
     "Reservoir":  {"Initial": "initial_volume", "Minimum": "min_volume", "Maximum": "max_volume",
-                   "Volume units": "volume_units", "Flow units": "flow_units"},
+                   "Unbounded": None, "Volume units": "volume_units", "Flow units": "flow_units"},
     "Expression": {"Formula": "formula", "Output Units": "output_units"},
-    "TimeHistoryResult": {},
+    "TimeHistoryResult": dict.fromkeys((
+        "Chart Title", "Y-axis Label", "Y-axis Units", "Show grid lines", "Y-axis Range", "Minimum",
+        "Maximum", "Auto")),
 }
 TABLES = {("Time (days)", "Value"): "data", ("Elevation (m)", "Volume", "Area (m²)"): "bathymetry",
           ("Statistic", "Value"): "statistics"}     # which is no value of a chart, but what it shows
@@ -50,6 +55,8 @@ TABLES = {("Time (days)", "Value"): "data", ("Elevation (m)", "Volume", "Area (m
 # See test_two_reservoirs_in_series_with_a_pencil
 SHARES  = ["Water that …", "… is in the first after the step", "… is in the second", "… has left"]
 IN_EACH = ["In the first", "In the second"]
+# See test_muskingum_with_a_pencil
+MUSKINGUM = ["Share of …", "Formula", "Here"]
 
 SIGNS = {
     ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "**", ast.Mod: "%",
@@ -69,6 +76,18 @@ def sections(path=GUIDE):
     return dict(zip(headings, parts[2::2]))
 
 
+def section(heading, path=GUIDE):
+    found = sections(path)
+    assert heading in found, f"{path.name} has no heading '{heading}'"
+    return found[heading]
+
+
+def only(found, what):
+    """The one that was found. If there is none, or more, the message says what was looked for."""
+    assert len(found) == 1, f"{what}: the guide has {len(found)} of it, and not one"
+    return found[0]
+
+
 def tables(text):
     """Each table of a text as a list of rows, with the header first."""
     found = []
@@ -83,8 +102,18 @@ def tables(text):
 
 def table(heading, *header):
     """The rows of the only table with this header below a heading."""
-    (rows,) = [rows[1:] for rows in tables(sections()[heading]) if rows[0] == list(header)]
-    return rows
+    return only([rows[1:] for rows in tables(section(heading)) if rows[0] == list(header)],
+                f"'{heading}', a table with the columns {' | '.join(header)}")
+
+
+def is_named(word, text):
+    """
+    If a label stands in a text as in the dialog: in italics, or in a cell of a table. A part of
+    another word does not count, such as the "low" in "below".
+    """
+    word  = re.escape(word)
+    cells = "\n".join(cell for rows in tables(text) for row in rows for cell in row)
+    return re.search(rf"(?<!\w){word}(?!\w)", cells) or re.search(rf"(?<!\*)\*{word}\*(?!\*)", text)
 
 
 def codes(cell):
@@ -110,11 +139,11 @@ def agrees(cell, value):
 
 def examples(type_name):
     """The worked examples of an element: for each the values it is set up with, and its table of steps."""
-    text = sections()[entry(type_name).label]
+    text = section(entry(type_name).label)
     for example in re.split(r"^\*\*Example\b", text, flags=re.MULTILINE)[1:]:
         values, start, steps = {}, None, None
         for header, *rows in tables(example):
-            if header == SHARES:
+            if header in (SHARES, MUSKINGUM):
                 continue
             if header == ["Setting", "Value"]:
                 rows   = {label: cell for label, cell in rows}
@@ -207,7 +236,7 @@ def test_every_element_has_its_place():
 @pytest.mark.parametrize("type_name", ELEMENT_TYPES)
 def test_inputs_outputs_and_settings_are_named(type_name):
     label, cls = entry(type_name).label, ELEMENT_TYPES[type_name]
-    text = sections()[label]
+    text = section(label)
     assert "In GoldSim:" in text, f"{label}: the guide does not say what it is in GoldSim"
 
     rows   = table(label, "", "Name", "Units", "What it is")
@@ -236,8 +265,16 @@ def test_inputs_outputs_and_settings_are_named(type_name):
                   for column in shown.columns]
     else:
         words = LABELS[type_name]
-    missing = [word for word in dict.fromkeys(words) if word.lower() not in text.lower()]
+    missing = [word for word in dict.fromkeys(words) if not is_named(word, text)]
     assert not missing, f"{label}: the guide does not name the settings {missing}"
+
+
+@pytest.mark.parametrize("type_name", LABELS)
+def test_the_labels_of_the_first_elements_are_in_their_dialogs(qtbot, type_name):
+    dialog = entry(type_name).dialog(ELEMENT_TYPES[type_name]("Shown"), ModelGraph())
+    qtbot.addWidget(dialog)
+    shown = {shown.text().split("  ")[0] for kind in (QLabel, QCheckBox) for shown in dialog.findChildren(kind)}
+    assert set(LABELS[type_name]) <= shown
 
 
 @pytest.mark.parametrize("type_name", ELEMENT_TYPES)
@@ -303,7 +340,8 @@ def test_two_reservoirs_in_series_with_a_pencil():
     into, first, second = [[number(cell) for cell in row[1:]] for row in table("Routing", *SHARES)]
     rows = table("Routing", "Day", "`inflow`", *IN_EACH, "`outflow`")
     assert len(rows) >= 3
-    (values,) = [values for values, _, (header, *_) in examples("Routing") if IN_EACH[0] in header]
+    values = only([values for values, _, (header, *_) in examples("Routing") if IN_EACH[0] in header],
+                  f"Routing, an example with the column {IN_EACH[0]}")
     inflow = [number(row[1]) for row in rows]
     both   = run_element(build("Routing", values), {"inflow": inflow})["in_transit"]
     half   = number(values["Travel time (days)"]) / 2       # the first knows nothing of the second
@@ -316,6 +354,54 @@ def test_two_reservoirs_in_series_with_a_pencil():
             assert agrees(cell, value), f"day {row[0]}: '{name}' is {cell} in the guide, and by hand {value:.6g}"
         assert agrees(cells[0], after) and agrees(cells[1], all_of_it - after), f"day {row[0]}"
         before = number(cells[0]), number(cells[1])
+
+
+def test_muskingum_with_a_pencil():
+    """The formulas of the shares, for the example and for other reaches and steps."""
+    rows    = table("Routing", *MUSKINGUM)
+    divisor = only(re.findall(r"With D = ([^,]+),", section("Routing")), "Routing, 'With D = …,'")
+    inflow  = [100, 30, 0, 50, 0, 0]
+
+    def by_hand(k, x, step):
+        def worked_out(formula, **names):
+            formula = formula.replace("×", "*").replace("−", "-")
+            return ExpressionParser(formula, {}).evaluate({"K": k, "X": x, "step": step, **names}, 0, 1)
+        total = worked_out(divisor)
+        return total, [worked_out(formula, D=total) for _, formula, _ in rows]
+
+    total, shares = by_hand(2, 0.25, 1)
+    assert f"which is {total:g} here" in section("Routing")
+    assert all(agrees(row[2], share) for row, share in zip(rows, shares, strict=True)), shares
+    for k, x, step in (2, 0.25, 1), (1, 0.2, 0.5), (3, 0.1, 1), (1.5, 0.3, 2):
+        now, before, again = by_hand(k, x, step)[1]
+        reach = Routing("Reach", method="muskingum", days=k, x=x)
+        given, last_in, last_out = [], 0.0, 0.0
+        for flow in inflow:
+            last_out = now * flow + before * last_in + again * last_out
+            last_in  = flow
+            given.append(last_out)
+        assert run_element(reach, {"inflow": inflow}, step)["outflow"] == pytest.approx(given), (k, x, step)
+
+
+def test_a_loss_that_stops_when_the_store_is_empty():
+    """The Constant that the guide warns of, and the formula that it gives instead."""
+    text = section("Pool")
+    loss = only([code for code in codes(text) if "min(" in code], "Pool, a formula for a loss")
+    rows = table("Pool", "Day", "River", "Storage with -4", "Town with -4",
+                 "Storage with the formula", "Town with the formula")
+    assert len(rows) >= 5
+    for formula, column in ("-4", 2), (loss, 4):
+        graph = ModelGraph()
+        dam   = Pool("Dam", initial=5, outlets=[["Town", 1, 1]])
+        river = TimeSeries("River", data=[[number(row[0]), number(row[1])] for row in rows])
+        taken = Expression("Losses", formula)
+        for element in (dam, river, taken):
+            editing.add(graph, element)
+        editing.link(graph, river.id, "value", dam.id, "inflow_1")
+        editing.link(graph, taken.id, "value", dam.id, "inflow_2")
+        given = run_graph(graph, run_settings(len(rows)), [(dam, "storage"), (dam, "Town")])
+        for row, *values in zip(rows, *given, strict=True):
+            assert agrees(row[column], values[0]) and agrees(row[column + 1], values[1]), (formula, row, values)
 
 
 # ── What holds for all ────────────────────────────────────────────────────────
@@ -346,7 +432,7 @@ def test_division_by_0():
 
 
 def test_the_line_in_the_log_about_a_division_by_0():
-    (line,) = re.findall(r"^> (.+)$", sections()["Division by 0"], re.M)
+    line = only(re.findall(r"^> (.+)$", section("Division by 0"), re.M), "Division by 0, a line of the log")
     graph, area = ModelGraph(), Schedule("Area", amount=0, other=1, lasts=12)
     runoff = Expression("Runoff", "1 / Area")
     for element in (area, runoff):
@@ -403,7 +489,7 @@ def test_floods_by_log_pearson(monkeypatch):
         fields[label].key: field_value(fields[label], value) for label, value in settings.items()})
     assert log.drawn == "once"
     log.set_parameters({"drawn": "step"})       # one for each row of the table
-    (formula,) = [code for code in codes(sections()[heading]) if "**" in code]
+    formula = only([code for code in codes(section(heading)) if "**" in code], f"'{heading}', a formula with **")
     flood = Expression("Flood", formula)
     editing.add(graph, log)
     editing.add(graph, flood)
@@ -414,7 +500,8 @@ def test_floods_by_log_pearson(monkeypatch):
 
 def test_the_line_of_medians():
     heading = "The median and the range"
-    header, *rows = next(rows for rows in tables(sections()[heading]) if rows[0][0] == "")
+    header, *rows = only([rows for rows in tables(section(heading)) if rows[0][0] == ""],
+                         f"'{heading}', a table with an empty first heading")
     *runs, median = [[number(cell) for cell in row[1:]] for row in rows]
     results = ResultsStore(np.arange(len(median)), [("Dam", "storage")], {}, runs=len(runs))
     results.get_runs("Dam", "storage")[:] = runs
@@ -432,7 +519,7 @@ def supply(change=lambda graph: None, seed=1):
     settings.seed = seed
     change(graph)
     outputs = {"dam": ("Dam", "storage"), "short": ("Shortage", "total"), "pump": ("Borehole", "value"),
-               "farm": ("Farm_need", "value"), "over": ("Dam", "overflow")}
+               "farm": ("Farm_need", "value")}
     chart = TimeHistoryResult("More")
     editing.add(graph, chart)
     for n, (name, output) in enumerate(outputs.values(), 1):
@@ -449,15 +536,15 @@ def supply(change=lambda graph: None, seed=1):
         "Runs with a shortage": ((runs["short"][:, -1] > 1e-6).sum(),),
         "Runs in which the borehole runs": ((runs["pump"] > 0).any(axis=1).sum(),),
         "Runs in which the farm is cut": ((runs["farm"] < 6).any(axis=1).sum(),),
-        "Runs in which the dam overflows": ((runs["over"] > 1e-6).any(axis=1).sum(),),
         "Largest shortage of a run (ML)": (runs["short"][:, -1].max(),),
     }
 
 
 def add_losses(graph):
-    """As the guide says: a Constant of so much, linked to the Sum of all inflows."""
-    (row,) = [row for row in table(WALK, "Setting", "Value") if row[0] == "Value"]
-    losses = Constant("Losses", number(row[1]), "ML/day")
+    """As the guide says: an Expression with this formula, linked to the Sum of all inflows."""
+    settings = {label: plain(value) for label, value in table(WALK, "Setting", "Value")}
+    assert list(settings) == ["Name", "Formula", "Output Units"], f"'{WALK}', the settings of the losses"
+    losses   = Expression(settings["Name"], settings["Formula"], settings["Output Units"])
     editing.add(graph, losses)
     editing.link(graph, losses.id, "value", graph.get_element_by_name("Inflow").id, "in_4")
 
@@ -494,12 +581,20 @@ def test_other_seeds_give_other_numbers_of_dry_years():
 def anchors(path):
     """The places that a link can lead to in a file, as GitHub names them."""
     text  = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)
+    names = []
     found = []
     for heading in re.findall(r"^#{1,6} (.+?)[ \t]*$", text, flags=re.MULTILINE):
         heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).replace("`", "").replace("*", "")
         name    = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
-        found.append(name if name not in found else f"{name}-{found.count(name)}")
+        found.append(f"{name}-{names.count(name)}" if name in names else name)
+        names.append(name)
     return found
+
+
+def test_equal_headings_are_counted(tmp_path):
+    path = tmp_path / "guide.md"
+    path.write_text("## Times\n### Example\n## Units\n### Example\n### Example\n", encoding="utf-8")
+    assert anchors(path) == ["times", "example", "units", "example-1", "example-2"]
 
 
 @pytest.mark.parametrize("name", ["docs/elements.md", "README.md"])
@@ -517,7 +612,7 @@ def test_every_link_leads_somewhere(name):
 
 
 def test_the_readme_lists_every_element():
-    rows = tables(sections(ROOT / "README.md")["Elements"])[0][1:]
+    rows = tables(section("Elements", README))[0][1:]
     links = [re.fullmatch(r"\[(.+)\]\(docs/elements\.md#(.+)\)", row[1]).groups() for row in rows]
     assert links == [(item.label, item.label.lower().replace(" ", "-")) for item in ENTRIES]
     assert [row[0] for row in rows if row[0]] == list(GROUPS)
