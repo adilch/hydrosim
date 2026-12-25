@@ -28,6 +28,37 @@ def _means(name: str, names: Iterable[str]) -> Callable[[str], bool]:
     return lambda word: word == name if len(same) > 1 else word.lower() == name.lower()
 
 
+def _shortest_loop(graph: nx.DiGraph, members: list[str]) -> list[str]:
+    """
+    The shortest loop among elements that hang together in one. Of several, the one that begins
+    first in the order of `members`, so that the order of the links makes no difference.
+    """
+    place = {member: n for n, member in enumerate(members)}
+    after = {member: sorted(graph.successors(member), key=place.__getitem__) for member in members}
+    best: list[str] = []
+    for n, start in enumerate(members):
+        # Step by step away from the start, but not to a member before it: the loops through
+        # that one are known. One that is as long as the best is of no use either.
+        came_from, reached, length = {start: ""}, [start], 1
+        leads_back = set(graph.predecessors(start))
+        while reached and not (best and length >= len(best)):
+            last = next((member for member in reached if member in leads_back), "")
+            if last:
+                best = []
+                while last:
+                    best.insert(0, last)
+                    last = came_from[last]
+                break
+            further = []
+            for member in reached:
+                for follower in after[member]:
+                    if follower not in came_from and place[follower] > n:
+                        came_from[follower] = member
+                        further.append(follower)
+            reached, length = further, length + 1
+    return best
+
+
 class ModelGraph:
     """
     Single source of truth for the model structure.
@@ -257,7 +288,7 @@ class ModelGraph:
         if self.would_loop(from_elem.id, to_elem.id):
             raise ValueError(
                 f"Connection from '{from_elem.name}' to '{to_elem.name}' "
-                f"would create a circular dependency. {BREAK_A_LOOP}"
+                f"would create a circular dependency. {BREAK_A_LOOP}."
             )
         if self._should_add_nx_edge(from_elem):
             self._nx_graph.add_edge(
@@ -347,8 +378,7 @@ class ModelGraph:
         Raises CircularDependencyError if a cycle exists among non-stock elements.
         """
         if not nx.is_directed_acyclic_graph(self._nx_graph):
-            cycles = list(nx.simple_cycles(self._nx_graph))
-            raise CircularDependencyError(cycles)
+            raise CircularDependencyError(list(self.loops().values()))
 
         sorted_ids = list(nx.topological_sort(self._same_step_graph()))
 
@@ -365,6 +395,23 @@ class ModelGraph:
     def has_cycle(self) -> bool:
         """True if a circular dependency exists among non-stock elements."""
         return not nx.is_directed_acyclic_graph(self._nx_graph)
+
+    def loops(self, further: Iterable[tuple[str, str]] = ()) -> dict[frozenset[str], list[str]]:
+        """
+        Every group of elements that hang together in a loop, with one of its loops: the
+        shortest, from the first of its elements in the order of the model. Never all of
+        them, because 12 formulas that all use each other have millions.
+        `further` are links that are not there, as (from_id, to_id), and count as if they were.
+        """
+        graph = self._nx_graph.copy()
+        graph.add_edges_from((a, b) for a, b in further if self._should_add_nx_edge(self._elements[a]))
+        place = {element_id: n for n, element_id in enumerate(self._elements)}
+        found = {
+            frozenset(group): _shortest_loop(graph.subgraph(group), sorted(group, key=place.__getitem__))
+            for group in nx.strongly_connected_components(graph)
+            if len(group) > 1 or graph.has_edge(*group, *group)
+        }
+        return dict(sorted(found.items(), key=lambda item: place[item[1][0]]))
 
     def would_loop(self, from_id: str, to_id: str) -> bool:
         """

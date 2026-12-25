@@ -17,6 +17,7 @@ from hydrosim.model.base import (
     SimulationSettings,
 )
 from hydrosim.engine.runner              import SimulationRunner
+from hydrosim.model.fields               import sentences
 from hydrosim.model.elements             import ELEMENT_TYPES
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.timeseries  import TimeSeries, InterpolationType
@@ -101,7 +102,7 @@ def test_missing_required_port_non_isolated():
     c  = Constant(name="A", value=1.0)
     ex = Expression(name="Calc", formula="A + B")   # two required ports
     th = TimeHistoryResult(name="Plot")
-    for el in [c, ex, th]: g.add_element(el)
+    for el in [c, ex, th, Constant(name="B", value=1.0)]: g.add_element(el)
     g.add_connection(Connection("", c.id, "value", ex.id, "A"))
     g.add_connection(Connection("", ex.id, "value", th.id, "series_1"))
     # ex is non-isolated (has connections) but 'B' is unconnected and required
@@ -227,8 +228,8 @@ def test_a_new_element_without_links_does_not_stop_a_run(name):
     (said,) = [w.message for w in ModelValidator(g).get_warnings(settings) if w.element_id == new.id
                and w.code != WARN_MISSING_DESCRIPTION]
     problems = [e.message.removeprefix("'New': ") for e in new.validate()]
-    assert said == "'New' is not linked and is left out." + (
-        f" It also needs attention: {'; '.join(problems)}" if problems else "")
+    assert said == "'New' is not linked and is left out" + (
+        f". It also needs attention: {'; '.join(problems)}" if problems else "")
 
 
 def test_what_an_element_without_links_needs():
@@ -239,9 +240,9 @@ def test_what_an_element_without_links_needs():
     assert [w.message for w in ModelValidator(g).get_warnings() if w.code == WARN_ISOLATED_ELEMENT] == [
         "'Losses' is not linked and is left out. It also needs attention: The formula is not finished: "
         'something is missing after "("',
-        "'Flow' is not linked and is left out. It also needs attention: time values must be strictly increasing "
-        "(row 1: 1 <= 1)",
-        "'Spare' is not linked and is left out."]
+        "'Flow' is not linked and is left out. It also needs attention: Time values must be strictly increasing "
+        "(row 2)",
+        "'Spare' is not linked and is left out"]
 
 
 def test_a_time_series_without_links_needs_no_data_for_the_run():
@@ -253,7 +254,7 @@ def test_a_time_series_without_links_needs_no_data_for_the_run():
 
 # ── Nothing to show ───────────────────────────────────────────────────────────
 
-NOTHING_TO_SHOW = "No output is linked to a Time History, so there will be nothing to show."
+NOTHING_TO_SHOW = "No output is linked to a Time History, so there will be nothing to show"
 
 
 def test_a_run_that_keeps_no_results():
@@ -274,7 +275,7 @@ def _about_names(*names):
         g.add_element(Constant(name, 1.0))
     settings = SimulationSettings(0.0, 5.0, 1.0, "elapsed", None)
     assert ModelValidator(g).validate_all(settings) == [] and SimulationRunner(g, settings).run().is_complete
-    return [w.message for w in ModelValidator(g).get_warnings(settings) if w.code == WARN_NAME]
+    return [sentences(w.message, w.suggestion) for w in ModelValidator(g).get_warnings(settings) if w.code == WARN_NAME]
 
 
 def test_names_that_are_there_more_than_once():
@@ -354,36 +355,37 @@ def test_warn_timeseries_too_short():
 
 
 @pytest.mark.parametrize("data_end, end, dt, runs_to", [
-    (364, 365, 1, "365"), (363, 365, 7, "364"), (364, 365, 7, None),
-    (10, 11, 4, "12"), (11, 11, 4, None),       # the last step begins at 8
+    (364, 365, 1, None), (363, 365, 1, "365"),
+    (357, 365, 7, None), (356, 365, 7, "364"),  # the run is a day shorter, and its last step begins on day 357
+    (8, 11, 4, None), (7, 11, 4, "12"),         # and here on day 8
 ])
-def test_a_time_series_must_last_as_long_as_the_run(data_end, end, dt, runs_to):
-    """Which is not the end time if that is no whole number of steps away."""
+def test_a_time_series_must_last_until_the_last_step_begins(data_end, end, dt, runs_to):
+    """No value is read later. The run need not end at the end time, if that is no whole number of steps away."""
     g = ModelGraph()
     rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
     g.add_element(rain); g.add_element(chart)
     g.add_connection(_conn(rain, "value", chart, "series_1"))
     warnings = ModelValidator(g).get_warnings(SimulationSettings(0.0, end, dt, "elapsed", None))
     assert [w.message for w in warnings if w.code == "TIMESERIES_SHORT"] == ([] if runs_to is None else [
-        f"'R': data ends at t={data_end} but simulation runs to t={runs_to}. Flat extrapolation will be used."])
+        f"The data of 'R' end on day {data_end}, and the run goes on to day {runs_to} with the last value"])
 
 
 @pytest.mark.parametrize("start, end, dt, data_end, runs_to", [
-    (0.2083, 3.2083, 0.25, 3.2083, None), (0.2083, 3.2083, 0.25, 3.208333, None),
-    (0.2083, 3.2083, 0.25, 3.2, "3.208333333"), (0, 3.6667, 2, 3.666667, None),     # it goes on to day 4
+    (0.2083, 3.2083, 0.25, 2.9583, None), (0.2083, 3.2083, 0.25, 2.958333, None),
+    (0.2083, 3.2083, 0.25, 2.95, "3.208333333"), (0, 3.6667, 2, 2, None), (0, 3.6667, 2, 1.99, "4"),
     # Typed like the start, 1/18, which exact_time() knows only on the first day
-    (0.0556, 3.0556, 1, 3.0556, None), (0.0556, 3.0556, 1, 2.0556, "3.055555556"),
-    # As typed, the first two of these end a hair before the run
-    (0, 1, 0.25, 0.999999, None), (0, 3.083333, 1 / 24, 3.0833, None), (0.1111, 0.2222, 1 / 90, 0.2222, None),
+    (0.0556, 3.0556, 1, 2.0556, None), (0.0556, 3.0556, 1, 1.0556, "3.055555556"),
+    # As typed, the first of these end a hair before the last step begins
+    (0, 1, 0.25, 0.749999, None), (0, 3.083333, 1 / 24, 3.041666, None), (0.1111, 0.2222, 1 / 90, 0.2111, None),
 ])
-def test_a_time_series_that_ends_with_a_rounded_end_time(start, end, dt, data_end, runs_to):
+def test_a_time_series_that_ends_with_a_rounded_time(start, end, dt, data_end, runs_to):
     g = ModelGraph()
     rain, chart = TimeSeries(name="R", data=[[0, 0], [data_end, 5]]), TimeHistoryResult(name="Plot")
     g.add_element(rain); g.add_element(chart)
     g.add_connection(_conn(rain, "value", chart, "series_1"))
     warnings = ModelValidator(g).get_warnings(SimulationSettings(start, end, dt, "elapsed", None))
     assert [w.message for w in warnings if w.code == "TIMESERIES_SHORT"] == ([] if runs_to is None else [
-        f"'R': data ends at t={data_end} but simulation runs to t={runs_to}. Flat extrapolation will be used."])
+        f"The data of 'R' end on day {data_end}, and the run goes on to day {runs_to} with the last value"])
 
 
 def test_no_timeseries_warning_when_covers_period():

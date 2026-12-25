@@ -1,8 +1,6 @@
 """Constant element — a fixed scalar value that never changes during simulation."""
 from __future__ import annotations
 
-import math
-
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
@@ -10,6 +8,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import is_finite
 
 
 class Constant(ElementBase):
@@ -40,11 +39,11 @@ class Constant(ElementBase):
 
     def validate(self) -> list[ValidationError]:
         errors = []
-        if not math.isfinite(self.value):
+        if not is_finite(self.value):
             errors.append(ValidationError(
                 code=ERR_INVALID_PARAMETER,
                 element_id=self.id,
-                message=f"'{self.name}': value must be a finite number (got {self.value})",
+                message=f"'{self.name}': Value must be a number",
             ))
         return errors
 

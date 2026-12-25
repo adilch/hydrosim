@@ -146,7 +146,7 @@ def test_the_model_check_names_what_is_missing():
     assert ModelValidator(graph).validate_all() == []
     editing.delete(graph, [rain.id])
     messages = [error.message for error in ModelValidator(graph).validate_all()]
-    assert "'Pick': formula references unknown element 'Rain'" in messages
+    assert "'Pick': A formula uses 'Rain', but no element has that name" in messages
     assert not any("Storage" in message for message in messages)
 
 

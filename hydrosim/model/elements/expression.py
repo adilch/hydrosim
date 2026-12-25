@@ -106,22 +106,14 @@ class Expression(ElementBase):
 
     def validate(self) -> list[ValidationError]:
         from hydrosim.engine.parser import ExpressionParser
-        errors = []
-        if not self.formula.strip():
-            errors.append(ValidationError(
+        return [
+            ValidationError(
                 code=ERR_INVALID_FORMULA,
                 element_id=self.id,
-                message=f"'{self.name}': formula is empty",
-            ))
-            return errors
-        syntax_errors = ExpressionParser.validate_syntax(self.formula)
-        for msg in syntax_errors:
-            errors.append(ValidationError(
-                code=ERR_INVALID_FORMULA,
-                element_id=self.id,
-                message=f"'{self.name}': {msg}",
-            ))
-        return errors
+                message=f"'{self.name}': {problem}",
+            )
+            for problem in ExpressionParser.validate_syntax(self.formula)
+        ]
 
     def prepare(self, name_to_id: dict[str, str]) -> None:
         """
@@ -178,7 +170,7 @@ class Expression(ElementBase):
         p = data["parameters"]
         return cls(
             name=data["name"],
-            formula=p.get("formula", ""),
+            formula=p.get("formula") or "",      # a file can have null
             output_units=p.get("output_units", "-"),
             description=data.get("description", ""),
             element_id=data.get("id"),

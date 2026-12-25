@@ -30,7 +30,7 @@ from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import runs_text, step_text, steps_text
+from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.validator import ModelValidator
@@ -854,10 +854,8 @@ class MainWindow(QMainWindow):
         if self._graph.element_count == 0:
             self._warn("Cannot Run", "Add elements to the model first.")
             return
-        if self._sim_settings.n_steps < 1:
-            self._warn("Cannot Run", (
-                "The run settings give no timestep. Enter a later end time or a smaller "
-                "timestep in Run > Settings."))
+        for error in ModelValidator(self._graph).check_steps(self._sim_settings):
+            self._warn("Cannot Run", sentences(error.message, error.suggestion))
             return
 
         # The run gets a model of its own, so that this one can be edited meanwhile

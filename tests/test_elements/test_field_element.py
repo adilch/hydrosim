@@ -18,7 +18,7 @@ from hydrosim.model.elements import (
     ELEMENT_TYPES, Expression, Lag, Reservoir, RunningTotal, TimeHistoryResult, TimeSeries,
 )
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field
+from hydrosim.model.fields import Field, sentences
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import WARN_ISOLATED_ELEMENT, ModelValidator
@@ -391,8 +391,8 @@ def test_file_where_it_is_unclear_what_applies(method, shares, monkeypatch):
         validator = ModelValidator(ModelSerialiser.from_dict(file)[0])
         assert validator.validate_all() == []       # it has no links
         (message,) = [w.message for w in validator.get_warnings() if w.code == WARN_ISOLATED_ELEMENT]
-        assert message == "'R' is not linked and is left out." + (
-            " It also needs attention: Method must be one of: Delay, Table" if method == "gone" else "")
+        assert message == "'R' is not linked and is left out" + (
+            ". It also needs attention: Method must be one of: Delay, Table" if method == "gone" else "")
 
 
 @pytest.mark.parametrize("key, value, reason", [
@@ -570,5 +570,5 @@ def test_loop_message_names_lag():
     assert editing.formula_problem(graph, x.id, "Y").endswith(ending)
 
     graph._nx_graph.add_edge(y.id, x.id)    # links cannot make this any more
-    (message,) = [e.message for e in ModelValidator(graph).validate_all() if "ircular" in e.message]
-    assert message.endswith(ending)
+    (loop,) = [e for e in ModelValidator(graph).validate_all() if "loop" in e.message]
+    assert sentences(loop.message, loop.suggestion).endswith(ending)

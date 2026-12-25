@@ -178,12 +178,15 @@ def test_the_log_names_what_is_left_out_and_what_there_is_to_look_at(qapp):
     assert lines[1:-1] == [
         "Execution order: Flow  ►  Lake",
         "Unused elements (3):",
-        "  Time Series 'Rain' is not linked and is left out. It also needs attention: time series has no data rows",
-        "  Water Store 'Tank' is not linked and is left out.",
-        "  Constant 'LAKE' is not linked and is left out.",
+        "  Time Series 'Rain' is not linked and is left out. It also needs attention: Time series must have at least one row. "
+        "Link it, or delete it if it is not needed.",
+        "  Water Store 'Tank' is not linked and is left out. Link it, or delete it if it is not needed.",
+        "  Constant 'LAKE' is not linked and is left out. Link it, or delete it if it is not needed.",
         "Warnings (3):",
-        "  ⚠  Units mismatch: 'Flow.value' (m3/day) → 'Lake.inflow' (ML/day)",
-        "  ⚠  No output is linked to a Time History, so there will be nothing to show.",
+        "  ⚠  Units do not match: 'Flow.value' is in m3/day, and 'Lake.inflow' is in ML/day. "
+        "Check the numbers and the units, as nothing is converted.",
+        "  ⚠  No output is linked to a Time History, so there will be nothing to show. "
+        "Link the outputs that you want to see to one.",
         "  ⚠  2 elements have the name 'Lake'. Give each a name of its own, so that formulas and results can tell them apart."]
 
 
@@ -191,7 +194,8 @@ def test_missing_descriptions_are_for_the_debug_log(qapp):
     graph = with_a_chart(model(WaterStore("Lake", 5, description="Behind the weir"), inflow=3), "Lake.storage")
     lines = run_log(graph, run_settings(4))
     assert [line for line in lines if "description" in line] == [
-        "[DEBUG] 'to_inflow': description field is empty", "[DEBUG] 'Chart': description field is empty"]
+        f"[DEBUG] '{name}' has no description. Write what it stands for, for others who read the model."
+        for name in ("to_inflow", "Chart")]
     assert not any(line.startswith("Warnings") for line in lines)
 
 
@@ -229,7 +233,7 @@ def test_the_debug_log_names_errors_without_codes(window, qtbot):
     window._act_debug.setChecked(True)
     window._act_run.trigger()
     (error,) = [line for line in log(window) if "✗" in line]
-    assert error.startswith("  ✗  'Lake': initial_storage (5")
+    assert error.startswith("  ✗  'Lake': Initial storage (5")
 
 
 @pytest.mark.parametrize("end", [1e300, 60_000_000.0])

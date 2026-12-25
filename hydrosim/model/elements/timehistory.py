@@ -8,6 +8,7 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import number_text
 
 
 class TimeHistoryResult(ElementBase):
@@ -57,8 +58,8 @@ class TimeHistoryResult(ElementBase):
                     code=ERR_INVALID_PARAMETER,
                     element_id=self.id,
                     message=(
-                        f"'{self.name}': y_min ({self.y_min}) must be "
-                        f"less than y_max ({self.y_max})"
+                        f"'{self.name}': Y-axis minimum ({number_text(self.y_min)}) must be "
+                        f"less than maximum ({number_text(self.y_max)})"
                     ),
                 ))
         return errors

@@ -45,7 +45,7 @@ def test_a_sum_of_nothing_is_reported():
     graph.add_element(other)
     editing.link(graph, total.id, "total", other.id, "in_1")
     assert [e.message for e in ModelValidator(graph).validate_all()] == [
-        "'Total' has unconnected required input port 'in_1'"]
+        "'Total' has nothing linked to its input 'in_1'"]
 
 
 def test_always_one_free_input():

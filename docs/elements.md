@@ -93,7 +93,7 @@ HydroSim does not convert units. It shows what you type and calculates with the 
 
 - Flows have to be **per day** wherever they go into a store, because the volume of a step is flow × days. A flow in m3/s into a store in m3 gives a wrong volume. Multiply it by 86,400 first: 1 m3/s is 86,400 m3/day or 86.4 ML/day.
 - 1 mm of rain on 1 km2 is 1 ML, or 1,000 m3.
-- If a link joins two different units, the log warns: "Units mismatch". (**View > Show Simulation Log** shows the log.) The run goes on, and nothing is converted. Check the numbers and the labels. The warning compares the text only, so "ML/d" and "ML/day" are different for it.
+- If a link joins two different units, the log warns: "Units do not match". (**View > Show Simulation Log** shows the log.) The run goes on, and nothing is converted. Check the numbers and the labels. The warning compares the text only, so "ML/d" and "ML/day" are different for it.
 - "-" means no units. A link from or to it is never warned about, also if the numbers do not fit.
 
 No warning is therefore no proof that the units are right.
@@ -158,7 +158,7 @@ In GoldSim: Time Series.
 |---|---|---|---|
 | out | `value` | Units | the number that holds at the start of the step |
 
-**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end before the run does.
+**Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. The log warns if the data end before the last step of the run begins.
 
 **What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 

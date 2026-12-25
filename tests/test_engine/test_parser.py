@@ -688,5 +688,5 @@ def test_an_unknown_name_in_a_side_that_is_not_chosen(formula):
     for element in (Constant("Dam", 100), Expression("Release", formula)):
         editing.add(graph, element)
     found = [error.message for error in ModelValidator(graph).validate_all()]
-    assert "'Release': formula references unknown element 'Dma'" in found and len(found) == 2
+    assert found == ["'Release': The formula uses 'Dma', but no element has that name"]
     assert editing.unknown_names(graph, formula) == "Unknown element(s): Dma"

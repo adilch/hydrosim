@@ -11,18 +11,17 @@ Extends the WaterStore concept with:
 """
 from __future__ import annotations
 
-import math
 from typing import Optional
 
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
-    ERR_BOUNDS_VIOLATION,
     ERR_INVALID_PARAMETER,
     RunInfo,
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import amount_errors, is_finite
 from hydrosim.model.rounding import is_on, without_rounding
 
 # Common unit presets shown in the dialog dropdowns
@@ -260,60 +259,23 @@ class Reservoir(ElementBase):
     # ── Validation ────────────────────────────────────────────────────────────
 
     def validate(self) -> list[ValidationError]:
-        errors = []
+        def wrong(problem: str) -> ValidationError:
+            return ValidationError(ERR_INVALID_PARAMETER, self.id, f"'{self.name}': {problem}")
 
-        for name, val in [("initial_volume", self.initial_volume),
-                          ("min_volume",     self.min_volume)]:
-            if not math.isfinite(val):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': {name} must be a finite number",
-                ))
+        if is_finite(self.initial_volume):
+            errors = amount_errors(
+                self, ("Initial volume", self.initial_volume), ("Minimum volume", self.min_volume),
+                ("Maximum volume", self.max_volume))
+        else:
+            errors = [wrong("Initial volume must be a number")]
 
-        if self.max_volume is not None:
-            if not math.isfinite(self.max_volume):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': max_volume must be a finite number",
-                ))
-            elif self.max_volume <= self.min_volume:
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': max_volume must be greater than min_volume",
-                ))
-            elif not (self.min_volume <= self.initial_volume <= self.max_volume):
-                errors.append(ValidationError(
-                    code=ERR_BOUNDS_VIOLATION, element_id=self.id,
-                    message=(f"'{self.name}': initial_volume ({self.initial_volume}) "
-                             f"is outside bounds [{self.min_volume}, {self.max_volume}]"),
-                ))
-        elif self.initial_volume < self.min_volume:
-            errors.append(ValidationError(
-                code=ERR_BOUNDS_VIOLATION, element_id=self.id,
-                message=(f"'{self.name}': initial_volume ({self.initial_volume}) "
-                         f"is below min_volume ({self.min_volume})"),
-            ))
-
-        # Bathymetry checks
-        ev_rows = self._valid_ev_rows()
-        if len(ev_rows) >= 2:
-            elevs = [r[0] for r in ev_rows]
-            vols  = [r[1] for r in ev_rows]
-            for i in range(1, len(elevs)):
-                if elevs[i] <= elevs[i - 1]:
-                    errors.append(ValidationError(
-                        code=ERR_INVALID_PARAMETER, element_id=self.id,
-                        message=f"'{self.name}': bathymetry elevations must be strictly increasing",
-                    ))
-                    break
-            for i in range(1, len(vols)):
-                if vols[i] < vols[i - 1]:
-                    errors.append(ValidationError(
-                        code=ERR_INVALID_PARAMETER, element_id=self.id,
-                        message=f"'{self.name}': bathymetry volumes must be non-decreasing",
-                    ))
-                    break
-
+        # The rows are sorted by elevation, so only two that have the same one can be wrong
+        rows  = self._valid_ev_rows()
+        pairs = list(zip(rows, rows[1:]))
+        if any(elevation <= before for (before, _), (elevation, _) in pairs):
+            errors.append(wrong("Elevations must be strictly increasing"))
+        if any(volume < before for (_, before), (_, volume) in pairs):
+            errors.append(wrong("Volumes must be non-decreasing with elevation"))
         return errors
 
     # ── Serialisation ─────────────────────────────────────────────────────────

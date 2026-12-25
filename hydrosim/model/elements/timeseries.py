@@ -1,6 +1,9 @@
 """TimeSeries element — time-varying input from a table of (time, value) pairs."""
 from __future__ import annotations
 
+import math
+import operator
+
 import numpy as np
 from scipy.interpolate import interp1d
 
@@ -17,6 +20,7 @@ from hydrosim.model.base import (
     TimeSeriesType,
     ValidationError,
 )
+from hydrosim.model.fields import is_finite
 
 
 class TimeSeries(ElementBase):
@@ -57,43 +61,26 @@ class TimeSeries(ElementBase):
                               "Interpolated value at the current timestep")
 
     def validate(self) -> list[ValidationError]:
-        errors = []
+        code, problem = ERR_INVALID_PARAMETER, self._row_problem()
         if not self.data:
-            errors.append(ValidationError(
-                code=ERR_EMPTY_TIMESERIES,
-                element_id=self.id,
-                message=f"'{self.name}': time series has no data rows",
-            ))
-            return errors
+            code, problem = ERR_EMPTY_TIMESERIES, "Time series must have at least one row"
+        return [ValidationError(code, self.id, f"'{self.name}': {problem}")] if problem else []
 
+    def _row_problem(self) -> str:
+        """The first row that cannot be used, or "". The rows are looked at one by one only if there is one."""
         times  = [row[0] for row in self.data]
         values = [row[1] for row in self.data]
-
-        # Strictly increasing times
-        for i in range(1, len(times)):
-            if times[i] <= times[i - 1]:
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=(
-                        f"'{self.name}': time values must be strictly increasing "
-                        f"(row {i}: {times[i]} <= {times[i-1]})"
-                    ),
-                ))
-                break
-
-        # No NaN / Inf
-        import math
-        for i, (t, v) in enumerate(zip(times, values)):
-            if not math.isfinite(t) or not math.isfinite(v):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=f"'{self.name}': NaN or Inf value at row {i}",
-                ))
-                break
-
-        return errors
+        try:
+            are_numbers = all(map(math.isfinite, times)) and all(map(math.isfinite, values))
+        except OverflowError:       # see is_finite()
+            are_numbers = False
+        if not are_numbers:
+            row = next(n for n, cells in enumerate(zip(times, values), 1) if not all(map(is_finite, cells)))
+            return f"Row {row} must have a number for its time and for its value"
+        if not all(map(operator.lt, times, times[1:])):
+            row = next(n for n, (before, time) in enumerate(zip(times, times[1:]), 2) if time <= before)
+            return f"Time values must be strictly increasing (row {row})"
+        return ""
 
     def prepare(self, settings: SimulationSettings | None = None) -> None:
         """

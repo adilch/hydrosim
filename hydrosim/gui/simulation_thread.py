@@ -12,7 +12,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from hydrosim.gui import catalogue
 from hydrosim.model.base import WARN_MISSING_DESCRIPTION, SimulationSettings, SimulationAborted
-from hydrosim.model.fields import runs_text, step_text, steps_text
+from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 
 
 # For how long at most the window waits for its turn while a run calculates, in seconds. Python's
@@ -95,16 +95,16 @@ class SimulationThread(QThread):
             self.log_msg.emit(f"Unused elements ({len(isolated_warns)}):")
             for w in isolated_warns:
                 type_name = type(self._graph.get_element(w.element_id)).__name__
-                self.log_msg.emit(f"  {catalogue.entry(type_name).label} {w.message}")
+                self.log_msg.emit(f"  {catalogue.entry(type_name).label} {sentences(w.message, w.suggestion)}")
 
         if other_warns:
             self.log_msg.emit(f"Warnings ({len(other_warns)}):")
             for w in other_warns:
-                self.log_msg.emit(f"  ⚠  {w.message}")
+                self.log_msg.emit(f"  ⚠  {sentences(w.message, w.suggestion)}")
 
         if self._debug_mode:
             for w in no_descriptions:
-                self._dbg(w.message)
+                self._dbg(sentences(w.message, w.suggestion))
 
         if not warnings and self._debug_mode:
             self._dbg("No validation warnings.")

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from hydrosim.engine.parser import ExpressionParser
+from hydrosim.model.base import ERR_BOUNDS_VIOLATION, ERR_INVALID_PARAMETER, ElementBase, ValidationError
 
 _KINDS = {   # kind: what a value of it is called in a message
     "number":  "a number",
@@ -85,7 +86,7 @@ class Field:
         if wrong_kind:
             return wrong_kind
         if self.kind in ("number", "integer"):
-            if not _is_finite(value) or (self.kind == "integer" and value != int(value)):
+            if not is_finite(value) or (self.kind == "integer" and value != int(value)):
                 return self._must_be()
             return self._range_problem(value)
         if self.kind == "choice" and value not in (stored for stored, _ in self.options):
@@ -143,7 +144,7 @@ class Field:
 
 def number_text(value: object) -> str:
     """A number for people to read, 2.0 as "2". "?" for anything that is not one."""
-    if not isinstance(value, (int, float)) or not _is_finite(value):
+    if not isinstance(value, (int, float)) or not is_finite(value):
         return "?"
     return f"{value:.10g}"
 
@@ -182,8 +183,40 @@ def runs_text(runs: int, steps: int) -> str:
     return f"{runs:,} runs of {steps_text(steps)}"
 
 
-def _is_finite(value: float) -> bool:
+def sentences(*texts: str) -> str:
+    """Texts such as a problem and its advice in one line, each with a full stop if it has no end."""
+    return " ".join(text if text.endswith((".", "?", "!")) else f"{text}." for text in texts if text)
+
+
+def amount_errors(
+    element: ElementBase, first: tuple[str, float], lowest: tuple[str, float], highest: tuple[str, float | None]
+) -> list[ValidationError]:
+    """
+    Why a store cannot start with an amount, or cannot have these limits. Each is given with
+    its label, and the highest is None if there is none. (An amount that is no number has always
+    been accepted then. The results are no numbers either.)
+    """
+    (name, amount), (low_name, low), (high_name, high) = first, lowest, highest
+    code     = ERR_INVALID_PARAMETER
+    problems = [f"{label} must be a number" for label, value in (lowest, highest)
+                if value is not None and not is_finite(value)]
+    if problems:
+        pass
+    elif high is not None and high <= low:
+        problems = [f"{high_name} ({number_text(high)}) must be greater than {low_name.lower()} ({number_text(low)})"]
+    elif amount < low if high is None else not low <= amount <= high:
+        if is_finite(amount):
+            code     = ERR_BOUNDS_VIOLATION
+            allowed  = f"{number_text(low)} or more" if high is None else f"from {number_text(low)} to {number_text(high)}"
+            problems = [f"{name} ({number_text(amount)}) must be {allowed}"]
+        else:
+            problems = [f"{name} must be a number"]
+    return [ValidationError(code, element.id, f"'{element.name}': {problem}") for problem in problems]
+
+
+def is_finite(value: float) -> bool:
+    """False also for a whole number that is too large to calculate with."""
     try:
         return math.isfinite(value)
-    except OverflowError:   # a whole number with hundreds of digits
+    except OverflowError:   # it has hundreds of digits
         return False

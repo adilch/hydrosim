@@ -81,7 +81,7 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> list[str]:
             old_names.setdefault(new, []).append(name)
         for new, names in old_names.items():
             if len(names) > 1:
-                named  = (element_id, _output(element, new.partition(".")[2]))
+                named  = (element_id, output_named(element, new.partition(".")[2]))
                 linked = [links[name] for name in names if name in links]
                 reads  = {(c.from_element_id, c.from_port_name) for c in linked}
                 if len(linked) < len(names):
@@ -279,7 +279,7 @@ def named_output(
     """
     name, _, port = reference.partition(".")
     element = graph.get_element_by_name(name)
-    return (None, None) if element is None else (element, _output(element, port))
+    return (None, None) if element is None else (element, output_named(element, port))
 
 
 def formula_problem(graph: ModelGraph, element_id: str, formula: str) -> str:
@@ -373,7 +373,7 @@ def _with_formulas(graph: ModelGraph) -> list[ElementBase]:
     return [el for el in graph.elements.values() if el.formulas()]
 
 
-def _output(element: ElementBase, port: str) -> str | None:
+def output_named(element: ElementBase, port: str) -> str | None:
     """The output that `port` means in any spelling of its case, or the main one for ""."""
     if not port:
         return main_output(element)
@@ -497,7 +497,7 @@ def _formula_problem(
             continue
         if graph.would_loop(source.id, element_id):
             return (f"'{name}' cannot use '{source.name}', because "
-                    f"'{source.name}' is itself calculated from '{name}'. {BREAK_A_LOOP}")
+                    f"'{source.name}' is itself calculated from '{name}'. {BREAK_A_LOOP}.")
     return ""
 
 

@@ -941,8 +941,9 @@ FARM_AND_TOWN = [["Farm", 0.2], ["Town", 0.1]]
 OTHER_TOWN    = [["Mill", 0.3], ["Town", 0.2]]      # Town is gone, and Farm is called Town
 CITY_AND_FARM = [["City", 0.1], ["Farm", 0.2]]      # Town is called City
 
-OPEN_TOWN = ["'X' has unconnected required input port 'Weir.Town'"]
-OPEN_CITY = ["'X' has unconnected required input port 'Weir.City'"]
+OPEN_TOWN = ["'X': The formula uses 'Weir.Town', but the link is missing"]
+OPEN_CITY = ["'X': The formula uses 'Weir.City', but the link is missing"]
+NO_TOWN   = ["'X': The formula uses 'Weir.Town', but 'Weir' has no output 'Town'"]
 
 
 def rows_of(outlets):
@@ -975,7 +976,7 @@ def result(g, x):
 
 @pytest.mark.parametrize("formula, before, after, new_formula, removed, expected", [
     # The first outlet is gone, and another one is the first
-    ("Weir", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town", ["Weir.Town → X"], NO_TOWN),
     ("Weir", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
     ("Weir.Town", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
     # It is only in another place
@@ -992,7 +993,7 @@ def result(g, x):
     ("Weir + Weir.Town", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
     ("Weir.Town + Weir", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
     ("Weir + Weir.Town", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town + Weir.Town",
-     ["Weir.Town → X"], OPEN_TOWN),
+     ["Weir.Town → X"], NO_TOWN),
     # The outlet that is gone and the one that has its name now would become one input
     ("Weir.Town + Weir.Farm", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town + Weir.Town",
      ["Weir.Farm → X", "Weir.Town → X"], OPEN_TOWN),
@@ -1053,7 +1054,7 @@ def test_a_formula_that_cannot_be_used_does_not_spoil_the_model(formula, outlets
     ("Weir.Farm", [["Town", 0.2]], [1], "Weir.Town", [], 20),
     ("Weir.Town", [["Town", 0.2]], None, "Weir.Town", [], 20),
     ("Weir.Farm", [["Town", 0.2]], None, "Weir.Farm", ["Weir.Farm → X"],
-     ["'X' has unconnected required input port 'Weir.Farm'"]),
+     ["'X': The formula uses 'Weir.Farm', but 'Weir' has no output 'Farm'"]),
     # Town is removed, and another Town is added
     ("Weir", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
     ("Weir.Farm", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Farm", [], 20),
@@ -1070,8 +1071,8 @@ def test_what_a_formula_reads_goes_by_the_rows(formula, after, rows, new_formula
 @pytest.mark.parametrize("formula, removed, expected", [
     ("Weir.Mill", [], 40),
     ("Weir.Farm + Weir.Mill * 10", [], 440),
-    ("Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
-    ("Weir", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Town", ["Weir.Town → X"], NO_TOWN),
+    ("Weir", ["Weir.Town → X"], NO_TOWN),
     ("Weir.remainder", [], 0),
 ])
 def test_equal_amounts_do_not_shift_the_links(formula, removed, expected, rows):
@@ -1209,7 +1210,7 @@ def test_an_open_input_does_not_get_a_link_by_hand(by_hand, unlinked):
     editing.link(g, weir.id, "Farm", x.id, by_hand)
     assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
     assert x.formula == "Weir + Weir.Town" and inputs(g, x) == {by_hand: ("Weir", "Farm")}
-    assert result(g, x) == [f"'X' has unconnected required input port '{unlinked}'"]
+    assert result(g, x) == [f"'X': The formula uses '{unlinked}', but the link is missing"]
 
 
 @pytest.mark.parametrize("other_link, removed", [
@@ -1268,7 +1269,7 @@ def test_an_outlet_that_no_formula_can_name():
     g, weir, x = weir_model("Weir", [["a b", 0.1], ["Farm", 0.2]])
     assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.a b → X"]
     assert x.formula == "Weir"
-    assert result(g, x) == ["'X' has unconnected required input port 'Weir'"]
+    assert result(g, x) == ["'X': The formula uses 'Weir', but the link is missing"]
 
 
 # ── Several formulas in one element ───────────────────────────────────────────
@@ -1405,7 +1406,7 @@ def test_an_open_input_does_not_get_the_link_of_a_spelling_that_is_gone():
     g, pick = picking([["rain > 6", "1"]], "Rain", X="Pick")
     link_by_hand(g, pick, "Rain", "Snow")
     unlink(g, pick, "rain")
-    is_open = ["'Pick' has unconnected required input port 'rain'"]
+    is_open = ["'Pick': A formula uses 'rain', but the link is missing"]
     assert result(g, pick) == is_open
     assert editing.set_parameters(g, pick.id, {"otherwise": "0"}) == []
     assert inputs(g, pick) == {} and result(g, pick) == is_open
@@ -1501,7 +1502,7 @@ def test_deleting_what_a_selector_names():
     g, pick = picking()
     editing.delete(g, [by_name(g, "Rain").id])
     assert pick.cases == CASES and inputs(g, pick) == {"Storage": STORAGE}
-    assert "'Pick': formula references unknown element 'Rain'" in {
+    assert "'Pick': A formula uses 'Rain', but no element has that name" in {
         error.message for error in ModelValidator(g).validate_all()}
     editing.add(g, Constant("rain"))
     assert inputs(g, pick) == {"Storage": STORAGE, "Rain": ("rain", "value")}

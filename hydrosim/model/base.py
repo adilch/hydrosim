@@ -279,6 +279,9 @@ class SimState:
 
 # ── Validation result types (data objects, NOT exceptions) ────────────────────
 
+# People read the message, what is wrong, and the suggestion, what to do. Both are in the words of
+# the window, and have no full stop at the end.
+
 @dataclass
 class ValidationError:
     code:       str
@@ -292,6 +295,7 @@ class ValidationWarning:
     code:       str
     element_id: str | None
     message:    str
+    suggestion: str = ""
 
 
 # Error code constants
@@ -314,8 +318,8 @@ WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
 WARN_NOTHING_TO_SHOW     = "NOTHING_TO_SHOW"
 WARN_NAME                = "NAME"
 
-# The end of every message about a loop
-BREAK_A_LOOP = "Put a Lag between them to break the loop."
+# What to do about a loop. Every message about one ends with it
+BREAK_A_LOOP = "Put a Lag between them to break the loop"
 
 
 # ── Exception hierarchy ────────────────────────────────────────────────────────

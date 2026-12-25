@@ -1,4 +1,5 @@
 """Shared by the tests of the elements: runs of small models with the real runner."""
+import re
 from datetime import date
 
 import numpy as np
@@ -72,3 +73,17 @@ def compute_steps(element: ElementBase, inputs: dict[str, list[float]]) -> dict[
         for port, values in out.items():
             values.append(state.get(element.id, port))
     return out
+
+
+_OF_A_PROGRAMMER = re.compile(
+    r"\bports?\b|\bNone\b|\bERR|(?i:\bnan\b|\binf\b|\bcircular|\breference|\bunconnected)"
+    r"|\w+_\w+"                                 # initial_storage
+    r"|\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b")        # TimeSeries
+
+
+def words_of_a_programmer(text: str) -> list[str]:
+    """
+    Those in a text for people. What stands in quotes, or as the only word in brackets, is a name
+    that the user gave, or wrote in a formula.
+    """
+    return _OF_A_PROGRAMMER.findall(re.sub(r"'[^']*'|\"[^\"]*\"|\([^\W\d]\w*\)", "", text))

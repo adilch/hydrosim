@@ -1,17 +1,13 @@
 """WaterStore element — bounded water storage with forward-Euler integration."""
 from __future__ import annotations
 
-import math
-
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
-    ERR_BOUNDS_VIOLATION,
-    ERR_INVALID_PARAMETER,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import flow_units
+from hydrosim.model.fields import amount_errors, flow_units
 from hydrosim.model.rounding import is_on, without_rounding
 
 
@@ -61,49 +57,9 @@ class WaterStore(ElementBase):
         self._add_output_port("deficit",  rate_units,  "Unmet demand rate when lower bound hit")
 
     def validate(self) -> list[ValidationError]:
-        errors = []
-        if not math.isfinite(self.lower_bound):
-            errors.append(ValidationError(
-                code=ERR_INVALID_PARAMETER,
-                element_id=self.id,
-                message=f"'{self.name}': lower_bound must be a finite number",
-            ))
-        if self.upper_bound is not None:
-            if not math.isfinite(self.upper_bound):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=f"'{self.name}': upper_bound must be a finite number",
-                ))
-            elif self.upper_bound <= self.lower_bound:
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=(
-                        f"'{self.name}': upper_bound ({self.upper_bound}) must be "
-                        f"greater than lower_bound ({self.lower_bound})"
-                    ),
-                ))
-            elif not (self.lower_bound <= self.initial_storage <= self.upper_bound):
-                errors.append(ValidationError(
-                    code=ERR_BOUNDS_VIOLATION,
-                    element_id=self.id,
-                    message=(
-                        f"'{self.name}': initial_storage ({self.initial_storage}) "
-                        f"outside bounds [{self.lower_bound}, {self.upper_bound}]"
-                    ),
-                ))
-        else:
-            if self.initial_storage < self.lower_bound:
-                errors.append(ValidationError(
-                    code=ERR_BOUNDS_VIOLATION,
-                    element_id=self.id,
-                    message=(
-                        f"'{self.name}': initial_storage ({self.initial_storage}) "
-                        f"is below lower_bound ({self.lower_bound})"
-                    ),
-                ))
-        return errors
+        return amount_errors(
+            self, ("Initial storage", self.initial_storage), ("Lower bound", self.lower_bound),
+            ("Upper bound", self.upper_bound))
 
     def initialise(self, state: SimState) -> None:
         """Set initial storage in state before the timestep loop begins."""
