@@ -84,20 +84,6 @@ QPushButton[compact="true"] {
     padding: 3px 12px;
 }
 
-QPushButton[danger="true"] {
-    color: @ERR_RED@;
-    background: @ERR_TINT@;
-    border-color: @ERR_BORDER@;
-}
-QPushButton[danger="true"]:hover {
-    border-color: @ERR_RED@;
-}
-QPushButton[danger="true"]:disabled {
-    color: @TEXT_TERTIARY@;
-    border-color: @BORDER_SUBTLE@;
-    background: @SURFACE_QUIET@;
-}
-
 /* ── Line / text inputs ──────────────────────────────────────────────────── */
 QLineEdit, QTextEdit, QPlainTextEdit {
     border: 1px solid @BORDER_SUBTLE@;
@@ -441,19 +427,6 @@ QGroupBox::title {
     subcontrol-position: top left;
     padding: 0 6px;
     left: 12px;
-}
-
-/* ── Progress bar ────────────────────────────────────────────────────────── */
-QProgressBar {
-    background: @SURFACE_ACTIVE@;
-    color: @TEXT_PRIMARY@;
-    border: none;
-    border-radius: 4px;
-    text-align: center;
-}
-QProgressBar::chunk {
-    background: @SEL_BLUE@;
-    border-radius: 4px;
 }
 
 /* ── Tab widget ──────────────────────────────────────────────────────────── */

@@ -224,7 +224,7 @@ class MainWindow(QMainWindow):
         return groups
 
     def _build_canvas_placeholder(self) -> QWidget:
-        """Real canvas (Phase 7)."""
+        """The cards and links, and the view on them, which tell the window what the user does there."""
         from hydrosim.gui.canvas.scene import HydroScene
         from hydrosim.gui.canvas.view  import HydroView
 
@@ -1156,7 +1156,7 @@ class MainWindow(QMainWindow):
             "Built with PyQt6 · Python · NumPy · NetworkX",
         )
 
-    # ── Public API (called by canvas/simulation in later phases) ──────────────
+    # ── Zoom, run and log ─────────────────────────────────────────────────────
 
     def set_zoom_pct(self, pct: int) -> None:
         self._bottom_line.set_zoom(pct)
