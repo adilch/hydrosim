@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import IntEnum
 
-from hydrosim.model.base import WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW, SimulationSettings
+from hydrosim.model.base import WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW, WARN_RUN_ONCE, SimulationSettings
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.validator import WARN_ISOLATED_ELEMENT, ModelValidator
 
@@ -27,7 +27,7 @@ class Problem:
     element_id: str | None = None   # where
 
 
-_NOTES = {WARN_ISOLATED_ELEMENT, WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW}
+_NOTES = {WARN_ISOLATED_ELEMENT, WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW, WARN_RUN_ONCE}
 
 
 def problems_of(graph: ModelGraph, settings: SimulationSettings) -> list[Problem]:

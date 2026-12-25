@@ -798,7 +798,6 @@ LineButton[look="good"]:pressed, LineButton[look="run"]:pressed { color: @OK_DAR
 LineButton[look="zoom"]:hover, LineButton[look="zoom"]:pressed { color: @TEXT_PRIMARY@; }
 LineButton[look="run"] { border-color: @BORDER_STRONG@; padding: 1px 0 1px 6px; }
 LineButton:focus, LineButton[look="run"]:focus { border-color: @SEL_BLUE@; }
-LineButton:disabled { color: @TEXT_TERTIARY@; }
 
 /* ── List of problems ────────────────────────────────────────────────────── */
 ProblemList {

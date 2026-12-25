@@ -17,7 +17,7 @@ from hydrosim.model.elements import Constant
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    _close_without_question, click_command, element, in_dialog, open_example, press, run_state,
+    _close_without_question, click_command, element, in_dialog, log_text, open_example, press, run_state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -294,12 +294,62 @@ def test_a_name_without_its_ending_replaces_no_other_file(window, home, boxes, a
         assert path.read_text(encoding="utf-8") == "another model" and window._modified
 
 
-def test_saved_although_the_recent_list_is_not(window, home, boxes):
-    (home / ".hydrosim").write_text("not a folder", encoding="utf-8")
+@pytest.fixture
+def locked(home):
+    """The preferences cannot be saved. Gives their file."""
+    path = home / ".hydrosim" / "preferences.json"
+    path.mkdir(parents=True)
+    return path
+
+
+NOT_SAVED = "WARNING — Preferences Not Saved"
+
+
+def test_saved_although_the_recent_list_is_not(window, home, boxes, locked, monkeypatch):
+    """
+    The log is closed, so a box says it: else the files that were open last are missing at the next
+    start. The window behind it says that the model is saved.
+    """
+    behind = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: (
+        behind.append((window.windowTitle(), run_state(window))), boxes.message(*args)))
+    with pytest.raises(OSError) as refused:
+        locked.write_text("")
     add(window, "Rain")
-    boxes.replies = [home / "mine.hydrosim"]
+    boxes.replies = [home / "mine.hydrosim", OK]
     assert window._on_save() is True
     assert elements_in(home / "mine.hydrosim") == {"Rain"} and not window._modified
+    assert behind == [("HydroSim — mine", "Saved")] and window._log_dock.isHidden()
+    assert boxes.shown[1:] == [("Preferences Not Saved", (
+        f"HydroSim could not save its preferences in {locked}: {refused.value.strerror}\n\n"
+        "At the next start it will not know which files you opened last, nor whether you have hidden "
+        "the buttons of the tabs. Your models are not affected."))]
+
+
+def test_preferences_that_are_not_saved_are_told_once(window, boxes, locked):
+    """The log gets every one."""
+    boxes.replies = [OK]
+    for shown in (False, True, False):
+        window._ribbon.set_row_shown(shown)
+    assert [title for title, _ in boxes.shown] == ["Preferences Not Saved"]
+    assert log_text(window).count(NOT_SAVED) == 3
+
+
+def test_no_box_about_the_preferences_while_the_window_closes(window, home, boxes, locked):
+    add(window, "Rain")
+    boxes.replies = [CANCEL]
+    assert window.close() is False
+    boxes.replies = [OK]
+    window._ribbon.set_row_shown(False)         # the window has stayed, so this one is told
+    assert [title for title, _ in boxes.shown] == ["Unsaved Changes", "Preferences Not Saved"]
+
+
+def test_a_model_that_is_saved_while_the_window_closes(window, home, boxes, locked):
+    add(window, "Rain")
+    boxes.replies = [SAVE, home / "mine.hydrosim"]
+    assert window.close() is True
+    assert [title for title, _ in boxes.shown] == ["Unsaved Changes", "Save Model As"]
+    assert elements_in(home / "mine.hydrosim") == {"Rain"} and log_text(window).count(NOT_SAVED) == 1
 
 
 # ── Damaged files ─────────────────────────────────────────────────────────────

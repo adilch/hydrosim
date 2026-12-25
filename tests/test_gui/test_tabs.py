@@ -379,8 +379,11 @@ def test_what_is_off_after_a_run_without_results(window, qtbot, boxes, held_run,
     assert progress_shown(window) is None and window._ribbon._run.text() == "Run"
     kept = results_before and ending in ("stop", "error")
     assert (listed(window) is not None) == (ending == "error") and boxes.shown == []
+    without_results = NO_RESULTS
+    if ending == "error":       # and Clear results is on, for the reason of the failure
+        without_results = dict.fromkeys(OF_RESULTS, "The last run failed, so there are no results")
     assert off(window) == {
-        **NOTHING_DONE, **UNSELECTED, **NO_RUN, **({} if kept else NO_RESULTS),
+        **NOTHING_DONE, **UNSELECTED, **NO_RUN, **({} if kept else without_results),
         **({"Run": "Add elements first"} if ending == "new" else {})}
 
 
@@ -395,7 +398,7 @@ def test_a_model_that_is_emptied_during_a_run(window, qtbot, held_run):
     held_run.set()
     qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, "Run": "Add elements first"}
-    assert offers_a_run(window) and not window._bottom_line._run.isEnabled()
+    assert run_state(window) == "Results out of date" and not offers_a_run(window)
     undo(window, qtbot)
     assert "Run" not in off(window) and not offers_a_run(window)       # the results are those of the model
 

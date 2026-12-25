@@ -59,7 +59,7 @@ def results(window):
     """
     'current', 'out of date' or 'none', as the window shows it: whether they can be opened and
     exported, and whether the results window says that they are not those of the model. Then the
-    bottom line offers a run, unless one is going on or newer ones wait.
+    bottom line offers a run, unless none can begin or newer ones wait.
     """
     there, exports = window._act_results.isEnabled(), (window._act_export_chart, window._act_export_all)
     assert all(export.isEnabled() == there for export in exports)
@@ -67,7 +67,7 @@ def results(window):
         return "none"
     old = not window._result_mgr._dashboard._old.isHidden()
     if window._sim_thread is None and not window._result_mgr.waits:
-        assert offers_a_run(window) == old
+        assert offers_a_run(window) == (old and window._graph.element_count > 0)
     return "out of date" if old else "current"
 
 

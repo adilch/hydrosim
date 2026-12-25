@@ -316,6 +316,7 @@ WARN_MISSING_DESCRIPTION = "MISSING_DESCRIPTION"
 WARN_WATER_BALANCE_ERROR = "WATER_BALANCE_ERROR"
 WARN_FEEDBACK_DELAY      = "FEEDBACK_DELAY"
 WARN_NOTHING_TO_SHOW     = "NOTHING_TO_SHOW"
+WARN_RUN_ONCE            = "RUN_ONCE"
 WARN_NAME                = "NAME"
 
 # What to do about a loop. Every message about one ends with it. A Lag alone does not help if the
@@ -331,10 +332,11 @@ class HydroSimError(Exception):
 
 
 class SimulationError(HydroSimError):
-    """Raised when model validation fails before simulation starts."""
+    """Raised when model validation fails before simulation starts. Its text says what is wrong, for people."""
     def __init__(self, errors: list[ValidationError]):
+        from hydrosim.model.fields import sentences     # which needs this module
         self.errors = errors
-        super().__init__(f"{len(errors)} validation error(s)")
+        super().__init__(sentences(*(text for error in errors for text in (error.message, error.suggestion))))
 
 
 class SimulationAborted(HydroSimError):

@@ -161,7 +161,7 @@ class SimulationThread(QThread):
     # ── Main run ──────────────────────────────────────────────────────────────
 
     def run(self) -> None:
-        from hydrosim.engine.runner import RUN_ONCE, SimulationRunner
+        from hydrosim.engine.runner import SimulationRunner
         from hydrosim.model.validator import ModelValidator
 
         usual_turn = sys.getswitchinterval()
@@ -178,8 +178,6 @@ class SimulationThread(QThread):
                 f"Starting simulation: {self._graph.element_count} elements, "
                 f"{self._amount()}  (Δt = {step_text(self._settings.dt)}{seed})"
             )
-            if self._runs < self._settings.runs:
-                self.log_msg.emit(RUN_ONCE.format(self._settings.runs))
 
             order    = self._graph.get_execution_order()
             isolated = ModelValidator(self._graph).get_isolated_element_ids()

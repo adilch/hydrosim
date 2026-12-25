@@ -1,6 +1,7 @@
 """Fixtures and helpers for the tests of the window."""
 from __future__ import annotations
 
+import ctypes
 import gc
 import os
 import shutil
@@ -20,6 +21,7 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 
 import matplotlib
 import pytest
+from PyQt6 import QtGui, sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
@@ -199,6 +201,24 @@ def state(window: MainWindow) -> str:
 def press(window: MainWindow, qtbot, key, modifier=Qt.KeyboardModifier.NoModifier) -> None:
     """Press a key while the canvas has the focus."""
     qtbot.keyClick(window._canvas, key, modifier)
+
+
+def repeat(window: MainWindow, key: Qt.Key, times: int = 3) -> None:
+    """
+    What the keyboard goes on sending while a key is held, after its first press: presses that say
+    that they are repeated ones. Each goes to whatever has the keyboard by then. QTest cannot send
+    them, so this calls the function of Qt that QTest calls.
+    """
+    if sys.platform != "win32":
+        pytest.skip("The name of the function in the library is known for Windows only")
+    library = ctypes.CDLL(str(Path(QtGui.__file__).parent / "Qt6" / "bin" / "Qt6Gui.dll"))
+    send = library["?qt_handleKeyEvent@@YAXPEAVQWindow@@W4Type@QEvent@@HV?$QFlags@W4KeyboardModifier@Qt@@@@AEBVQString@@_NG@Z"]
+    send.restype  = None
+    send.argtypes = [ctypes.c_void_p, *[ctypes.c_int] * 3, ctypes.c_void_p, ctypes.c_bool, ctypes.c_ushort]
+    no_text = ctypes.create_string_buffer(24)       # an empty QString: three members that are 0
+    for _ in range(times):
+        send(sip.unwrapinstance(window.windowHandle()), QEvent.Type.KeyPress.value, key.value, 0,
+             ctypes.addressof(no_text), True, 1)
 
 
 def place(window: MainWindow, shown, x=100.0, y=20.0) -> QPoint:

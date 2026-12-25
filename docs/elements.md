@@ -1193,7 +1193,7 @@ One run shows one possible future. With a [Random Value](#random-value) or a [Ra
 
 In **Simulation > Simulation Settings…**:
 
-- *Number of runs*, from 1 to 1,000. Without a random element all runs would be the same, so the model is then run once, and the log says so.
+- *Number of runs*, from 1 to 1,000. Without a random element all runs would be the same, so the model is then run once, and a note in the list of problems says so.
 - *Random seed*, any whole number. The same seed gives the same numbers each time. Another seed gives other ones.
 
 Each random element has its own numbers. If you add another element or change a demand, the rain of every run stays what it was. So you can compare two versions of a model run by run: a difference comes from your change and not from luck. If you delete a random element and put in a new one, that one gets other numbers.

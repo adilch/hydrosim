@@ -24,6 +24,7 @@ from hydrosim.model.base import (
     WARN_MISSING_DESCRIPTION,
     WARN_NAME,
     WARN_NOTHING_TO_SHOW,
+    WARN_RUN_ONCE,
     WARN_UNITS_MISMATCH,
     WARN_TIMESERIES_SHORT,
     ElementBase,
@@ -121,6 +122,7 @@ class ModelValidator:
         warnings.extend(self._warn_units_mismatch())
         warnings.extend(self._warn_timeseries_too_short(settings))
         warnings.extend(self._warn_nothing_to_show())
+        warnings.extend(self._warn_run_once(settings))
         warnings.extend(self._warn_names())
         warnings.extend(self._warn_missing_descriptions())
         return warnings
@@ -382,6 +384,22 @@ class ModelValidator:
             element_id=None,
             message="No output is linked to a Time History, so there will be nothing to show",
             suggestion="Link the outputs that you want to see to one",
+        )]
+
+    def _warn_run_once(self, settings: SimulationSettings | None) -> list[ValidationWarning]:
+        """Why there is one run where the settings ask for several. A number that is not possible is an error."""
+        if (settings is None or not isinstance(settings.runs, Integral)
+                or not self.number_of_runs(settings) < settings.runs <= MOST_RUNS):
+            return []
+        if any(el.USES_RANDOM for el in self.graph.elements.values()):     # none is linked, or there were several runs
+            why, advice = "nothing random is linked, so the model", "Link the random elements"
+        else:
+            why, advice = "nothing in the model is random, so it", "Add a Random Value or a Rain Generator"
+        return [ValidationWarning(
+            code=WARN_RUN_ONCE,
+            element_id=None,
+            message=f"{settings.runs:,} runs are asked for, but {why} is run once",
+            suggestion=f"{advice}, or set the number of runs to 1 in Run > Settings",
         )]
 
     def _warn_names(self) -> list[ValidationWarning]:

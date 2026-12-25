@@ -111,7 +111,7 @@ class LineButton(QToolButton):
 
 
 class BottomLine(LeavesKeyboard):
-    """[name] [problems] [state of the run] [Run, if the results are out of date] [timestep]    [zoom]"""
+    """[name] [problems] [state of the run] [Run, if old results can be replaced] [timestep]    [zoom]"""
 
     problems_clicked   = pyqtSignal()
     run_clicked        = pyqtSignal()
@@ -135,6 +135,7 @@ class BottomLine(LeavesKeyboard):
         self._run.set_look("run")
         self._run.setIcon(icons.icon("run", theme.OK_DARK))
         self._run.setIconSize(QSize(14, 14))
+        self._run_again = False     # whether the results are out of date
         for button in (self._zoom_out, self._zoom, self._zoom_in):
             button.set_look("zoom")
             button.setFixedSize(46 if button is self._zoom else 22, 22)
@@ -192,12 +193,14 @@ class BottomLine(LeavesKeyboard):
         self._state.setMinimumWidth(
             self._state.fontMetrics().horizontalAdvance("Running, 100 %") + 1 if state is RunState.RUNNING else 0)
         self._state.show_text(text, _COLOURS[state], tip)
-        self._run.setVisible(run_again)
+        self._run_again = run_again
+        self._run.setVisible(run_again and self._run.isEnabled())
 
     def set_run_available(self, on: bool, tip: str) -> None:
-        """Whether a run can begin. The tooltip is the one of the command, with the reason if it cannot."""
+        """Whether a run can begin: else none is offered. The tooltip is the one of the command."""
         self._run.setEnabled(on)
         self._run.setToolTip(tip)
+        self._run.setVisible(self._run_again and on)
 
     def set_step(self, text: str) -> None:
         self._step.show_text(text)

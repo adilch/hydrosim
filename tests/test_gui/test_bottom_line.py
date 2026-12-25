@@ -23,7 +23,7 @@ from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
     LEFT, add_by_click, click_command, edit, element, item, listed, log_text, move_mouse_to, offers_a_run,
-    open_example, place, press, problems_shown, run_state, step_shown, text_contrast,
+    open_example, place, press, problems_shown, repeat, run_state, step_shown, text_contrast,
 )
 from tests.test_gui.test_many_runs import lake_model, many, set_runs, start
 from tests.test_gui.test_undo import HAWKESBURY, redo, run, undo
@@ -565,6 +565,32 @@ def test_escape_in_the_list_does_not_stop_a_run(window, qtbot, held_run, at):
     assert thread._stop_requested
 
 
+def test_a_held_escape_closes_the_list_and_no_more(window, qtbot, held_run):
+    """The key repeats, and the canvas has the keyboard by then."""
+    show(window, "warning")
+    click_command(window, window._act_run)
+    thread = window._sim_thread
+    click_problems(window)
+    QTest.keyPress(window.windowHandle(), Qt.Key.Key_Escape)
+    assert listed(window) is None and QApplication.focusWidget() is window._canvas
+    repeat(window, Qt.Key.Key_Escape)
+    assert not thread._stop_requested
+    QTest.keyRelease(window.windowHandle(), Qt.Key.Key_Escape)
+    QTest.keyPress(window.windowHandle(), Qt.Key.Key_Escape)
+    assert thread._stop_requested
+
+
+def test_a_held_f5_makes_one_run(window, qtbot):
+    start(window)
+    for number in (1, 2):
+        QTest.keyPress(window.windowHandle(), Qt.Key.Key_F5)
+        assert window._run_count == number
+        qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+        repeat(window, Qt.Key.Key_F5)
+        assert window._run_count == number and window._sim_thread is None
+        QTest.keyRelease(window.windowHandle(), Qt.Key.Key_F5)
+
+
 def test_the_cross_and_a_second_click_close_the_list(window):
     show(window, "error")
     click_problems(window)
@@ -731,14 +757,18 @@ def test_run_in_the_bottom_line(window, qtbot, held_run):
 
 
 def test_run_in_the_bottom_line_without_elements(window, qtbot):
+    """A button that cannot be used is not offered, though the results are out of date."""
     start(window, runs=3)
     run(window, qtbot)
+    set_runs(window, 4)
+    assert offers_a_run(window)
     for card in window._scene.element_items.values():
         card.setSelected(True)
-    window._bottom_line._run.show()
     press(window, qtbot, Qt.Key.Key_Delete)
-    again = window._bottom_line._run
-    assert offers_a_run(window) and not again.isEnabled() and again.toolTip() == "Run (F5)\nAdd elements first"
+    assert window._graph.element_count == 0
+    assert run_state(window) == "Results out of date" and not offers_a_run(window)
+    undo(window, qtbot)
+    assert run_state(window) == "Results out of date" and offers_a_run(window)
 
 
 # ── The timestep ──────────────────────────────────────────────────────────────
@@ -893,10 +923,9 @@ def test_a_failed_run_after_old_results(window, qtbot, monkeypatch):
 
 
 @pytest.mark.parametrize("ending", ["clear", "new", "open"])
-def test_the_reason_of_a_failed_run_goes(window, qtbot, monkeypatch, ending):
+def test_the_reason_of_a_failed_run_goes(window, qtbot, failing, ending):
+    """Also that of the first run, which leaves no results."""
     start(window)
-    run(window, qtbot)      # there is something to clear
-    monkeypatch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
     run(window, qtbot)
     assert lines_of_the_run(window) == [("error", "The run failed: division by zero.")]
     if ending == "clear":
@@ -907,6 +936,75 @@ def test_the_reason_of_a_failed_run_goes(window, qtbot, monkeypatch, ending):
         open_example(window, HAWKESBURY)
     assert lines_of_the_run(window) is None and problems_shown(window) == "No problems"
     assert run_state(window) == ("Model loaded" if ending == "open" else "Ready")
+    assert not window._act_clear.isEnabled()
+
+
+def test_a_failed_first_run_after_a_change_of_the_model(window, qtbot, failing):
+    """The reason counts as long as the model is the one that failed, and can be cleared all the time."""
+    start(window)
+    run(window, qtbot)
+    assert problems_shown(window) == "1 problem"
+    set_runs(window, 3)
+    checked(qtbot, window)
+    assert problems_shown(window) == "No problems" and run_state(window) == "Ready"
+    undo(window, qtbot)
+    assert problems_shown(window) == "1 problem"
+    redo(window, qtbot)
+    assert problems_shown(window) == "No problems"
+    assert lines_of_the_run(window) == [("error", "The run failed: division by zero.")]
+    assert window._act_clear.toolTip() == "Clear results\nRemove the results of the last run, and what it said"
+    click_command(window, window._act_clear)
+    assert lines_of_the_run(window) is None and problems_shown(window) == "No problems"
+    assert window._act_clear.toolTip() == "Clear results\nRun the model first"
+
+
+def test_no_run_if_the_check_fails(window, qtbot, boxes, monkeypatch):
+    """Nobody knows whether the model can run, and the list says so."""
+    start(window)
+    monkeypatch.setattr(ModelValidator, "get_warnings", lambda *_: 1 / 0)
+    press(window, qtbot, Qt.Key.Key_F5)
+    assert window._sim_thread is None and window._run_count == 0
+    assert listed(window) == [("warning", "The model could not be checked. The log says why.")]
+    assert boxes.shown == [] and run_state(window) == "Ready"
+
+
+def test_a_model_that_only_the_run_refuses(window, qtbot, monkeypatch):
+    """The list says what is wrong, and not only how much."""
+    show(window, "error")
+    monkeypatch.setattr(main_window, "problems_of", lambda *_: [])
+    run(window, qtbot)
+    sign, text = UNLINKED
+    assert run_state(window) == "The run failed"
+    assert lines_of_the_run(window) == [(sign, f"The run failed: {text}")]
+    assert "validation error" not in log_text(window)
+
+
+def test_the_numbers_are_worked_out_only_to_compare(window, qtbot, monkeypatch):
+    """With a long series that takes a while, and it would be at every edit."""
+    count, original = [], snapshot.numbers
+    monkeypatch.setattr(snapshot, "numbers", lambda state: count.append(1) or original(state))
+
+    def in_edits():
+        count.clear()
+        for runs in (5, 6):
+            set_runs(window, runs)
+            checked(qtbot, window)
+        undo(window, qtbot)
+        redo(window, qtbot)
+        return len(count)
+
+    start(window)
+    assert in_edits() == 0
+    run(window, qtbot)
+    assert run_state(window) == "Finished, 6 runs of 30 steps"
+    assert in_edits() == 4                  # once for each
+    click_command(window, window._act_clear)
+    assert in_edits() == 0
+    with monkeypatch.context() as patch:
+        patch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
+        run(window, qtbot)
+    assert problems_shown(window) == "1 problem"
+    assert in_edits() == 4 and problems_shown(window) == "1 problem"
 
 
 def test_run_with_errors_opens_the_list(window, qtbot, boxes, checks):
@@ -987,6 +1085,24 @@ def test_a_warning_in_debug_mode_is_seen(window, boxes):
     boxes.replies = [QMessageBox.StandardButton.Ok]
     window._on_connection_requested("use", "value", "lake", "nothing")
     assert [title for title, _ in boxes.shown] == ["Cannot Connect"]
+
+
+def test_a_warning_in_debug_mode_is_in_sight(window, boxes):
+    """Also if the user has scrolled up. While a box says it, the log stays where it is."""
+    start(window)
+    window._act_toggle_log.trigger()
+    for number in range(200):
+        window.log(f"Line {number}")
+    place = window._log_dock._text.verticalScrollBar()
+    assert window._log_dock.isVisible() and place.maximum() > 0
+    place.setValue(0)
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    window._on_connection_requested("use", "value", "lake", "nothing")
+    assert len(boxes.shown) == 1 and place.value() == 0
+    click_command(window, window._act_debug)
+    place.setValue(0)
+    window._on_connection_requested("use", "value", "lake", "nothing")
+    assert len(boxes.shown) == 1 and place.value() == place.maximum()
 
 
 def test_the_tooltip_of_debug_says_that_the_log_opens(window):
@@ -1174,10 +1290,12 @@ def test_words_that_are_too_long_for_the_line_are_shortened(real_font, window, q
     line.set_model("A model with a long name " * 4)
     line.set_problems([Problem(ERROR, "Something is wrong")] * 1234)
     line.set_run(RunState.OUT_OF_DATE, "The run failed, results out of date", run_again=True)
+    line.set_run_available(True, "")
     line.set_step(time_text(1 / 7, 10 ** 300, 1000))
     qtbot.wait(10)
     order = [line._name, line._problems, line._state, line._run, line._step, line._zoom_out, line._zoom, line._zoom_in]
     ends  = [(part.x(), part.x() + part.width()) for part in order]
+    assert all(part.isVisible() for part in order)
     assert window.width() == 1024 and ends[-1][1] <= 1024
     assert all(end <= following for (_, end), (following, _) in zip(ends, ends[1:]))
     assert line._step.toolTip() == line._step.text()

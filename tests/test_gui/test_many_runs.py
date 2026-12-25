@@ -122,15 +122,18 @@ def test_the_settings_say_what_the_numbers_do(window):
 
 
 def test_the_bottom_line_promises_no_runs_that_are_not_made(window, qtbot):
+    """The list of problems has a note why there is only one run, and the log has the same words, once."""
+    note = ("100 runs are asked for, but nothing in the model is random, so it is run once. Add a Random Value or "
+            "a Rain Generator, or set the number of runs to 1 in Run > Settings.")
     open_example(window, HAWKESBURY)
     set_runs(window, 100)
     assert step_shown(window) == "Daily, 365 steps"
     run(window, qtbot)
     assert window._results_store.runs == 1
     assert run_state(window) == "Finished, 365 steps"
-    assert [line for line in log(window) if "run once" in line] == [
-        "The model is run once and not 100 times, since every run would be the same: "
-        "no Random Value or Rain Generator takes part"]
+    assert [line for line in log(window) if "run once" in line] == [f"  ⚠  {note}"]
+    click_command(window, window._act_check)
+    assert ("note", note) in listed(window) and problems_shown(window) == "No problems"
 
     editing.add(window._graph, RandomValue("Spare"))
     window._after_edit()
@@ -139,6 +142,8 @@ def test_the_bottom_line_promises_no_runs_that_are_not_made(window, qtbot):
                  element(window, "SoilMoisture_Plot").growing_inputs()[-1])
     window._after_edit()
     assert step_shown(window) == "Daily, 365 steps, 100 runs"
+    click_command(window, window._act_check)
+    assert not any("run once" in text for _, text in listed(window))
 
 
 def test_a_run_with_one_step(window, qtbot):

@@ -92,6 +92,11 @@ class _SimLogDock(QDockWidget):
         ts = datetime.now().strftime("%H:%M:%S")
         self._text.append(f"[{ts}] {message}")
 
+    def show_end(self) -> None:
+        """Show the last line. Qt does it by itself only if the user has not scrolled up."""
+        place = self._text.verticalScrollBar()
+        place.setValue(place.maximum())
+
 
 # ── MainWindow ────────────────────────────────────────────────────────────────
 
@@ -121,11 +126,13 @@ class MainWindow(QMainWindow):
         self._autosave_file: Path | None = None  # of this model, if there is one
         self._results_store = None
         self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
-        self._numbers       = ""                 # those of the model as it is now
+        self._known_numbers: tuple[str | None, str] = (None, "")   # a state of the model, and its numbers
         self._sim_thread:   SimulationThread | None = None   # only during a run
         self._run_count     = 0
         self._percent_done  = 0                  # of the present run
         self._telling_fault = False
+        self._closing       = False              # while the user is asked about unsaved changes before that
+        self._told_of_prefs = False              # that they cannot be saved
 
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
@@ -257,7 +264,12 @@ class MainWindow(QMainWindow):
         self._act_check = self._command("Check", "check", "List what is wrong with the model")
         self._act_run = self._command("Run", "run", "Run the model from its start time to its end time", "F5")
         self._act_stop = self._command("Stop", "stop", "End the run now, without new results", "Escape")
-        self._act_clear = self._command("Clear results", "clear_results", "Remove the results of the last run")
+        # A key that is held repeats. The Escape that closes a list or a dialog must not stop the run
+        # as well, and one F5 is one run
+        for command in (self._act_run, self._act_stop):
+            command.setAutoRepeat(False)
+        self._act_clear = self._command(
+            "Clear results", "clear_results", "Remove the results of the last run, and what it said")
         self._act_debug = self._command(
             "Debug", "debug",
             "Open the log, and write the values of all elements to it during a run, and warnings as well", "Ctrl+D")
@@ -319,7 +331,9 @@ class MainWindow(QMainWindow):
         without the window knowing, and to look for it can take long on a network drive.
         """
         running = "A run is going on" if self._sim_thread is not None else ""
-        no_results = "" if self._results_store is not None else running or "Run the model first"
+        failed     = self._failure is not None
+        no_results = "" if self._results_store is not None else running or (
+            "The last run failed, so there are no results" if failed else "Run the model first")
         no_charts = no_results or ("" if self._result_mgr.has_charts else (
             "The last run had no chart: add a Time History and run again"))
         for command, why_not in (
@@ -329,7 +343,7 @@ class MainWindow(QMainWindow):
             (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
             (self._act_run, running or ("" if self._graph.element_count else "Add elements first")),
             (self._act_stop, "" if running else "No run is going on"),
-            (self._act_clear, running or no_results),
+            (self._act_clear, running or ("" if failed else no_results)),
             (self._act_results, no_charts),
             (self._act_export_chart, no_charts),
             (self._act_export_all, no_charts),
@@ -422,10 +436,12 @@ class MainWindow(QMainWindow):
     def _warn(self, title: str, message: str, also_dialog: bool = True) -> None:
         """
         Show a warning. It is always logged, and in debug mode that is enough, as long as the log
-        is open.
+        is open: then its end comes into view.
         """
         self.log(f"WARNING — {title}: {message}")
-        if also_dialog and not (self._debug_mode and self._log_dock.isVisible()):
+        if self._debug_mode and self._log_dock.isVisible():
+            self._log_dock.show_end()
+        elif also_dialog:
             QMessageBox.warning(self, title, message)
 
     def _error(self, title: str, message: str) -> None:
@@ -541,12 +557,22 @@ class MainWindow(QMainWindow):
         self._bottom_line.set_step(time_text(
             settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings)))
 
-        self._numbers = snapshot.numbers(self._history.current)
         self._result_mgr.set_out_of_date(self._results_store is not None and self._run_numbers != self._numbers)
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
         self._show_commands()
         self._show_run_state()
+
+    @property
+    def _numbers(self) -> str:
+        """
+        snapshot.numbers of the model as it is now. They take a while with a long series, so ask for
+        them only if there is something to compare them with.
+        """
+        state = self._history.current
+        if self._known_numbers[0] is not state:
+            self._known_numbers = state, snapshot.numbers(state)
+        return self._known_numbers[1]
 
     @property
     def _newest(self) -> tuple[ResultsStore, str] | None:
@@ -586,15 +612,17 @@ class MainWindow(QMainWindow):
 
     # ── Problems ──────────────────────────────────────────────────────────────
 
-    def _check(self) -> None:
-        """Look for problems now, and show them."""
+    def _check(self) -> bool:
+        """Look for problems now, and show them. False if that failed, which stands in the list then."""
         self._check_timer.stop()
         try:
-            self._problems = problems_of(self._graph, self._sim_settings)
+            self._problems, worked = problems_of(self._graph, self._sim_settings), True
         except Exception:       # a mistake in HydroSim. The user can go on
             self.log(f"ERROR — {traceback.format_exc()}")
             self._problems = [Problem(Level.WARNING, "The model could not be checked", "The log says why")]
+            worked = False
         self._show_problems()
+        return worked
 
     def _show_problems(self) -> None:
         """
@@ -609,7 +637,8 @@ class MainWindow(QMainWindow):
             results, numbers = self._newest
             lines = results.warnings
         of_the_run = [Problem(level, text) for text in ([failure] if failure else lines)]
-        self._bottom_line.set_problems(self._problems + (of_the_run if numbers == self._numbers else []))
+        counts     = numbers is not None and numbers == self._numbers
+        self._bottom_line.set_problems(self._problems + (of_the_run if counts else []))
         self._problem_list.show_problems(self._problems, lines, failure)
 
     def _on_check(self) -> None:
@@ -734,9 +763,9 @@ class MainWindow(QMainWindow):
         self._metadata    = metadata
         self._saved_state = self._history.current
         self._remove_autosave()
-        self._add_recent_file(path)
         self._show_model_state()
         self._say("Saved")
+        self._add_recent_file(path)     # last, as it can have to tell something
         return True
 
     def _load_file(self, path: Path) -> None:
@@ -781,10 +810,10 @@ class MainWindow(QMainWindow):
     def _on_run(self) -> None:
         if self._sim_thread is not None or self._graph.element_count == 0:
             return      # its command is off, and says why
-        self._check()
-        errors = [problem for problem in self._problems if problem.level is Level.ERROR]
-        if errors:
-            if self._debug_mode:
+        checked = self._check()
+        errors  = [problem for problem in self._problems if problem.level is Level.ERROR]
+        if errors or not checked:
+            if errors and self._debug_mode:
                 self.log(f"Model validation failed — {len(errors)} error(s):")
                 for error in errors:
                     self.log(f"  ✗  {error.text}" + (f"  → {error.advice}" if error.advice else ""))
@@ -793,7 +822,7 @@ class MainWindow(QMainWindow):
 
         # The run gets a model of its own, so that this one can be edited meanwhile
         graph, settings = snapshot.restore(self._history.current)
-        numbers = snapshot.numbers(self._history.current)
+        numbers = self._numbers
 
         # The results of the run before stay until there are new ones, and so does what it said
         self._said    = None
@@ -968,7 +997,13 @@ class MainWindow(QMainWindow):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
         except OSError as exc:
-            self.log(f"The preferences could not be saved: {exc}")
+            # Once is enough, and a window that closes does not wait for an answer
+            tell = not (self._closing or self._told_of_prefs)
+            self._told_of_prefs = True
+            self._warn("Preferences Not Saved", (
+                f"HydroSim could not save its preferences in {p}: {exc.strerror or exc}\n\n"
+                "At the next start it will not know which files you opened last, nor whether you have "
+                "hidden the buttons of the tabs. Your models are not affected."), also_dialog=tell)
 
     def _on_row_toggled(self, shown: bool) -> None:
         """User hid the buttons of the tabs, or shows them again. It holds for the next start too."""
@@ -1259,7 +1294,12 @@ class MainWindow(QMainWindow):
         return super().event(event)
 
     def closeEvent(self, event) -> None:
-        if not self._confirm_discard_changes(before="closing"):
+        self._closing = True
+        try:
+            closes = self._confirm_discard_changes(before="closing")
+        finally:
+            self._closing = False
+        if not closes:
             event.ignore()
             return
         self._check_timer.stop()

@@ -9,9 +9,9 @@ from PyQt6.QtCore import Qt, QThread, QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from hydrosim.gui import faults
+from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
-from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
     click_command, element, listed, log_text, open_example, press, repaint, run_alone, run_state,
 )
@@ -257,7 +257,7 @@ app.main()
 
 def test_an_error_before_the_first_timestep(window, qtbot, boxes, monkeypatch):
     """The run must not seem to go on for ever."""
-    monkeypatch.setattr(ModelValidator, "get_warnings", lambda *_: 1 / 0)
+    monkeypatch.setattr(SimulationThread, "_log_warnings", lambda _: 1 / 0)
     open_example(window, HAWKESBURY)
     press(window, qtbot, Qt.Key.Key_F5)
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)

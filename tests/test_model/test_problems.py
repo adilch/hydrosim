@@ -5,6 +5,7 @@ import math
 import random
 import re
 import time
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -15,7 +16,7 @@ from hydrosim.model.base import (
     WARN_FEEDBACK_DELAY, CircularDependencyError, Connection, InterpolationType, SimulationError, SimulationSettings,
 )
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Lag, LookupTable, Pool, RainGenerator, Reservoir, Routing, Selector,
+    ELEMENT_TYPES, Constant, Expression, Lag, LookupTable, Pool, RainGenerator, RandomValue, Reservoir, Routing, Selector,
     Splitter, Sum, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
@@ -726,6 +727,32 @@ def test_notes():
     assert counted(problems_of(graph, run_settings(10))) == 0
 
 
+def test_several_runs_of_a_model_without_anything_random():
+    """The user asked for them, and gets one."""
+    def about_the_runs(runs):
+        return [p for p in problems_of(graph, replace(run_settings(10), runs=runs)) if "run once" in p.text]
+
+    graph = charted(Constant("Rain", 1.0))
+    assert about_the_runs(1) == []
+    assert about_the_runs(100) == [Problem(
+        NOTE, "100 runs are asked for, but nothing in the model is random, so it is run once",
+        "Add a Random Value or a Rain Generator, or set the number of runs to 1 in Run > Settings")]
+    assert about_the_runs(1000)[0].text.startswith("1,000 runs are asked for")
+    for runs in (1001, 0, 2.5):     # an error says that this is not possible
+        assert about_the_runs(runs) == []
+
+    editing.add(graph, RandomValue("Spare"))        # what is not linked takes no part
+    assert about_the_runs(100) == [Problem(
+        NOTE, "100 runs are asked for, but nothing random is linked, so the model is run once",
+        "Link the random elements, or set the number of runs to 1 in Run > Settings")]
+    chart = graph.get_element_by_name("Chart_0")
+    editing.link(graph, graph.get_element_by_name("Spare").id, "value", chart.id, chart.growing_inputs()[-1])
+    assert about_the_runs(100) == []
+
+    graph = ModelGraph()
+    assert problems_of(graph, replace(run_settings(10), runs=100)) == []
+
+
 @pytest.mark.parametrize("formula, reason, advice", [
     ("Dma * 2", "The formula uses 'Dma', but no element has that name", f"{DMA}. "),
     ("Dam.spill", "The formula uses 'Dam.spill', but 'Dam' has no output 'spill'",
@@ -780,6 +807,8 @@ def test_the_errors_are_those_of_the_model_check():
     with pytest.raises(SimulationError) as refused:
         SimulationRunner(graph, settings).run()
     assert refused.value.errors == validator.validate_all(settings)
+    assert str(refused.value) == " ".join(
+        f"{text}." for e in refused.value.errors for text in (e.message, e.suggestion) if text)
 
 
 # ── Files that were made by hand ──────────────────────────────────────────────
