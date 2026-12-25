@@ -76,11 +76,13 @@ def _svg(name: str, colour: str) -> bytes:
 @lru_cache(maxsize=None)
 def _drawn(name: str, size: int, colour: str, scale: float) -> QPixmap:
     """Kept, because the canvas asks for the icon of each card at every paint. Do not change it."""
+    # Before the painter begins: if it fails while one is at work, Qt can end the program
+    drawing = QSvgRenderer(_svg(name, colour))
     drawn = QPixmap(round(size * scale), round(size * scale))
     drawn.setDevicePixelRatio(scale)
     drawn.fill(Qt.GlobalColor.transparent)
     painter = QPainter(drawn)
-    QSvgRenderer(_svg(name, colour)).render(painter, QRectF(0, 0, size, size))
+    drawing.render(painter, QRectF(0, 0, size, size))
     painter.end()
     return drawn
 
