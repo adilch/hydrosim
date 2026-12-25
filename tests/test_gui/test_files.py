@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QMessageBox
 from hydrosim import __main__ as app
 from hydrosim.gui import examples
 from hydrosim.gui.main_window import MainWindow
+from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import Constant
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
@@ -324,6 +325,21 @@ def test_saved_although_the_recent_list_is_not(window, home, boxes, locked, monk
         f"HydroSim could not save its preferences in {locked}: {refused.value.strerror}\n\n"
         "At the next start it will not know which files you opened last, nor whether you have hidden "
         "the buttons of the tabs. Your models are not affected."))]
+
+
+def test_loaded_although_the_recent_list_is_not(window, home, boxes, locked, monkeypatch):
+    """The window behind the box says that the model is loaded, and so does the log."""
+    behind = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: (
+        behind.append((window.windowTitle(), run_state(window), "Loaded: mine.hydrosim" in log_text(window))),
+        boxes.message(*args)))
+    graph = ModelGraph()
+    graph.add_element(Constant("Rain", 1.0))
+    ModelSerialiser.save(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None), home / "mine.hydrosim")
+    boxes.replies = [OK]
+    window._load_file(home / "mine.hydrosim")
+    assert [title for title, _ in boxes.shown] == ["Preferences Not Saved"]
+    assert behind == [("HydroSim — mine", "Model loaded", True)]
 
 
 def test_preferences_that_are_not_saved_are_told_once(window, boxes, locked):

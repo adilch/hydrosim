@@ -17,7 +17,7 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
-- **List of problems** — the model is checked after every change; a click on a problem of the model shows the element
+- **List of problems** — the model is checked after every change; a click on a problem of an element shows that element
 - **Results window** — chart with zoom and pan, data table, statistics and CSV export
 - **Undo and redo** — for every change of the model and of its settings
 - **Save/load** — `.hydrosim` JSON files with full model state
@@ -93,7 +93,7 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+0` | **View > 100 %** |
 | `Ctrl+L` | **View > Log** |
 
-After you opened the list of problems or clicked in it, Escape closes the list and a run goes on, and Del deletes nothing until you click a card.
+After you opened the list of problems or clicked in it, Escape closes the list and a run goes on. Del then deletes the element of a row, but only once you have clicked the row or pressed Enter on it.
 
 On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view.
 

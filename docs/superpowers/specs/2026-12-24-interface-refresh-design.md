@@ -222,7 +222,7 @@ Stage 1 builds on the timing fix in this folder (branch `fix/store-timing`), whi
 
 Small points that were left for the stages below. None gives a wrong result or loses work.
 
-- **Results window:** colours, hidden series, axes and zoom start afresh with each run; "Right axis" stands over the left numbers; boxes overlap at 760 × 520; a typed range is dropped when a series, colour or legend changes; the status line keeps "Tab 2 of 2". `hydrograph_widget.py` has over 1,400 lines and should be split before its layout changes.
+- **Results window:** colours, hidden series, axes and zoom start afresh with each run; "Right axis" stands over the left numbers; boxes overlap at 760 × 520; a typed range is dropped when a series, colour or legend changes. `hydrograph_widget.py` has over 1,400 lines and should be split before its layout changes.
 - **Messages of a run** (what failed, in how many steps) stood only in the log. Since stage 2 they stand in the list of problems too. They belong beside the results as well.
 - **Canvas:** all dots of the grid are drawn when zoomed out. The units of a Constant hang below its card. Opening a model does not zoom to fit.
 - **Old dialogs** (Water Store, Reservoir, Time Series, Expression, Constant, Time History) set values directly and have a layout of their own. The common form of the new elements (`FieldForm`) can replace them, also in the details panel. The dialog of Random Value with Pearson III is 904 px high. "Data Type" of a Time Series has no effect. Two notes in the simulation settings may be cut off.

@@ -393,6 +393,7 @@ class MainWindow(QMainWindow):
         self._bottom_line.zoom_out_clicked.connect(self._canvas.zoom_out)
         self._bottom_line.zoom_reset_clicked.connect(self._canvas.zoom_reset)
         self._problem_list.element_clicked.connect(self._on_problem_clicked)
+        self._problem_list.delete_pressed.connect(self._on_delete_in_the_list)
 
         # After an edit, the model is checked when the user pauses
         self._check_timer = QTimer(self)
@@ -626,20 +627,24 @@ class MainWindow(QMainWindow):
 
     def _show_problems(self) -> None:
         """
-        Those of the last check, and what the last run said. That counts as long as the model is
-        the one that ran, and stays in the list until there is something newer.
+        Those of the last check, and what a run said. That counts if the model is the one that ran.
+        If there is no such run, the last one stays in the list without being counted.
         """
-        of_the_run, numbers = [], None
+        told = []       # what each run said, and its numbers. A failure is newer than the results
         if self._failure is not None:
             reason, numbers = self._failure
-            of_the_run = [Problem(Level.ERROR, f"The run failed: {reason}")]
-        elif self._newest is not None:
+            told.append(([Problem(Level.ERROR, f"The run failed: {reason}")], numbers))
+        if self._newest is not None:
             results, numbers = self._newest
-            of_the_run = [Problem(Level.WARNING, line) for line in results.warnings]
-            of_the_run += [Problem(Level.NOTE, line) for line in results.notes]
-        counts = numbers is not None and numbers == self._numbers
-        self._bottom_line.set_problems(self._problems + (of_the_run if counts else []))
-        self._problem_list.show_problems(self._problems, of_the_run)
+            told.append(([Problem(Level.WARNING, line) for line in results.warnings]
+                         + [Problem(Level.NOTE, line) for line in results.notes], numbers))
+        newest  = told[0][0] if told else []
+        counted = next((lines for lines, numbers in told if numbers == self._numbers), None)
+        shown   = newest if counted is None else counted
+        if self._said is not None and self._said[0] is RunState.FAILED and shown is not newest:
+            shown = newest + shown      # the bottom line says that the run failed, so the list says why
+        self._bottom_line.set_problems(self._problems + (counted or []))
+        self._problem_list.show_problems(self._problems, shown)
 
     def _on_check(self) -> None:
         """Open the list, also if there is nothing wrong."""
@@ -656,6 +661,15 @@ class MainWindow(QMainWindow):
         """Show the element. If it is gone, the list is older than the model."""
         if not self._canvas.show_element(element_id, self._behind_the_list()):
             self._check()
+
+    def _on_delete_in_the_list(self, element_id: str) -> None:
+        """
+        Delete this element if it alone is selected. After the arrow keys, the selection can be the
+        element of another row, which nobody means then.
+        """
+        card = self._scene.element_items.get(element_id)
+        if card is not None and self._scene.selectedItems() == [card]:
+            self._act_delete.trigger()
 
     def _behind_the_list(self) -> QRect:
         """The part of the canvas that cannot be seen, empty if the list is closed."""
@@ -798,9 +812,10 @@ class MainWindow(QMainWindow):
         else:
             self._start_model(
                 graph, settings, saved=not repairs, path=path, metadata=metadata)
-            self._add_recent_file(path)
         self._say("Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
+        if self._model_path is not None:    # not for an autosave or an example
+            self._add_recent_file(path)     # after that, as it can have to tell something
         if repairs:
             self._warn("Check This Model", "\n".join((
                 *repairs, "The file is unchanged until you save.")))

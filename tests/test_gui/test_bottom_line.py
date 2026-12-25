@@ -594,6 +594,8 @@ def test_a_held_f5_makes_one_run(window, qtbot):
 def test_the_cross_and_a_second_click_close_the_list(window):
     show(window, "error")
     click_problems(window)
+    # Without Escape: after a failed run the list is open, and the canvas has the keyboard
+    assert window._problem_list._close.toolTip() == "Close the list"
     QTest.mouseClick(window._problem_list._close, LEFT)
     assert listed(window) is None and QApplication.focusWidget() is window._canvas
     click_problems(window)
@@ -657,6 +659,82 @@ def test_the_arrow_keys_pass_over_a_heading(window, qtbot):
         seen.append(rows(window).currentIndex().row())
         key(qtbot, Qt.Key.Key_Down)
     assert seen == [0, 1, 3, 4, 4]
+
+
+@pytest.mark.parametrize("which", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
+def test_del_in_the_list_deletes_the_element_of_the_row(window, qtbot, which):
+    window._start_model(crowd_of_problems(3), YEAR, saved=True)
+    click_problems(window)
+    click_row(window, named(1))
+    key(qtbot, which)
+    assert element(window, "E1") is None and window._graph.element_count == 3
+    assert listed(window) is not None and QApplication.focusWidget() is rows(window)
+
+    # Another one, before the check and after it: the next row was not asked for
+    key(qtbot, which)
+    checked(qtbot, window)
+    assert named(2) in rows(window).rows[rows(window).currentIndex().row()].text
+    key(qtbot, which)
+    assert window._graph.element_count == 3 and problems_shown(window) == "2 problems"
+
+    undo(window, qtbot)
+    assert element(window, "E1") is not None and problems_shown(window) == "3 problems"
+    assert listed(window) is not None and QApplication.focusWidget() is rows(window)
+
+
+def test_del_in_the_list_after_the_arrow_keys(window, qtbot):
+    """What is selected on the canvas is still the element of another row, and stays."""
+    window._start_model(crowd_of_problems(3), YEAR, saved=True)
+    click_problems(window)
+    click_row(window, named(0))
+    key(qtbot, Qt.Key.Key_Down)
+    key(qtbot, Qt.Key.Key_Delete)
+    assert window._graph.element_count == 4 and window._scene.selectedItems() == [item(window, "E0")]
+    key(qtbot, Qt.Key.Key_Return)
+    key(qtbot, Qt.Key.Key_Delete)
+    assert element(window, "E1") is None and window._graph.element_count == 3
+
+
+@pytest.mark.parametrize("selected", ["nothing", "another", "one more", "a link", "off"])
+def test_del_in_the_list_deletes_nothing_else(window, qtbot, selected):
+    """Only the element of the row, and only if it alone is selected."""
+    show(window, "error")
+    click_problems(window)
+    click_row(window, "'Late' has nothing linked")
+    if selected in ("nothing", "another"):
+        window._scene.clearSelection()
+    if selected in ("another", "one more"):
+        item(window, "Use").setSelected(True)
+    if selected == "a link":
+        next(iter(window._scene.connection_items.values())).setSelected(True)
+    if selected == "off":
+        window._act_delete.set_available(False, "Not now")
+    before = window._history.current
+    key(qtbot, Qt.Key.Key_Delete)
+    assert window._history.current is before and window._graph.element_count == 3
+    assert listed(window) is not None and QApplication.focusWidget() is rows(window)
+
+
+def test_del_on_a_row_without_an_element(window, qtbot):
+    start(window, graph=lake_model(charts=()))
+    item(window, "Lake").setSelected(True)
+    click_problems(window)
+    click_row(window, "nothing to show")
+    key(qtbot, Qt.Key.Key_Delete)
+    assert element(window, "Lake") is not None and window._scene.selectedItems() == [item(window, "Lake")]
+
+
+def test_del_in_the_list_during_a_run(window, qtbot, held_run):
+    """As on the canvas: the run has a model of its own."""
+    show(window, "warning")
+    click_command(window, window._act_run)
+    click_problems(window)
+    click_row(window, "'Rain' end")
+    key(qtbot, Qt.Key.Key_Delete)
+    assert element(window, "Rain") is None and window._sim_thread is not None
+    held_run.set()
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert run_state(window) == "Results out of date"
 
 
 # ── The state of the run ──────────────────────────────────────────────────────
@@ -968,6 +1046,59 @@ def test_a_failed_run_after_old_results(window, qtbot, monkeypatch):
     run(window, qtbot)
     assert run_state(window) == "Finished, 30 steps"
     assert [sign for sign, _ in lines_of_the_run(window)] == ["warning", "note"]
+
+
+@pytest.mark.parametrize("said", [True, False])
+def test_results_count_again_after_another_model_has_failed(window, qtbot, monkeypatch, said):
+    """
+    An undo leads back to the model that gave them. What counts is what a run said of the model as it
+    is now, also if that was nothing.
+    """
+    start(window, graph=with_a_formula_that_fails() if said else lake_model())
+    if not said:
+        element(window, "Lake").upper_bound = 1e9
+        window._after_edit()
+    run(window, qtbot)
+    of_the_results = (problems_shown(window), window._bottom_line._problems.property("look"))
+    assert of_the_results == (("1 problem", "warning") if said else ("No problems", "good"))
+    set_runs(window, 1, seed=8)
+    with monkeypatch.context() as patch:
+        patch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
+        run(window, qtbot)
+    failed = [("error", "The run failed: division by zero.")]
+    assert lines_of_the_run(window) == failed and window._bottom_line._problems.property("look") == "error"
+
+    undo(window, qtbot)
+    assert run_state(window) == "Finished, 30 steps"
+    assert (problems_shown(window), window._bottom_line._problems.property("look")) == of_the_results
+    if said:
+        assert [sign for sign, _ in lines_of_the_run(window)] == ["warning", "note"]
+    else:
+        assert lines_of_the_run(window) is None
+    redo(window, qtbot)
+    assert lines_of_the_run(window) == failed
+    assert problems_shown(window) == "1 problem" and window._bottom_line._problems.property("look") == "error"
+    set_runs(window, 1, seed=9)         # which is neither of the two
+    checked(qtbot, window)
+    assert lines_of_the_run(window) == failed and problems_shown(window) == "No problems"
+
+
+def test_a_run_that_fails_after_an_undo_back_to_the_results(window, qtbot, held_run, monkeypatch):
+    """The window says that the run failed, so the list has the reason, though the results are up to date."""
+    held_run.set()
+    start(window, graph=with_a_formula_that_fails())
+    run(window, qtbot)
+    held_run.clear()
+    set_runs(window, 1, seed=8)
+    monkeypatch.setattr(SimulationRunner, "run", lambda *_, **__: 1 / 0)
+    press(window, qtbot, Qt.Key.Key_F5)
+    undo(window, qtbot)
+    held_run.set()
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    assert run_state(window) == "The run failed" and problems_shown(window) == "1 problem"
+    assert window._bottom_line._problems.property("look") == "warning"      # that of the results
+    assert lines_of_the_run(window)[0] == ("error", "The run failed: division by zero.")
+    assert [sign for sign, _ in lines_of_the_run(window)] == ["error", "warning", "note"]
 
 
 @pytest.mark.parametrize("ending", ["clear", "new", "open"])

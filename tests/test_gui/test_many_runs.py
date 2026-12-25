@@ -22,7 +22,7 @@ from hydrosim.model.elements import Constant, Expression, RandomValue, TimeHisto
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    click_command, edit, element, in_dialog, item, listed, log_text, offers_a_run, open_example, press,
+    LEFT, click_command, edit, element, in_dialog, item, listed, log_text, offers_a_run, open_example, press,
     problems_shown, progress_shown, run_state, step_shown,
 )
 from tests.test_gui.test_undo import HAWKESBURY, results, run, starred, undo
@@ -435,6 +435,37 @@ def test_the_results_window_stays_open_and_shows_the_new_results(window, qtbot):
     assert np.array_equal(lines["Rain_chart"], [new.get_series("rain", "value")])
     assert "50 runs of 40 steps" in dashboard._status.currentMessage()
     assert dashboard._status.currentMessage().startswith("  Tab 1 of 2  ")
+
+
+def test_the_line_of_the_results_window_follows_the_tab(window, qtbot):
+    start(window, runs=3)
+    run(window, qtbot)
+    window._scene.element_double_clicked.emit("Rain_chart")
+    dashboard = window._result_mgr._dashboard
+    bar = dashboard._tab_widget.tabBar()
+
+    def tab_shown():
+        return dashboard._status.currentMessage().split("  •  ")[:2]
+
+    amount = "3 runs of 30 steps, of which the median is shown"
+    assert bar.count() == 2 and tab_shown() == ["  Tab 2 of 2", amount]
+    qtbot.mouseClick(bar, LEFT, pos=bar.tabRect(0).center())
+    assert tab_shown() == ["  Tab 1 of 2", amount]
+    qtbot.keyClick(bar, Qt.Key.Key_Right)
+    assert tab_shown() == ["  Tab 2 of 2", amount]
+
+    said = []
+    dashboard._status.messageChanged.connect(said.append)
+    set_runs(window, 5)
+    run(window, qtbot)
+    amount = amount.replace("3 runs", "5 runs")
+    assert tab_shown() == ["  Tab 2 of 2", amount]
+    assert said and all("5 runs of 30 steps" in line for line in said)      # nothing of the old results
+    qtbot.mouseClick(bar, LEFT, pos=bar.tabRect(0).center())
+    assert tab_shown() == ["  Tab 1 of 2", amount]
+    count = len(said)
+    dashboard.close_all_tabs()
+    assert len(said) == count
 
 
 def test_old_results_can_be_looked_at_during_the_runs(window, qtbot, held_run):

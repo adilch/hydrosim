@@ -1148,6 +1148,7 @@ class ResultsDashboard(QMainWindow):
 
         self._tabs:  dict[str, ResultTab] = {}  # element_id → ResultTab
         self._graph: "ModelGraph | None"  = None
+        self._shown: "ResultsStore | None" = None     # None while there are no tabs
 
         # See when_free()
         self._waiting: Callable[[], None] | None = None
@@ -1186,6 +1187,7 @@ class ResultsDashboard(QMainWindow):
             f"border-top: 1px solid {BORDER_SUBTLE}; font-size: 11px; }}"
         )
         self.setStatusBar(self._status)
+        self._tab_widget.currentChanged.connect(self._update_status)
 
         # Menu
         self._build_menu()
@@ -1239,7 +1241,8 @@ class ResultsDashboard(QMainWindow):
         n_tabs = len(self._tabs)
         suffix = f"  ({n_tabs} result{'s' if n_tabs != 1 else ''})"
         self.setWindowTitle(f"Results{suffix}")
-        self._update_status(results_store)
+        self._shown = results_store
+        self._update_status()
 
     def replace_all(
         self,
@@ -1262,7 +1265,6 @@ class ResultsDashboard(QMainWindow):
             for element_id, view in views.items():
                 if element_id in self._tabs:
                     self._tabs[element_id]._switch_view(view)
-            self._update_status(results_store)
         finally:
             self.setUpdatesEnabled(True)
 
@@ -1276,6 +1278,7 @@ class ResultsDashboard(QMainWindow):
                     self._tab_widget.indexOf(tab), self._tab_text(tab))
 
     def close_all_tabs(self) -> None:
+        self._shown = None
         self._tab_widget.clear()    # which leaves the tabs themselves to this window
         for tab in self._tabs.values():
             tab.close_for_good()
@@ -1361,7 +1364,9 @@ class ResultsDashboard(QMainWindow):
             if idx >= 0:
                 self._tab_widget.setCurrentIndex(idx)
 
-    def _update_status(self, results_store: "ResultsStore") -> None:
+    def _update_status(self) -> None:
+        """Which tab is in front, and what kind of run gave the results."""
+        results_store = self._shown
         if results_store:
             n   = results_store.completed_steps
             ms  = results_store.run_duration_s * 1000

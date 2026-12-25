@@ -7,7 +7,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPointF, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import (
+    QAbstractListModel, QEvent, QModelIndex, QPointF, QRect, QSize, Qt, pyqtBoundSignal, pyqtSignal,
+)
 from PyQt6.QtGui import QColor, QFont, QPainter, QStaticText, QTextOption
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QListView, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget,
@@ -152,9 +154,10 @@ class _RowPainter(QStyledItemDelegate):
 
 
 class ProblemRows(QListView):
-    """The rows. A click or Enter on one with an element emits `chosen` with its id."""
+    """The rows. One with an element emits its id: `chosen` at a click or Enter, and `delete_pressed` at Del."""
 
-    chosen = pyqtSignal(str)
+    chosen         = pyqtSignal(str)
+    delete_pressed = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -247,12 +250,17 @@ class ProblemRows(QListView):
         self.setAutoScroll(True)
 
     def _choose(self, index: QModelIndex) -> None:
+        self._tell(self.chosen, index)
+
+    def _tell(self, signal: pyqtBoundSignal, index: QModelIndex) -> None:
         if index.isValid() and self.rows[index.row()].element_id:
-            self.chosen.emit(self.rows[index.row()].element_id)
+            signal.emit(self.rows[index.row()].element_id)
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._choose(self.currentIndex())
+        elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self._tell(self.delete_pressed, self.currentIndex())
         elif event.key() == Qt.Key.Key_Escape:
             event.ignore()      # for the whole list, see ProblemList
         else:
@@ -275,6 +283,7 @@ class ProblemList(LeavesKeyboard):
     """
 
     element_clicked = pyqtSignal(str)
+    delete_pressed  = pyqtSignal(str)       # on the row of this element
 
     def __init__(self, over: QWidget):
         super().__init__(over.parentWidget())
@@ -288,12 +297,13 @@ class ProblemList(LeavesKeyboard):
         self._close.setIcon(icons.icon("close", theme.TEXT_SECONDARY))
         self._close.setIconSize(QSize(14, 14))
         self._close.setFixedSize(22, 22)
-        self._close.setToolTip("Close the list (Escape)")
+        self._close.setToolTip("Close the list")
         self._close.setAccessibleName("Close the list")
         self._close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._close.clicked.connect(self.hide)
         self._list = ProblemRows()
         self._list.chosen.connect(self.element_clicked)
+        self._list.delete_pressed.connect(self.delete_pressed)
 
         head = QWidget()
         head.setObjectName("problem_head")

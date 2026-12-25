@@ -571,7 +571,7 @@ def returning_by_two_stores():
 
 def returning_by_a_river():
     """A flow that is not 0 at the start, with more digits than a number is shown with elsewhere."""
-    return model(Constant("Rain", 4.0), Routing("River", method="reservoirs", days=0.5, starting_flow=10 / 3),
+    return model(Constant("Rain", 4.0), Routing("River", method="reservoirs", days=0.5, starting_flow=3.3333333333),
                  Sum("All"),
                  Selector("Recycle", cases=[["River.outflow > 1e9", "0"]], otherwise="River.outflow * 0.5"),
                  links=["Rain.value > All.in_1", "Recycle.value > All.in_2", "All.total > River.inflow"],
@@ -642,7 +642,9 @@ def test_a_lag_says_that_the_delay_is_right(build, dt):
 
 
 @pytest.mark.parametrize("dt, delay", [
-    (1, "1 day"), (0.25, "0.25 days"), (0.0417, "0.041667 days"), (0.006944, "0.006944 days"), (6e-7, "6e-07 days")])
+    (1, "1 day"), (0.25, "0.25 days"), (0.0417, "0.041667 days"), (0.006944, "0.006944 days"),
+    (5e-5, "0.00005 days"), (1e-6, "0.000001 days"), (6e-7, "0.0000006 days"), (1.23456789012e-7, "0.0000001235 days"),
+    (1e-10, "0.0000000001 days"), (1e-11, "one timestep")])     # the box has no number for it
 def test_the_delay_of_the_advice_is_the_timestep_as_it_is_shown(dt, delay):
     late_flow = "'Dam.overflow' → 'Recycle' is part of a loop, so it arrives one timestep late"
     assert found(returning(), run_settings(20, dt), WARNING) == [(late_flow, late(True, delay), "Recycle")]
@@ -652,6 +654,16 @@ def test_the_delay_of_the_advice_is_the_timestep_as_it_is_shown(dt, delay):
     graph = model(Routing("River", starting_flow=3), Sum("S"), charts=["S.total"],
                   links=["River.outflow > S.in_1", "S.total > River.inflow"])
     assert [advice for _, advice, _ in found(graph, run_settings(20, dt), WARNING)] == [late(False, delay, "3")]
+
+
+@pytest.mark.parametrize("flow, start", [
+    (5e-5, "0.00005"), (-2.5e-7, "-0.00000025"), (10 / 3, "3.3333333333"), (0.1 + 0.2, "0.3"), (1200, "1200"),
+    (1e16, "10000000000000000"), (1e-10, "0.0000000001"), (1e-11, ""), (-1e-11, ""), (0.0, "")])
+def test_the_starting_value_of_the_advice_can_be_typed(flow, start):
+    """The box of the dialog takes ten decimals, and leaves out the "e-" of 5e-05."""
+    graph = returning_by_a_river()
+    graph.get_element_by_name("River").starting_flow = flow
+    assert [advice for _, advice, _ in found(graph, run_settings(20), WARNING)] == [late(True, "1 day", start)]
 
 
 def test_the_delay_of_the_advice_without_run_settings():
