@@ -111,6 +111,19 @@ def test_the_commands_after_an_edit_that_could_not_be_drawn(window, boxes, seen_
     assert element(window, "Rain") is None and window._graph.element_count == 11
 
 
+def test_the_commands_when_the_same_drawing_error_comes_again(window, boxes, seen_by_tests, monkeypatch):
+    """It is told only once, so the message does not put them right the next time."""
+    monkeypatch.setattr(window._scene, "sync", lambda *_: fail())
+    boxes.replies = [OK]
+    for number, (step, undo, redo) in enumerate([
+        (lambda: add(window, "Rain"), True, False), (window._act_undo.trigger, False, True),
+        (lambda: add(window, "Snow"), True, False), (window._act_undo.trigger, False, True),
+    ], start=1):
+        happen(step)
+        assert len(seen_by_tests) == number and len(boxes.shown) == 1
+        assert (window._act_undo.isEnabled(), window._act_redo.isEnabled()) == (undo, redo), number
+
+
 def test_an_error_while_the_commands_are_shown(window, boxes, seen_by_tests, monkeypatch):
     """The user still hears of the first one, and the other one is in the log."""
     add(window, "Rain")

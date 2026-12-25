@@ -594,7 +594,7 @@ class MainWindow(QMainWindow):
         saved = self._autosave()
         self.log(f"ERROR — {trace}")
         try:
-            self._show_commands()       # an edit that failed halfway did not come to this
+            self._show_commands()       # what has failed may not have come to this
         except Exception:
             self.log(f"ERROR — {traceback.format_exc()}")
         if self._telling_fault:
@@ -674,6 +674,7 @@ class MainWindow(QMainWindow):
     def _go_to(self, state: str) -> None:
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
+        self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
@@ -1060,6 +1061,7 @@ class MainWindow(QMainWindow):
         step that can be undone, and show it. One that changed nothing is no step.
         """
         self._history.record(snapshot.take(self._graph, self._sim_settings))
+        self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
