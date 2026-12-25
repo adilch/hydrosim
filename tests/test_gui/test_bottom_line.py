@@ -650,7 +650,7 @@ def test_the_list_with_the_keyboard_alone(window, qtbot):
 def test_the_arrow_keys_pass_over_a_heading(window, qtbot):
     show(window, "warning")
     window._problem_list.show_problems(
-        [Problem(ERROR, "One"), Problem(WARNING, "Two")], ["Three.", "Four."])
+        [Problem(ERROR, "One"), Problem(WARNING, "Two")], [Problem(WARNING, "Three"), Problem(NOTE, "Four")])
     window._problem_list.open()
     seen = []
     for _ in range(5):
@@ -820,6 +820,9 @@ def lines_of_the_run(window):
 
 def test_the_warnings_of_a_run_are_seen(window, qtbot):
     start(window, graph=with_a_formula_that_fails())
+    element(window, "Lake").upper_bound = 1e9       # nor does it overflow
+    window._after_edit()
+    checked(qtbot, window)
     before = window._problems
     count = sum(problem.level > NOTE for problem in before)
     run(window, qtbot)
@@ -838,6 +841,51 @@ def test_the_warnings_of_a_run_are_seen(window, qtbot):
     assert problems_shown(window) == counted and lines_of_the_run(window) == [("warning", f"{line}.") for line in warnings]
     undo(window, qtbot)
     assert problems_shown(window) == f"{count + len(warnings)} problem{'s' if count + len(warnings) > 1 else ''}"
+
+
+def overflows(window):
+    """In how many steps the lake of lake_model() was over its 8, in each run, from the rain that it got."""
+    counts = []
+    for rain in window._results_store.get_runs("rain", "value"):
+        level, count = 5.0, 0
+        for inflow in rain:
+            level += inflow - 0.8
+            count += level > 8
+            level = min(level, 8.0)
+        counts.append(count)
+    return counts
+
+
+@pytest.mark.parametrize("runs", [1, 20])
+def test_an_overflow_is_a_note_that_does_not_count(window, qtbot, runs):
+    start(window, runs=runs)
+    run(window, qtbot)
+    counts = overflows(window)
+    amount = f"{counts[0]} of 30 steps" if runs == 1 else f"{sum(map(bool, counts))} of 20 runs"
+    line   = f"'Lake' overflowed in {amount}."
+    assert problems_shown(window) == "No problems" and window._bottom_line._problems.property("look") == "good"
+    click_problems(window)
+    assert lines_of_the_run(window) == [("note", line)]
+    model = rows(window).model()
+    assert model.data(model.index(row_of(window, "overflowed"), 0), Qt.ItemDataRole.AccessibleTextRole) == f"Note: {line}"
+
+
+def test_an_overflow_stands_below_the_warnings_of_the_run(window, qtbot):
+    start(window, graph=with_a_formula_that_fails())
+    run(window, qtbot)
+    click_problems(window)
+    (sign, warning), note = lines_of_the_run(window)
+    assert sign == "warning" and warning.startswith(FAILED_FORMULA)
+    assert note == ("note", f"'Lake' overflowed in {overflows(window)[0]} of 30 steps.")
+    assert problems_shown(window) == "1 problem" and window._bottom_line._problems.property("look") == "warning"
+
+
+def test_the_example_has_no_problems_after_its_run(window, qtbot):
+    window._on_open_example("Water supply system")
+    run(window, qtbot)
+    assert problems_shown(window) == "No problems" and run_state(window) == "Finished, 100 runs of 365 steps"
+    click_problems(window)
+    assert lines_of_the_run(window) == [("note", "'Dam' overflowed in 61 of 100 runs.")]
 
 
 @pytest.mark.parametrize("ending", ["next run", "clear", "new", "open"])
@@ -919,7 +967,7 @@ def test_a_failed_run_after_old_results(window, qtbot, monkeypatch):
     assert lines_of_the_run(window) == [("error", "The run failed: division by zero.")]     # the others were said before
     run(window, qtbot)
     assert run_state(window) == "Finished, 30 steps"
-    assert all(sign == "warning" for sign, _ in lines_of_the_run(window))
+    assert [sign for sign, _ in lines_of_the_run(window)] == ["warning", "note"]
 
 
 @pytest.mark.parametrize("ending", ["clear", "new", "open"])
@@ -1208,7 +1256,7 @@ def test_every_row_can_be_read(real_font, window, sign, look):
     problems = [Problem(level, "Something is wrong here", "Do something about it", "chart")
                 for level in (ERROR, WARNING, NOTE)]
     show(window)
-    window._problem_list.show_problems(problems, ["The run has said this."])
+    window._problem_list.show_problems(problems, [Problem(WARNING, "The run has said this")])
     window._problem_list.open(take_keyboard=False)
     shown  = rows(window)
     number = ["error", "warning", "note", "of the run"].index(sign) + (sign == "of the run")
@@ -1237,7 +1285,7 @@ def test_the_note_and_the_heading_can_be_read(real_font, window, qtbot):
     dashboard.show()
     assert text_contrast(dashboard._old._text) >= 4.5
     show(window)
-    window._problem_list.show_problems([], ["The run has said this."])
+    window._problem_list.show_problems([], [Problem(WARNING, "The run has said this")])
     window._problem_list.open()
     assert text_contrast(rows(window).viewport(), rect_of(window, 0)) >= 4.5
 

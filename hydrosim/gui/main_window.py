@@ -30,7 +30,7 @@ from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
+from hydrosim.model.fields import runs_text, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.problems import Level, Problem, problems_of
@@ -629,17 +629,17 @@ class MainWindow(QMainWindow):
         Those of the last check, and what the last run said. That counts as long as the model is
         the one that ran, and stays in the list until there is something newer.
         """
-        failure, lines, numbers, level = "", [], None, Level.WARNING
+        of_the_run, numbers = [], None
         if self._failure is not None:
             reason, numbers = self._failure
-            failure, level  = sentences(f"The run failed: {reason}"), Level.ERROR
+            of_the_run = [Problem(Level.ERROR, f"The run failed: {reason}")]
         elif self._newest is not None:
             results, numbers = self._newest
-            lines = results.warnings
-        of_the_run = [Problem(level, text) for text in ([failure] if failure else lines)]
-        counts     = numbers is not None and numbers == self._numbers
+            of_the_run = [Problem(Level.WARNING, line) for line in results.warnings]
+            of_the_run += [Problem(Level.NOTE, line) for line in results.notes]
+        counts = numbers is not None and numbers == self._numbers
         self._bottom_line.set_problems(self._problems + (of_the_run if counts else []))
-        self._problem_list.show_problems(self._problems, lines, failure)
+        self._problem_list.show_problems(self._problems, of_the_run)
 
     def _on_check(self) -> None:
         """Open the list, also if there is nothing wrong."""

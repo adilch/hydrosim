@@ -209,6 +209,8 @@ class SimulationThread(QThread):
             # ── Completion summary ─────────────────────────────────────────
             for line in results.warnings:
                 self.log_msg.emit(f"  ⚠  {line}")
+            for line in results.notes:
+                self.log_msg.emit(f"  {line}")
             self.log_msg.emit(
                 f"Simulation complete: {self._amount()} "
                 f"in {results.run_duration_s*1000:.0f} ms"

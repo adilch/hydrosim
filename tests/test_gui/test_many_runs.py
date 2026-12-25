@@ -224,7 +224,7 @@ def test_the_log_of_many_runs(window, qtbot):
     assert any(line.startswith("Simulation complete: 40 runs of 30 steps in ") for line in lines)
     (overflow,) = [line for line in lines if "overflowed" in line]
     (failed,)   = [line for line in lines if "could not be worked out" in line]
-    assert overflow.startswith("  ⚠  'Lake' overflowed in ") and overflow.endswith(" of 40 runs")
+    assert overflow.startswith("  'Lake' overflowed in ") and overflow.endswith(" of 40 runs")
     assert failed.startswith("  ⚠  Expression 'Loss' could not be worked out in 40 of 40 runs, and was 0 in those steps: ")
     assert not any("DEBUG" in line or "balance" in line for line in lines)
 

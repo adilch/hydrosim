@@ -103,7 +103,7 @@ B is my choice, not something the user picked. The calculation engine is separat
 
 **Autosave.** A restored autosave opens as an unsaved model, and Save asks where to put it. The autosave is removed when the model is saved, or when the user chooses not to restore it.
 
-**Problem 8** is fixed in the engine, so that `S` and `S.overflow` can be used in the same formula. It is the only change to the engine in this design.
+**Problem 8** is fixed in the engine, so that `S` and `S.overflow` can be used in the same formula. It is the only change to what the engine calculates in this design. Stage 2 also changed what a run says about an overflow, see section 5.
 
 ### 2. Tabs
 
@@ -183,6 +183,7 @@ The bottom line shows the model name, problems, the state of the run, the time s
 - Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step, a name that two elements have or that a formula cannot use.
 - Grey, in the list only: an element with no links or without a description, no output linked to a chart, and more than one run asked for when nothing is random, so that only one is made. These are not counted and put no mark on the canvas, because every new element starts that way, or because nothing is wrong.
 - What the last run said, such as a division by 0, stands under a heading of its own, "In the last run". It counts as amber as long as the results are current. After that it stays in the list without being counted. The reason why a run failed stands there in red.
+- A store that overflowed in the last run stands below that in grey, with the number of steps or, with several runs, the number of runs. It is an ordinary result, so it is not counted.
 
 The "too short" check is corrected to look at the start of the last step. With *Step*, the last row also holds as long as the longest distance between the last five rows: it warns if the last step begins later than the end of the data + that distance − 0.0001 day, so that daily data with steps of an hour, or monthly data with steps of a day, are not called too short. *Linear* and a series with one row have no such time. With that, all three example models show "No problems".
 
@@ -234,7 +235,7 @@ Small points that were left for the stages below. None gives a wrong result or l
 ## Constraints
 
 - PyQt6 and the current dependencies. Python 3.11 to 3.14.
-- `hydrosim/engine` is not changed, except for problem 8. `hydrosim/model` stays free of Qt.
+- `hydrosim/engine` is not changed, except for problem 8 and the note on an overflow. `hydrosim/model` stays free of Qt.
 - File format unchanged. Theme, panel width and similar choices go in the existing `~/.hydrosim/preferences.json`.
 - Saved positions are kept as they are.
 - Smallest supported window: 1024 px wide (1280 before stage 2).
@@ -264,5 +265,5 @@ These were not asked for or decided by the user:
 6. Elements snap to the grid.
 7. Formulas become violet.
 8. No link thickness for flow yet.
-9. One small correction in the engine, for problem 8.
+9. One small correction in the engine, for problem 8, and a note on an overflow in place of a warning.
 10. Missing descriptions and unlinked elements are not counted as problems.

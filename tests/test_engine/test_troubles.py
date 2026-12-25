@@ -20,12 +20,15 @@ def test_how_troubles_are_counted_and_told():
         run_1.add("'A' failed", f", and was 0 {THERE}: {reason} {{0}}")
     run_1.add_whole("'B' is unknown", ", which is bad")
     run_2.add_whole("'B' is unknown", ", which is good")
+    run_1.add_counted("'C' was full", 3)
     assert run_1.told("5 steps", "there") == [
-        "'A' failed in 2 of 5 steps, and was 0 there: first {0}", "'B' is unknown, which is bad"]
+        "'A' failed in 2 of 5 steps, and was 0 there: first {0}", "'B' is unknown, which is bad",
+        "'C' was full in 3 of 5 steps"]
     several.add_run(run_1)
     several.add_run(run_2)
     assert several.told("7 runs", "in those steps") == [
-        "'A' failed in 1 of 7 runs, and was 0 in those steps: first {0}", "'B' is unknown in 2 of 7 runs, which is bad"]
+        "'A' failed in 1 of 7 runs, and was 0 in those steps: first {0}", "'B' is unknown in 2 of 7 runs, which is bad",
+        "'C' was full in 1 of 7 runs"]
     assert Troubles().told("5 steps", "there") == []
 
 
@@ -101,11 +104,39 @@ def test_a_balance_that_is_unknown_in_a_single_run(caplog):
         "The water balance of 'Dam' is unknown, since a flow was not a number"]
 
 
-def test_an_overflow_is_nothing_wrong_in_a_single_run():
-    """Its balance shows it, in the debug log."""
-    graph = model(Constant("Feed", 3), WaterStore("Lake", upper_bound=4), links=["Feed.value > Lake.inflow"])
+# ── An overflow, which is no mistake ──────────────────────────────────────────
+
+def lakes(*limits, names="ABC"):
+    """Stores of these sizes, which all get 3 a day."""
+    return model(Constant("Feed", 3), *(WaterStore(name, upper_bound=limit) for name, limit in zip(names, limits)),
+                 links=[f"Feed.value > {name}.inflow" for name in names[:len(limits)]])
+
+
+def test_an_overflow_in_a_single_run_is_a_note(caplog):
+    caplog.set_level("INFO")
+    results = run(lakes(4, 1000, 7), run_settings(4))
+    assert results.notes == ["'A' overflowed in 3 of 4 steps", "'C' overflowed in 2 of 4 steps"]
+    assert [balance.steps["overflow"] for balance in results.balances.values()] == [3, 0, 2]
+    assert results.warnings == warnings(caplog) == []
+    assert [line for line in caplog.messages if "overflowed" in line] == results.notes
+
+
+def test_no_overflow_gives_no_note():
+    assert run(lakes(12), run_settings(4)).notes == []
+
+
+def test_an_overflow_beside_something_wrong():
+    graph = model(Constant("Feed", 3), WaterStore("Lake", upper_bound=4), Expression("Ratio", "1 / (t - 1)"),
+                  links=["Feed.value > Lake.inflow"], charts=["Ratio.value"])
     results = run(graph, run_settings(4))
-    assert [balance.steps["overflow"] for balance in results.balances.values()] == [3] and results.warnings == []
+    assert results.notes == ["'Lake' overflowed in 3 of 4 steps"]
+    assert results.warnings == ["Expression 'Ratio': a division by 0 in 1 of 4 steps. The whole formula was taken as 0 there."]
+
+
+def test_two_stores_of_one_name_do_not_overflow_in_more_steps_than_there_are():
+    graph = lakes(4, 7)
+    graph.get_element_by_name("B").name = "A"
+    assert run(graph, run_settings(4)).notes == ["'A' overflowed in 3 of 4 steps"]
 
 
 # ── A supply below 0 ──────────────────────────────────────────────────────────

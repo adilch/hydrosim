@@ -43,7 +43,7 @@ The model lies on the canvas: a card for each element and a line for each link. 
 - A **warning** does not stop a run, but look at it before you trust the results.
 - A **note** is not counted. An element without a description gets one.
 
-Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date.
+Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date. A store that overflowed stands there as a note, because that is no mistake.
 
 A click on an error, a warning or a note shows the element on the canvas. The lines under *In the last run* only name it. The list stays open while you work. Its cross closes it, and so does Escape or a second click on the number.
 
@@ -1307,7 +1307,7 @@ By hand it is mean + K × standard deviation, with K from the table of frequency
 - **Values that go together.** Each random element is drawn on its own. There is no setting for a correlation.
 - **Real years.** HydroSim cannot draw whole years from a record. A [Time Series](#time-series) is the same in every run.
 - **Starting levels.** What is in a store at the start is a fixed number and cannot be drawn. The same holds for limits, delays and tables.
-- **Single runs.** The results window shows the median and the range, not one run out of many. It does not count the runs in which something happened. The list of problems does that for some things: a store that overflowed or a Pool that was below 0, a formula that could not be worked out, and a supply below 0. To look at the first run alone, set the number of runs to 1. An overflow is then no longer in the list, only in the log if *Debug* is on. Link `overflow` to a chart to see it.
+- **Single runs.** The results window shows the median and the range, not one run out of many. It does not count the runs in which something happened. The list of problems does that for some things: a store that overflowed or a Pool that was below 0, a formula that could not be worked out, and a supply below 0. To look at the first run alone, set the number of runs to 1. The list then says in how many steps it happened. To see when a store overflowed, link its `overflow` to a chart.
 - **Other percentiles.** The range is always 5% to 95%.
 
 ## What GoldSim has and HydroSim does not
@@ -1329,11 +1329,11 @@ Open it with **Home > Examples > Water supply system**, and press F5. It is a ma
 
 Rain falls on a catchment, and the runoff reaches a small dam through a creek. A spring helps a little. The dam serves a town first, then the river, then a farm. When the dam gets low, the farm is cut first, and then a borehole starts. The run goes over one year from 1 July, 100 times, each time with other rain. The description of each element says why its numbers are as they are: double-click a card to read it.
 
-After the run the bottom line has *1 problem*. A click on it shows which:
+After the run the bottom line has *No problems*. A click on it opens the list, which has a note:
 
 > 'Dam' overflowed in 61 of 100 runs.
 
-This is no mistake in the model: in 61 of the 100 years the dam fills up, and the rest runs over. The line is there because nobody looks at 100 runs one by one.
+In 61 of the 100 years the dam fills up, and the rest runs over. That is no mistake in the model, so it is not counted. The line is there because nobody looks at 100 runs one by one.
 
 **What to look at.** Double-click `Storage_chart`.
 

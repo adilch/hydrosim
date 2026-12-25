@@ -564,7 +564,8 @@ def test_an_overflow_is_told_once_with_the_number_of_runs(caplog):
     # The store gets 10 more than it gives in 20 steps if the inflow is 1, so it is full from 0.75 on
     count = int((runs_of(results, "Feed.value")[:, 0] > 0.75).sum())
     assert 10 < count < 40
-    assert results.warnings == [f"'Lake' overflowed in {count} of 100 runs"] == warnings(caplog)
+    assert results.notes == [f"'Lake' overflowed in {count} of 100 runs"]
+    assert results.warnings == warnings(caplog) == []
 
 
 def test_a_formula_that_fails_is_told_once_with_the_number_of_runs(caplog):

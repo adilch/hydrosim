@@ -148,6 +148,17 @@ def test_the_log_names_a_division_by_0(qapp, debug):
     assert lines.count(said) == 1 and sum("division" in line for line in lines) == 1
 
 
+@pytest.mark.parametrize("debug", [True, False])
+def test_the_log_names_an_overflow_without_a_warning_sign(qapp, debug):
+    """It is no mistake. What went wrong is said before it."""
+    graph = model(WaterStore("Lake", 5, upper_bound=9), inflow=3)
+    editing.add(graph, Expression("Depth", "Lake.storage / (Lake.storage - 8)"))
+    lines = run_log(graph, run_settings(4), debug=debug)
+    said  = lines.index("  'Lake' overflowed in 3 of 4 steps")
+    assert lines[said - 1].startswith("  ⚠  Expression 'Depth': a division by 0 in 1 of 4 steps.")
+    assert lines[said + 1].startswith("Simulation complete: 4 steps in ")
+
+
 # ── What the log says before a run ────────────────────────────────────────────
 
 def with_a_chart(graph, output):

@@ -314,17 +314,18 @@ class ProblemList(LeavesKeyboard):
         self.hide()
         over.installEventFilter(self)
 
-    def show_problems(self, problems: Sequence[Problem], of_the_run: Sequence[str], failure: str = "") -> None:
+    def show_problems(self, problems: Sequence[Problem], of_the_run: Sequence[Problem]) -> None:
         """
-        The problems of the model, in their order, and below them what the last run said about
-        itself. `failure` is why it failed, if it did.
+        The problems of the model, and below them what the last run said about itself, such as why
+        it failed. Both in their order.
         """
-        rows = [Row(_SIGN_OF[problem.level], sentences(problem.text), sentences(problem.advice), problem.element_id)
-                for problem in problems]
-        said = [Row("error", failure)] if failure else []
-        said += [Row("warning", sentences(line)) for line in of_the_run]
-        if said:
-            rows += [Row("", OF_THE_RUN), *said]
+        def rows_of(told: Sequence[Problem]) -> list[Row]:
+            return [Row(_SIGN_OF[problem.level], sentences(problem.text), sentences(problem.advice), problem.element_id)
+                    for problem in told]
+
+        rows = rows_of(problems)
+        if of_the_run:
+            rows += [Row("", OF_THE_RUN), *rows_of(of_the_run)]
         self._list.show_rows(rows or [Row("no_problems", "No problems")])
         if self.isVisible():
             self._fit()

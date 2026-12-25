@@ -8,7 +8,8 @@ THERE = "{there}"
 class Troubles:
     """
     What went wrong in a run, each with the number of steps in which it did, or in several
-    runs, with the number of runs. It is told after the run, in one line for each.
+    runs, with the number of runs. It is told after the run, in one line for each. What only
+    happened and is no mistake is counted in the same way, in another one of these.
     """
 
     def __init__(self):
@@ -28,6 +29,14 @@ class Troubles:
         """The same for what is wrong with a run as a whole, and not with some of its steps."""
         self._count[what] = 0
         self._more[what]  = more
+
+    def add_counted(self, what: str, steps: int) -> None:
+        """
+        The same for what was counted during the run: it was so in this number of steps. If it is
+        said of two elements with the same name, the larger number is told.
+        """
+        self._count[what] = max(steps, self._count.get(what, 0))
+        self._more[what]  = ""
 
     def add_run(self, run: Troubles) -> None:
         """Those of one of several runs."""

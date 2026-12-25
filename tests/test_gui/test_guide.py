@@ -710,7 +710,8 @@ def test_the_numbers_of_the_walk():
 def test_the_line_about_the_dam_that_overflows():
     line = only(re.findall(r"^> (.+)$", section(WALK), re.M), "the walk, a line of the run")
     graph, settings, _ = ModelSerialiser.load(EXAMPLES["Water supply system"])
-    assert [sentences(said) for said in SimulationRunner(graph, settings).run().warnings] == [line]
+    results = SimulationRunner(graph, settings).run()
+    assert [sentences(said) for said in results.notes] == [line] and results.warnings == []
 
 
 def test_other_seeds_give_other_numbers_of_dry_years():

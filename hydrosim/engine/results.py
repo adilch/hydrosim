@@ -92,6 +92,8 @@ class ResultsStore:
         self.balances: dict[str, WaterBalance] = {}
         # What went wrong in some steps or runs, in plain sentences
         self.warnings: list[str] = []
+        # What happened in some steps or runs and is no mistake
+        self.notes: list[str] = []
 
         # Runtime metadata
         self.completed_steps: int   = 0         # of the present run, or of each when all are done

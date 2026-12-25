@@ -116,7 +116,7 @@ class SimulationRunner:
         solver   = TimeStepSolver(self.graph)
         results  = self._build_results_store(runs)
         progress = _Progress(progress_callback, runs * n) if progress_callback else None
-        troubles = Troubles()       # those of several runs
+        troubles, notes = Troubles(), Troubles()        # those of several runs
 
         for number in range(runs):
             results.begin_run(number)
@@ -136,13 +136,17 @@ class SimulationRunner:
                     raise
                 raise RunFailed(number, runs, exc) from exc
             self._check_balances(balances, state.troubles, runs)
+            overflows = self._overflows(balances)
             troubles.add_run(state.troubles)
+            notes.add_run(overflows)
 
         if runs == 1:
             results.balances = balances
             results.warnings = state.troubles.told(steps_text(n), "there")
+            results.notes    = overflows.told(steps_text(n), "there")
         else:
             results.warnings = troubles.told(f"{runs:,} runs", "in those steps")
+            results.notes    = notes.told(f"{runs:,} runs", "in those steps")
         results.work_out_ranges(lambda: self._check_stop(results, n, self.settings.runs_to, runs - 1))
         results.run_duration_s = time.perf_counter() - t_start
         self._log_completion(results)
@@ -217,12 +221,10 @@ class SimulationRunner:
     def _check_balances(self, balances: dict[str, "WaterBalance"], troubles: Troubles, runs: int) -> None:  # type: ignore
         """
         What is wrong with the water balances at the end of a run. A single run also shows them
-        in the debug log. Several runs do not, so for them an overflow is told here as well.
+        in the debug log.
         """
         for element_id, balance in balances.items():
             element = self.graph.get_element(element_id)
-            if runs > 1 and balance.steps.get("overflow"):
-                troubles.add_whole(f"'{element.name}' overflowed")
             if not math.isfinite(balance.error):
                 troubles.add_whole(f"The water balance of '{element.name}' is unknown",
                                    ", since a flow was not a number")
@@ -230,6 +232,15 @@ class SimulationRunner:
                 stored, _ = element.balance_ports()
                 gap = f": {balance.gap(element.output_ports[stored].units)}" if runs == 1 else ""
                 troubles.add_whole(f"The water balance of '{element.name}' does not close", gap)
+
+    def _overflows(self, balances: dict[str, "WaterBalance"]) -> Troubles:  # type: ignore
+        """The stores that overflowed in a run. That is no mistake, so it is told apart from the warnings."""
+        found = Troubles()
+        for element_id, balance in balances.items():
+            steps = balance.steps.get("overflow", 0)
+            if steps:
+                found.add_counted(f"'{self.graph.get_element(element_id).name}' overflowed", steps)
+        return found
 
     # ── Timestep loop ─────────────────────────────────────────────────────────
 
@@ -289,6 +300,8 @@ class SimulationRunner:
         )
         for line in results.warnings:
             log.warning(line)
+        for line in results.notes:
+            log.info(line)
 
 
 class _Progress:
