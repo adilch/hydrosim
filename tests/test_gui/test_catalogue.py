@@ -7,10 +7,9 @@ import copy
 from collections import Counter
 from pathlib import Path
 
-import matplotlib
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import QFont, QFontDatabase, QImage, QPainter, QWheelEvent
+from PyQt6.QtGui import QImage, QPainter, QWheelEvent
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QTableWidget, QWidget,
@@ -120,24 +119,6 @@ def test_untouched_element_never_crashes_a_run(window, qtbot, boxes, entry):
 
 
 # ── The list ──────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def real_font(look, qapp):
-    """
-    The look of the app with letters of the usual width. The offscreen platform finds
-    no fonts, and draws every letter as a box twice as wide. This one comes with
-    matplotlib, and is a little wider than the one that Windows takes.
-    """
-    usual = qapp.font().toString()
-    folder = Path(matplotlib.get_data_path(), "fonts", "ttf")
-    number = QFontDatabase.addApplicationFont(str(folder / "DejaVuSans.ttf"))
-    yield
-    QFontDatabase.removeApplicationFont(number)
-    # A font that was used keeps the letters it had, so the app gets a new one
-    font = QFont()
-    font.fromString(usual)
-    qapp.setFont(font)
-
 
 @pytest.fixture
 def panel(real_font, qtbot):

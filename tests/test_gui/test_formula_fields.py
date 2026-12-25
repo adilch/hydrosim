@@ -13,7 +13,7 @@ from hydrosim.model.elements import Constant, Expression, Pool, Selector, Splitt
 from hydrosim.model.graph import ModelGraph
 from tests.test_gui.conftest import LEFT, assert_in_step, draw_link, edit, element, state
 from tests.test_gui.test_catalogue import (  # noqa: F401  (fixtures too)
-    add_row, cells, dialog_of, open_cell, real_font, reason, type_into,
+    add_row, cells, dialog_of, open_cell, reason, type_into,
 )
 from tests.test_gui.test_undo import undo
 

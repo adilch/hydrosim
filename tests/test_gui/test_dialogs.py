@@ -3,7 +3,7 @@ import copy
 from datetime import date
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QMessageBox, QScrollArea
 
@@ -622,6 +622,67 @@ def test_a_long_reason_does_not_push_the_form_sideways(dialog_of, qapp, formula,
     result = dialog._test_result
     assert result.text() == f"Error: {reason}" and form.width() <= width
     assert result.height() >= result.heightForWidth(result.width()) > 0      # all of its lines are there
+
+
+def seen(widget) -> bool:
+    """Whether all of it is on the screen."""
+    return not widget.size().isEmpty() and widget.visibleRegion().boundingRect() == widget.rect()
+
+
+@pytest.mark.parametrize("others", [0, 2, 12])
+@pytest.mark.parametrize("formula, text, lines", [
+    ("t + 3", "= 3  -", 1),
+    ("-1.23456e-100", "= -1.23456e-100  -", 1),
+    ("log(t)", "Error: log() needs a number above 0, and got 0", 1),
+    ("(t - 1234.5) ** 0.25",
+     "Error: A number below 0 needs a whole power, and this is (-1234.5) ** 0.25", 2),
+    ("t // 2",      # the longest that there is
+     "Error: Only numbers, names, functions, + - * / ** %, comparisons, and, or, not can be used", 2)])
+def test_the_result_of_test_is_seen_at_once_and_nothing_moves(real_font, dialog_of, qapp, qtbot, others, formula, text, lines):
+    """At every height, from the smallest on, for one who scrolled down to the button."""
+    dialog = dialog_of(Expression("Loss", formula), *(Constant(f"Dam_{n}") for n in range(others)))
+    area   = dialog.findChild(QScrollArea)
+    button, result, box = dialog._test_btn, dialog._test_result, dialog._formula_edit
+
+    def places() -> list:
+        for _ in range(3):      # a change of the layout can bring another one
+            qapp.processEvents()
+        return [(widget.mapTo(dialog, QPoint()), widget.size()) for widget in (button, box, area.widget())]
+
+    box_heights, frame = [], box.parentWidget()
+    for height in (1, 520, 580, 640, 700, 1000):
+        result.clear()
+        dialog.resize(580, height)
+        places()
+        area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+        before = places()
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert places() == before and seen(result), height
+        assert result.text() == text
+        assert result.height() >= result.heightForWidth(result.width())
+        assert result.height() // result.fontMetrics().lineSpacing() == lines
+        assert result.geometry().right() < area.widget().width()
+        if lines == 1:      # the coloured background is only behind the text
+            assert result.width() < result.fontMetrics().horizontalAdvance(text) + 40
+        box_heights.append(box.height())
+        assert frame.height() - box.height() < 40       # the rest is the line above the box
+    assert box_heights == sorted(box_heights)       # the box uses the room of a taller window
+    assert (box_heights[0], box_heights[-1]) == (90, 150)
+
+
+@pytest.mark.parametrize("formula, units", [
+    ("(t - 1234.5) ** 0.25", "-"),
+    ("t + 3", "cubic metres of water in a day " * 6)])      # more lines than there is room for
+def test_the_form_scrolls_to_a_result_that_is_below_its_edge(real_font, dialog_of, qapp, qtbot, formula, units):
+    dialog = dialog_of(Expression("Loss", formula, units), *(Constant(f"Dam_{n}") for n in range(12)))
+    qapp.processEvents()
+    area = dialog.findChild(QScrollArea)
+    area.ensureWidgetVisible(dialog._test_btn, 0, 0)
+    assert area.verticalScrollBar().value() < area.verticalScrollBar().maximum()
+    qtbot.mouseClick(dialog._test_btn, Qt.MouseButton.LeftButton)
+    for _ in range(3):
+        qapp.processEvents()
+    assert seen(dialog._test_result) and seen(dialog._test_btn)
 
 
 def test_an_unknown_output_in_an_old_formula_is_only_shown(dialog_of):

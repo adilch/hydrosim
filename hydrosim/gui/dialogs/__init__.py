@@ -162,6 +162,7 @@ class BaseElementDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidget(self._body_widget)
+        self._scroll = scroll
         root.addWidget(scroll, stretch=1)
 
         root.addWidget(self._separator())

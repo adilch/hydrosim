@@ -17,9 +17,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # in every run.
 os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-matplotlib"))
 
+import matplotlib
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PyQt6.QtGui import QFontDatabase, QPalette
+from PyQt6.QtGui import QFont, QFontDatabase, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
@@ -138,6 +139,24 @@ def look(qapp):
     qapp.setStyle(style)
     qapp.setPalette(palette)
     QFontDatabase.removeAllApplicationFonts()
+
+
+@pytest.fixture
+def real_font(look, qapp):
+    """
+    The look of the app with letters of the usual width. The offscreen platform finds
+    no fonts, and draws every letter as a box twice as wide. This one comes with
+    matplotlib, and is a little wider than the one that Windows takes.
+    """
+    usual = qapp.font().toString()
+    folder = Path(matplotlib.get_data_path(), "fonts", "ttf")
+    number = QFontDatabase.addApplicationFont(str(folder / "DejaVuSans.ttf"))
+    yield
+    QFontDatabase.removeApplicationFont(number)
+    # A font that was used keeps the letters it had, so the app gets a new one
+    font = QFont()
+    font.fromString(usual)
+    qapp.setFont(font)
 
 
 def _close_without_question(window: MainWindow) -> None:

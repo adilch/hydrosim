@@ -1,10 +1,11 @@
 """Property dialog for Expression elements — with syntax highlighting."""
 from __future__ import annotations
 
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QFont, QSyntaxHighlighter, QTextDocument
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
+    QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog
@@ -15,6 +16,8 @@ from hydrosim.gui.styles.theme import (
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
 from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser
+
+_RESULT_SHAPE = "border-radius: 12px; padding: 4px 12px; "
 
 # ── Syntax highlighter ────────────────────────────────────────────────────────
 
@@ -81,6 +84,7 @@ class ExpressionDialog(BaseElementDialog):
             "border: 1px solid #E5E7EB; border-radius: 8px; background: #FBFBFD;"
         )
         ewl = QVBoxLayout(editor_wrap); ewl.setContentsMargins(0,0,0,0); ewl.setSpacing(0)
+        ewl.setSizeConstraint(QLayout.SizeConstraint.SetMaximumSize)    # no higher than what is in it
 
         # Gutter bar
         gutter = QLabel("ƒ(x)  ·  expression")
@@ -89,6 +93,7 @@ class ExpressionDialog(BaseElementDialog):
             f"color: {TEXT_SECONDARY}; background: #F5F6FA; "
             "border-bottom: 1px solid #EEF0F4; padding: 6px 12px; border-radius: 8px 8px 0 0;"
         )
+        gutter.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         ewl.addWidget(gutter)
 
         self._formula_edit = QTextEdit()
@@ -97,11 +102,14 @@ class ExpressionDialog(BaseElementDialog):
         self._formula_edit.setFont(QFont(FONT_MONO, 13))
         self._formula_edit.setMinimumHeight(90)
         self._formula_edit.setMaximumHeight(150)
+        # It takes the room that is left, but asks for no more than its minimum. Or it would
+        # grow, and push the rest down, as soon as a label below it has text that wraps.
+        self._formula_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self._formula_edit.setStyleSheet(
             "border: none; background: #FBFBFD; padding: 10px 14px; border-radius: 0 0 8px 8px;"
         )
         ewl.addWidget(self._formula_edit)
-        lay.addWidget(editor_wrap)
+        lay.addWidget(editor_wrap, 1)
 
         # Apply syntax highlighting
         self._highlighter = _FormulaHighlighter(
@@ -125,12 +133,23 @@ class ExpressionDialog(BaseElementDialog):
         self._test_btn = QPushButton("Test at t=0")
         self._test_btn.setProperty("compact", True)
         self._test_btn.clicked.connect(self._run_test)
-        test_row.addWidget(self._test_btn)
+        test_row.addWidget(self._test_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._test_result = QLabel()
         self._test_result.setFont(QFont(FONT_MONO, 11))
-        self._test_result.setWordWrap(True)     # a long reason would push the form sideways
-        test_row.addWidget(self._test_result)
+        self._test_result.setMinimumWidth(1)    # or a long reason would push the form sideways
+        test_row.addWidget(self._test_result, 1, Qt.AlignmentFlag.AlignTop)
         test_row.addStretch()
+        # The button is as high as the first line. There is room for two lines from the
+        # start, so that a result moves nothing. Some of it is taken from the margin, so
+        # that both lines can be seen in the lowest window too.
+        self._test_result.setStyleSheet(_RESULT_SHAPE)
+        self._test_result.setText("1")
+        self._test_btn.setMinimumHeight(self._test_result.sizeHint().height())
+        self._test_result.setText("1\n2")
+        test_row.addStrut(self._test_result.sizeHint().height())
+        self._test_result.clear()
+        left, top, right, bottom = lay.getContentsMargins()
+        lay.setContentsMargins(left, top, right, bottom // 4)
         lay.addLayout(test_row)
         lay.addStretch()
 
@@ -171,16 +190,23 @@ class ExpressionDialog(BaseElementDialog):
             inputs = {ref: 0.0 for ref in ExpressionParser.extract_references(formula)}
             parser = ExpressionParser(formula, {k.lower(): k for k in inputs})
             val = parser.evaluate(inputs, t=0.0, dt=1.0)
-            self._test_result.setStyleSheet(
-                "background: #E8F5E9; color: #2f7d33; border-radius: 12px; "
-                "padding: 4px 12px; font-weight: 600;"
-            )
-            self._test_result.setText(f"= {val:.6g}  {self._units_field.text()}")
+            self._show_result(f"= {val:.6g}  {self._units_field.text()}",
+                              "background: #E8F5E9; color: #2f7d33; font-weight: 600;")
         except Exception as exc:
-            self._test_result.setStyleSheet(
-                "background: #FEF2F2; color: #E53935; border-radius: 12px; padding: 4px 12px;"
-            )
-            self._test_result.setText(f"Error: {exc}")
+            self._show_result(f"Error: {exc}", "background: #FEF2F2; color: #E53935;")
+
+    def _show_result(self, text: str, look: str) -> None:
+        """In one line if there is room for it, and else in as many as it needs."""
+        result = self._test_result
+        result.setStyleSheet(_RESULT_SHAPE + look)
+        result.setText(text)
+        result.setWordWrap(False)
+        result.setMaximumWidth(result.sizeHint().width())   # that of one line
+        result.setWordWrap(True)
+        # It gets its place, and the form its height, before the form can scroll to it
+        self._body_widget.layout().activate()
+        QApplication.sendPostedEvents(self._scroll.viewport(), QEvent.Type.LayoutRequest)
+        self._scroll.ensureWidgetVisible(result, 0, 0)
 
     def _validate(self) -> list[str]:
         errors = []
