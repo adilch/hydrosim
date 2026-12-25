@@ -1064,6 +1064,7 @@ class MainWindow(QMainWindow):
 
     def _on_add_requested(self, type_name: str) -> None:
         """User clicked the button of an element: add it around the middle of the view, where there is room."""
+        self._scene.end_drag()      # a card that the mouse holds goes back, and needs its place there
         element = self._create_element_of_type(type_name, (0.0, 0.0))
         middle  = self._canvas.mapToScene(self._canvas.viewport().rect().center())
         place   = self._scene.free_place(middle, card_size(element))
@@ -1078,7 +1079,10 @@ class MainWindow(QMainWindow):
         self._scene.clearSelection()
         card.setSelected(True)
         if show:
-            self._canvas.ensureVisible(card, 0, 0)
+            seen, whole = self._canvas.mapToScene(self._canvas.viewport().rect()), card.sceneBoundingRect()
+            # Of a card that is higher than the view, the part with the name
+            whole.setHeight(min(whole.height(), seen.boundingRect().height()))
+            self._canvas.ensureVisible(whole, 0, 0)
         self._canvas.setFocus()     # so that Delete removes the element when the dialog is closed
         self._open_property_dialog(element)
 

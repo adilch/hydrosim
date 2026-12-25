@@ -19,7 +19,7 @@ from hydrosim.model import editing
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, element, element_button, in_dialog, item,
-    move_mouse_to, open_example, press, state,
+    move_mouse_to, open_example, place, press, state,
 )
 from tests.test_gui.test_look import colour_of
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
@@ -511,3 +511,37 @@ def test_the_view_moves_to_a_card_that_would_not_be_seen(window):
     new = outline(item(window, add_by_click(window, "Constant").name))
     assert not before.intersects(new) and seen(window).contains(new)
     assert seen(window).size() == before.size() and window._statusbar._zoom_pct_lbl.text() == "100%"
+
+
+def test_the_name_is_seen_in_a_view_that_is_lower_than_the_card(wide):
+    wide.resize(2400, 700)
+    wide._log_dock.show()
+    wide.resizeDocks([wide._log_dock], [420], Qt.Orientation.Vertical)
+    QApplication.processEvents()
+    wide._canvas._zoom_by(2.0)
+    card = item(wide, add_by_click(wide, "Switch").name)
+    assert seen(wide).height() < card.sceneBoundingRect().height()
+    head = outline(card)
+    head.setHeight(56)      # with the icon and the name
+    assert seen(wide).contains(head)
+
+
+def test_a_new_card_keeps_away_from_one_that_is_being_dragged(wide):
+    """That one goes back to where it was taken, which looks free while the mouse holds it elsewhere."""
+    middle = middle_of_view(wide)
+    editing.add(wide._graph, Constant("Rain", position=(middle.x() - 100, middle.y() - 50)))
+    wide._after_edit()
+    viewport, start = wide._canvas.viewport(), place(wide, item(wide, "Rain"))
+    QTest.mousePress(viewport, LEFT, pos=start)
+    for step in (20, 200, 400):
+        QTest.mouseMove(viewport, start + QPoint(step, 0))
+    assert item(wide, "Rain").x() > middle.x() + 200
+
+    button = element_button(wide, "Constant")
+    button.setFocus()
+    assert button.hasFocus()
+    in_dialog(lambda: QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space), lambda dialog: dialog.reject())
+    QTest.mouseRelease(viewport, LEFT, pos=start + QPoint(400, 0))
+    assert item(wide, "Rain").x() == middle.x() - 100 and len(cards(wide)) == 2
+    assert not touching(map(outline, cards(wide)))
+    assert_in_step(wide)
