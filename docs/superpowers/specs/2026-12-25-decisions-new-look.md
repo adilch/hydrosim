@@ -6,7 +6,7 @@ The design is `2026-12-24-interface-refresh-design.md`. These are the decisions 
 
 | | Decision | Why | If it is wrong |
 |---|---|---|---|
-| 4, 8 | The icons are drawn for HydroSim. They are not the Lucide icons that the design named. The first drawings, still in the history of the branch (`4997195`), were from Lucide | No download, no licence text, and one style for commands and elements | About 30 small files to exchange. Lucide's licence allows the use, so a notice would do for the history |
+| 4, 8 | The icons are drawn for HydroSim. They are not the Lucide icons that the design named. In the first version, still in the history of the branch (`4997195`), Undo and Redo were nearly the same as those of Lucide | No download, no licence text, and one style for commands and elements | About 30 small files to exchange. Lucide's licence allows the use, so a notice would do for the history |
 | 5 | Tidy up, Copy, Paste, Details, Find and Theme are not there yet | A button that does nothing is a failure, says the design | Nothing: they come with their stages |
 | 6 | "No output is linked to a chart" is a note that is not counted, and an empty model has no problems | Every new model starts that way | One word in the program |
 | 7 | Switching on Debug still opens the log | It is asked for by that | One line |
