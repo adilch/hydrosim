@@ -54,14 +54,19 @@ SEL_BLUE_HOVER   = "#2877AD"
 SEL_BLUE_PRESSED = "#21699E"
 SEL_BLUE_OFF     = "#7AAFD4"   # text on SEL_TINT, of a main button that is off
 SEL_TINT         = "#E3F0FA"
+SEL_TEXT         = "#21699E"   # blue letters, for which SEL_BLUE is too pale
 TEXT_SELECTION   = "#BFD9ED"   # behind selected letters
 
 # ── Good, wrong, and to be careful with ────────────────────────────────────────
 OK_GREEN    = "#43A047"
-OK_DARK     = "#2F7D33"      # text on OK_TINT, a green button under the mouse
+OK_DARK     = "#2F7D33"      # text on OK_TINT, and behind the white text of Run
+OK_DARK_HOVER   = "#286B2C"
+OK_DARK_PRESSED = "#215A25"
 OK_TINT     = "#E8F5E9"
 ERR_RED     = "#E53935"
+ERR_DARK    = "#B3261E"      # text on ERR_TINT
 ERR_TINT    = "#FEF2F2"
+ERR_TINT_HOVER = "#FBE0DF"
 ERR_BORDER  = "#F0C6C5"
 WARN_AMBER  = "#FB8C00"
 WARN_TINT   = "#FFF8E1"
@@ -102,6 +107,8 @@ MENUBAR_HEIGHT   = 32
 TOOLBAR_HEIGHT   = 48
 PALETTE_WIDTH    = 200
 STATUSBAR_HEIGHT = 28
+TABS_HEIGHT      = 32   # the names of the tabs, the logo and Run
+TAB_ROW_HEIGHT   = 56   # the buttons of a tab
 
 # ── Element cards ──────────────────────────────────────────────────────────────
 CARD_WIDTH         = 200

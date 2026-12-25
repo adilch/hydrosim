@@ -687,3 +687,92 @@ QToolTip {
     padding: 5px 9px;
     font-size: 11px;
 }
+
+/* ── Tabs at the top of the window, and their buttons ────────────────────────
+   The classes are those of ribbon.py. The border has no colour until the button
+   has the keyboard, which only the Tab key can give it.                        */
+RibbonTabs::tab, RibbonTabs::tab:hover:!selected {
+    background: transparent;
+    color: @TEXT_SECONDARY@;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    margin: 0;
+    padding: 0;
+}
+RibbonTabs::tab:hover:!selected {
+    color: @TEXT_PRIMARY@;
+}
+RibbonTabs::tab:selected {
+    background: transparent;
+    color: @SEL_TEXT@;
+    border: none;
+    border-bottom: 2px solid @SEL_BLUE@;
+    font-weight: 600;
+}
+RibbonTabs::tab:selected:focus {
+    background: @SEL_TINT@;
+}
+
+RibbonButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: @TEXT_PRIMARY@;
+    padding: 2px 5px;
+}
+RibbonButton[arrow="part"] { padding-right: 12px; }
+RibbonButton[arrow="beside"] { padding-right: 19px; }
+RibbonButton:hover { background: @APP_BG@; }
+RibbonButton:pressed { background: @SURFACE_ACTIVE@; }
+RibbonButton:checked { background: @SEL_TINT@; }
+RibbonButton:focus { border-color: @SEL_BLUE@; }
+RibbonButton:disabled { color: @TEXT_TERTIARY@; }
+RibbonButton::menu-indicator {
+    image: url(icons:arrow_down.svg);
+    subcontrol-origin: padding;
+    subcontrol-position: bottom right;
+    width: 8px;
+    height: 8px;
+    right: 4px;
+    bottom: 9px;
+}
+RibbonButton::menu-button {
+    subcontrol-origin: padding;
+    border: none;
+    border-left: 1px solid @BORDER_SUBTLE@;
+    border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px;
+    width: 16px;
+}
+RibbonButton::menu-button:hover { background: @SURFACE_ACTIVE@; }
+RibbonButton::menu-arrow {
+    image: url(icons:arrow_down.svg);
+    width: 8px;
+    height: 8px;
+}
+
+RunButton {
+    background: @OK_DARK@;
+    border: 1px solid @OK_DARK@;
+    border-radius: 6px;
+    color: @ON_ACCENT@;
+    padding: 0 4px 0 9px;         /* Qt leaves room after the word */
+}
+RunButton:hover { background: @OK_DARK_HOVER@; }
+RunButton:pressed { background: @OK_DARK_PRESSED@; }
+RunButton:focus { border: 2px solid @TEXT_PRIMARY@; padding: 0 3px 0 8px; }
+RunButton:disabled {
+    background: @SURFACE_ACTIVE@;
+    border-color: @SURFACE_ACTIVE@;
+    color: @TEXT_TERTIARY@;
+}
+RunButton[running="true"] {
+    background: @ERR_TINT@;
+    border-color: @ERR_BORDER@;
+    color: @ERR_DARK@;
+}
+RunButton[running="true"]:focus { border-color: @TEXT_PRIMARY@; }
+RunButton[running="true"]:hover, RunButton[running="true"]:pressed {
+    background: @ERR_TINT_HOVER@;
+}

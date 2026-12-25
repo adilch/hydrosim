@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PyQt6.QtCore import QRect, QRectF, QSize, Qt
-from PyQt6.QtGui import QGuiApplication, QIcon, QIconEngine, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QIconEngine, QPainter, QPainterPath, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
 from hydrosim.gui.styles import theme
@@ -30,6 +30,25 @@ def pixmap(name: str, size: int, colour: str) -> QPixmap:
 def icon(name: str, colour: str = theme.TEXT_PRIMARY) -> QIcon:
     """An icon for a button or a menu, which is fainter while its command is off."""
     return QIcon(_Engine(name, colour))
+
+
+def logo(size: int) -> QPixmap:
+    """The drop of HydroSim, sharp on a screen of any scale."""
+    scale = QGuiApplication.instance().devicePixelRatio()
+    drawn = QPixmap(round(size * scale), round(size * scale))
+    drawn.setDevicePixelRatio(scale)
+    drawn.fill(Qt.GlobalColor.transparent)
+    drop = QPainterPath()
+    drop.moveTo(8, 1.5)
+    drop.cubicTo(8, 1.5, 13, 7, 13, 10.4)
+    drop.arcTo(3, 5.4, 10, 10, 0, -180)
+    drop.cubicTo(3, 7, 8, 1.5, 8, 1.5)
+    painter = QPainter(drawn)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(size / 16, size / 16)
+    painter.fillPath(drop, QColor(theme.SEL_BLUE))
+    painter.end()
+    return drawn
 
 
 @lru_cache(maxsize=1)

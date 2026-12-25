@@ -10,10 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import (
-    QAction, QColor, QPainter, QPainterPath,
-    QKeySequence, QPixmap,
-)
+from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QHBoxLayout, QLabel,
     QMainWindow, QMessageBox, QPushButton,
@@ -23,7 +20,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
-from hydrosim.gui import catalogue, examples
+from hydrosim.gui import catalogue, examples, icons
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
@@ -47,26 +44,6 @@ _OUT_OF_DATE   = "⚠  Model changed since last run — results may be out of da
 # They wait for the dialogs of the results window. If one of the main window is opened just when
 # the last of these is closed, they wait for that one as well
 _NEW_ONES_WAIT = "New results are ready. They are shown when you close the open dialog."
-
-
-# ── Water-drop logo painter ───────────────────────────────────────────────────
-
-def _make_logo_pixmap(size: int, colour: str = SEL_BLUE) -> QPixmap:
-    """Paint the HydroSim water-drop logo at the given pixel size."""
-    px = QPixmap(size, size)
-    px.fill(Qt.GlobalColor.transparent)
-    p  = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    path = QPainterPath()
-    s    = size / 16.0
-    path.moveTo(8*s, 1.5*s)
-    path.cubicTo(8*s, 1.5*s, 13*s, 7*s, 13*s, 10.4*s)
-    path.arcTo(3*s, 5.4*s, 10*s, 10*s, 0, -180)
-    path.cubicTo(3*s, 7*s, 8*s, 1.5*s, 8*s, 1.5*s)
-    path.closeSubpath()
-    p.fillPath(path, QColor(colour))
-    p.end()
-    return px
 
 
 # ── Toolbar ───────────────────────────────────────────────────────────────────
@@ -285,7 +262,7 @@ class _StatusBar(QWidget):
         left_layout.setSpacing(7)
 
         self._logo_lbl = QLabel()
-        self._logo_lbl.setPixmap(_make_logo_pixmap(13, SEL_BLUE))
+        self._logo_lbl.setPixmap(icons.logo(13))
         left_layout.addWidget(self._logo_lbl)
 
         self._model_name_lbl = QLabel("Untitled")

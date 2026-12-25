@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -19,10 +20,10 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 
 import matplotlib
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PyQt6.QtGui import QFont, QFontDatabase, QPalette
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
 
 from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem
@@ -375,3 +376,44 @@ def crowd(window: MainWindow) -> None:
     for n in range(60):
         editing.add(window._graph, Constant(f"C{n}", position=(10.0 * n, 0.0)))
     window._after_edit()
+
+
+# ── Whether a text can be read ────────────────────────────────────────────────
+
+def contrast(first: QColor | str, second: QColor | str) -> float:
+    """From 1, for the same colour twice, to 21, for black on white. A text needs 4.5."""
+    def light(colour) -> float:
+        parts = [part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
+                 for part in QColor(colour).getRgbF()[:3]]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    dark, bright = sorted((light(first), light(second)))
+    return (bright + 0.05) / (dark + 0.05)
+
+
+def text_contrast(widget: QWidget, part: QRect | None = None) -> float:
+    """
+    The contrast of a text as it is drawn now, in a part of the widget or in all of it. What there
+    is most of counts as the background, and what differs most from it as the text: leave out an
+    icon or a line that is stronger than the text. Needs the fixture `real_font`.
+    """
+    window = widget.window()        # a widget alone is drawn without what is behind it
+    part   = part or widget.rect()
+    image  = window.grab(QRect(widget.mapTo(window, part.topLeft()), part.size())).toImage()
+    drawn  = Counter(image.pixelColor(x, y).name()
+                     for x in range(image.width()) for y in range(image.height()))
+    behind = drawn.most_common(1)[0][0]
+    return max(contrast(colour, behind) for colour in drawn)
+
+
+def in_window(widget: QWidget, place: QPoint | None = None) -> tuple[QWindow, QPoint]:
+    """The window of a widget, and where the middle or another place of the widget is in it."""
+    window = widget.window()
+    return window.windowHandle(), widget.mapTo(window, place or widget.rect().center())
+
+
+def move_mouse_to(widget: QWidget, place: QPoint | None = None) -> None:
+    """As a real mouse does it, so that the widget knows that it is under the mouse."""
+    window, point = in_window(widget, place)
+    QTest.mouseMove(window, point)
+    QApplication.processEvents()
