@@ -762,11 +762,6 @@ RunButton {
 RunButton:hover { background: @OK_DARK_HOVER@; }
 RunButton:pressed { background: @OK_DARK_PRESSED@; }
 RunButton:focus { border: 2px solid @TEXT_PRIMARY@; padding: 0 3px 0 8px; }
-RunButton:disabled {
-    background: @SURFACE_ACTIVE@;
-    border-color: @SURFACE_ACTIVE@;
-    color: @TEXT_TERTIARY@;
-}
 RunButton[running="true"] {
     background: @ERR_TINT@;
     border-color: @ERR_BORDER@;
@@ -775,4 +770,9 @@ RunButton[running="true"] {
 RunButton[running="true"]:focus { border-color: @TEXT_PRIMARY@; }
 RunButton[running="true"]:hover, RunButton[running="true"]:pressed {
     background: @ERR_TINT_HOVER@;
+}
+RunButton:disabled {             /* the last one, as it weighs no more than those of Stop */
+    background: @SURFACE_ACTIVE@;
+    border-color: @SURFACE_ACTIVE@;
+    color: @TEXT_TERTIARY@;
 }

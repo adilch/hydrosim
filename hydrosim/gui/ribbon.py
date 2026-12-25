@@ -94,7 +94,8 @@ class RibbonButton(QToolButton):
 class RunButton(QToolButton):
     """
     Run or, during a run, Stop with a line at its lower edge that grows. It is one button of one
-    width, so that nothing moves when a run begins or ends.
+    width, so that nothing moves when a run begins or ends. A press counts for the action that the
+    button had then: if it changes before the button is let go, nothing happens.
     """
 
     def __init__(self, run: QAction, stop: QAction):
@@ -103,6 +104,8 @@ class RunButton(QToolButton):
         self._stop = stop
         self._icons = {run: icons.icon("run", theme.ON_ACCENT), stop: icons.icon("stop", theme.ERR_DARK)}
         self._fraction: float | None = None
+        self._pressed_on: QAction | None = None     # what the last press of the mouse was for
+        self._press_counts = False
         self.setFont(theme.font(13, bold=True))
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setIconSize(QSize(16, 16))
@@ -126,8 +129,22 @@ class RunButton(QToolButton):
         if event.type() == QEvent.Type.ActionChanged:
             self.setIcon(self._icons[self.defaultAction()])     # Qt has taken the dark one of the action
 
+    def mousePressEvent(self, event) -> None:
+        self._pressed_on   = self.defaultAction()
+        self._press_counts = True
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._press_counts:      # else Qt would take the button as pressed again
+            super().mouseMoveEvent(event)
+
     def mouseDoubleClickEvent(self, event) -> None:
-        """The second click of a double click on Run comes when the button is Stop already."""
+        """
+        The second click of a double click counts only if both are on Run. After a click on Run the
+        button is Stop, and after one on Stop it is Run, which is not what the user means.
+        """
+        if self._pressed_on is self._run and self.defaultAction() is self._run:
+            super().mouseDoubleClickEvent(event)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -139,9 +156,11 @@ class RunButton(QToolButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setClipPath(inside)
         line = QRectF(0, self.height() - 4, self._fraction * self.width(), 3)
-        painter.fillRect(line, QColor(theme.ERR_DARK))
+        painter.fillRect(line, QColor(theme.ERR_DARK if self.isEnabled() else theme.TEXT_TERTIARY))
 
     def _show(self, action: QAction) -> None:
+        self._press_counts = False
+        self.setDown(False)
         for before in self.actions():       # Qt would make a menu of two actions
             self.removeAction(before)
         self.setDefaultAction(action)
@@ -399,7 +418,13 @@ class Ribbon(QWidget):
         self.row_toggled.emit(on)
 
     def set_progress(self, fraction: float | None) -> None:
-        """How much of a run is done, from 0 to 1, or None if there is no run."""
+        """
+        How much of a run is done, from 0 to 1, or None if there is no run.
+
+        The action that the button gets must be on by then, and the other one goes off afterwards,
+        because Qt takes the keyboard from a button that is off. When a run begins: Stop on,
+        set_progress(0.0), Run off. When it ends: Run on, set_progress(None), Stop off.
+        """
         self._run.set_progress(fraction)
 
     def minimumSizeHint(self) -> QSize:

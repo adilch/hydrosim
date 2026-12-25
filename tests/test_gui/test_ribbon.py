@@ -2,6 +2,7 @@
 Whether each command says what it does and why it is off, and whether the row of tabs shows all
 of them at any width, for the mouse, the keyboard and a screen reader.
 """
+from contextlib import contextmanager
 from pathlib import Path
 
 import matplotlib
@@ -389,6 +390,19 @@ def test_another_tab_of_a_hidden_row(look, bench):
 
 # ── Run and Stop ──────────────────────────────────────────────────────────────
 
+def begin_run(bench: Bench) -> None:
+    """What the window does, in the order that set_progress() names."""
+    bench.commands["Stop"].set_available(True)
+    bench.ribbon.set_progress(0.0)
+    bench.commands["Run"].set_available(False, "A run is going on")
+
+
+def end_run(bench: Bench) -> None:
+    bench.commands["Run"].set_available(True)
+    bench.ribbon.set_progress(None)
+    bench.commands["Stop"].set_available(False, "No run is going on")
+
+
 def line_of(button: QToolButton) -> int:
     """How long the line at the lower edge of the button is."""
     image = button.grab().toImage()
@@ -441,9 +455,110 @@ def test_run_held_down_opens_no_menu(look, bench):
 
 
 def test_a_double_click_on_run_does_not_stop_the_run(look, bench):
-    bench.commands["Run"].triggered.connect(lambda: bench.ribbon.set_progress(0.0))
+    bench.commands["Run"].triggered.connect(lambda: begin_run(bench))
     click(bench.always()[-1], double=True)
     assert bench.ran == ["Run"]
+
+
+def test_a_double_click_on_run_counts_twice_if_the_first_run_has_ended(look, bench):
+    """A small model runs in less time than there is between the two clicks."""
+    bench.commands["Run"].triggered.connect(lambda: (begin_run(bench), end_run(bench)))
+    click(bench.always()[-1], double=True)
+    assert bench.ran == ["Run", "Run"]
+
+
+def test_a_double_click_on_stop_does_not_start_a_run(look, bench):
+    begin_run(bench)
+    bench.commands["Stop"].triggered.connect(lambda: end_run(bench))
+    click(bench.always()[-1], double=True)
+    assert bench.ran == ["Stop"]
+
+
+@contextmanager
+def held_down(button: QToolButton, how: str):
+    """The button is pressed, and let go at the end. A hand on a mouse is never quite still."""
+    window, point = in_window(button)
+    if how == "space bar":
+        button.setFocus()
+        QTest.keyPress(button, Qt.Key.Key_Space)
+    else:
+        QTest.mousePress(window, LEFT, pos=point)
+    assert button.isDown()
+    yield
+    if how == "space bar":
+        QTest.keyRelease(button, Qt.Key.Key_Space)
+        return
+    if how == "moving mouse":
+        QTest.mouseMove(window, point + QPoint(1, 0))
+        QApplication.processEvents()
+    QTest.mouseRelease(window, LEFT, pos=point)
+
+
+HOW = pytest.mark.parametrize("how", ["mouse", "moving mouse", "space bar"])
+
+
+@HOW
+def test_a_press_on_stop_never_starts_a_run(look, bench, how):
+    """The run ends while the button is held down."""
+    button = bench.always()[-1]
+    begin_run(bench)
+    with held_down(button, how):
+        end_run(bench)
+        assert button.text() == "Run" and not button.isDown()
+    assert bench.ran == []
+    button.click()      # the next press counts again
+    assert bench.ran == ["Run"]
+
+
+@HOW
+def test_a_press_on_run_never_stops_a_run(look, bench, how):
+    """The run begins by F5 while the button is held down."""
+    button = bench.always()[-1]
+    with held_down(button, how):
+        begin_run(bench)
+        assert button.text() == "Stop" and not button.isDown()
+    assert bench.ran == []
+    button.click()
+    assert bench.ran == ["Stop"]
+
+
+@HOW
+def test_a_press_on_stop_does_not_stop_the_next_run(look, bench, how):
+    button = bench.always()[-1]
+    begin_run(bench)
+    with held_down(button, how):
+        end_run(bench)
+        begin_run(bench)
+    assert bench.ran == []
+
+
+def test_run_and_stop_keep_the_keyboard(look, bench):
+    """In the orders that set_progress() names. Qt takes the keyboard from a button that is off."""
+    button = bench.always()[-1]
+    end_run(bench)      # so that Stop is off, as it is without a run
+    button.setFocus()
+    begin_run(bench)
+    assert button.hasFocus() and button.text() == "Stop"
+    end_run(bench)
+    assert button.hasFocus() and button.text() == "Run"
+
+
+def test_stop_that_is_off_is_grey(look, bench):
+    """Also under the mouse, and with its line."""
+    button = bench.always()[-1]
+    begin_run(bench)
+    bench.ribbon.set_progress(0.4)
+    red = {theme.ERR_DARK.lower(), theme.ERR_TINT.lower()}
+    move_mouse_to(bench.field)
+    assert red <= colours(button.grab()).keys()
+    bench.commands["Stop"].set_available(False, "The run is ending")
+    red |= {theme.ERR_TINT_HOVER.lower(), theme.ERR_BORDER.lower()}
+    for place in (bench.field, button):
+        move_mouse_to(place)
+        shown = colours(button.grab())
+        assert not red & shown.keys()
+        assert shown.most_common(1)[0][0] == theme.SURFACE_ACTIVE.lower()
+        assert theme.TEXT_TERTIARY.lower() in shown
 
 
 def test_run_that_is_off_says_why(look, bench):
