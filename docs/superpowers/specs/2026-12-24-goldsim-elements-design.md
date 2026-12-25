@@ -1,10 +1,10 @@
 # New elements to match GoldSim: design
 
-Status: the user asked for this on 2026-12-24 ("think about what more elements we can have to achieve the capability of GoldSim elements, implement those elements as well; go ahead"). The choices below are mine unless they are marked otherwise.
+Status: the user asked for this on 2026-12-24 ("think about what more elements we can have to achieve the capability of GoldSim elements, implement those elements as well; go ahead"). The choices below are mine unless they are marked otherwise. Built on 2026-12-24. The text was brought in line with the program where the two had come to differ. How to use the elements is in the [guide](../../elements.md).
 
 ## Why
 
-HydroSim has six elements. GoldSim, the program it takes after, has about thirty. The gap shows in ordinary water work. An engineer cannot say who gets water first when there is not enough, cannot delay a flow down a river reach, cannot switch a pump on and off at two levels, cannot read a rating curve, and cannot ask "how likely is a shortage?".
+Before this work HydroSim had six elements. GoldSim, the program it takes after, has about thirty. The gap shows in ordinary water work. An engineer cannot say who gets water first when there is not enough, cannot delay a flow down a river reach, cannot switch a pump on and off at two levels, cannot read a rating curve, and cannot ask "how likely is a shortage?".
 
 One limit makes this worse: **an input takes only one link.** A store with two inflows needs a formula in between that adds them up.
 
@@ -36,7 +36,7 @@ GoldSim's side comes from its help pages (help.goldsim.com, read on 2026-12-24).
 | Extrema | **Peak** | new |
 | Splitter | **Splitter** | new |
 | Allocator | **Allocator** | new |
-| And, Or, Not, Logic Tree | `and`, `or`, `not`, `<`, `>=` in any formula | has it, not documented today |
+| And, Or, Not, Logic Tree | `and`, `or`, `not`, `<`, `>=` in any formula | has it; the guide lists all words for formulas |
 | Controller (on/off with a band) | **Switch** | new |
 | Status, Milestone, Triggered Event | **Switch**: on or off, times started, days on, first day on | new |
 | Timed Event | **Schedule** | new |
@@ -73,7 +73,7 @@ GoldSim's side comes from its help pages (help.goldsim.com, read on 2026-12-24).
 
 **One dialog** builds itself from the fields. It checks a copy of the element while the user types and shows the first problem in words.
 
-**One catalogue.** Name, label, description, icon and group of every element are in one list. Today they are spread over five places. The list on the left is drawn from it, with rows of 28 px instead of about 60, because twenty elements would not fit otherwise. Groups: Inputs, Stores, Flows, Logic, Results.
+**One catalogue.** Name, label, description, icon and group of every element are in one list. Today they are spread over five places. The list on the left is drawn from it, with rows of 28 px instead of about 60, because twenty elements would not fit otherwise. Groups: Inputs, Stores, Flows, Formulas and logic, Results. Expression is in the fourth.
 
 **The run.** Four additions to the engine:
 
@@ -143,11 +143,11 @@ Rates are per day and volumes are rate × days, as in Water Store. A step lasts 
 **Rain Generator**: made-up daily rain that behaves like real rain. A table with twelve rows holds, for each month, the chance of rain after a dry day, the chance after a wet day, and the mean rain on a wet day. One shape number sets how uneven the wet days are. Output `value`, a rate per day.
 - The rain is made per day, whatever the time step. A longer step gets the mean of its days.
 
-### Logic
+### Formulas and logic
 
 **Selector**: picks one of several formulas. A table of "if … then …" rows, and an "otherwise". The first true condition wins, and only the chosen formula is worked out.
 
-**Switch**: turns on at one level and off at another, like a pump with a float. Input `level`. Settings: turns on when the level is above or below `on_at`, and off again at `off_at`. Outputs `on` (1 or 0), `starts`, `days_on` and `first_on` (the day it first turned on, −1 until then).
+**Switch**: turns on at one level and off at another, like a pump with a float. Input `level`. Settings: turns on when the level is at or above `on_at` (or at or below it), and off again once the level has passed `off_at`; at exactly `off_at` it stays on. Outputs `on` (1 or 0), `starts`, `days_on` and `first_on` (the day it first turned on, −1 until then).
 
 **Peak**: the highest or lowest value so far. Input `input`, optional `reset`; outputs `value` and `time`.
 
@@ -157,7 +157,7 @@ The run settings get **Number of runs** (1 to 1,000) and **Random seed**. The sa
 
 A chart then shows the median as a line and the range from the 5th to the 95th percentile as a band. The median is taken separately for each day, so the line is not one of the runs. The legend says "median of 100 runs".
 
-The chart window gets a third view next to chart and table: **Statistics**. For each series: lowest, highest, mean, last value, and, for rates per day, the total over the run. With many runs these are worked out for each run first, and the view shows the median and the 5th and 95th percentiles of the results. For example: "highest storage: 82 (71 to 97)".
+The chart window gets a third view next to chart and table: **Statistics**. For each series: lowest, highest, mean, last value, the days above 0 and, if its units end in "/day" or "/d", the total over the run. With many runs these are worked out for each run first, and the view shows the median and the 5th and 95th percentiles of the results. For example: "highest storage: 82 (71 to 97)".
 
 CSV export gets two more columns per series, `_p5` and `_p95`.
 

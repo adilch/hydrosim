@@ -112,11 +112,12 @@ A 32 px row holds the logo, the five tabs and, on the right, buttons that are al
 | Tab | Buttons |
 |---|---|
 | Home | New, Open, Recent, Save, Save as · Undo, Redo, Copy, Paste, Delete, Find · Examples, About, Exit |
-| Build | Constant, Time series · Store, Reservoir · Formula · Chart · Tidy up |
+| Build | The five groups of the catalogue: Inputs · Stores · Flows · Formulas and logic · Results · Tidy up |
 | Run | Settings, Check · Run, Stop, Clear results · Debug, with its four levels of detail in a menu |
 | Results | Charts, Export chart, Export all |
 | View | Fit, Zoom in, Zoom out, 100 % · Details, Log · Theme |
 
+- The Build tab was drawn when there were six elements. There are twenty now. Each group shows its elements as buttons, and a group that does not fit becomes one button with a menu.
 - The old menus go. Every current shortcut stays. The commands must be attached to the window itself, because shortcuts stop working when the menu holding them is removed.
 - While a run is going, Run turns into Stop with a progress line. A command that cannot be used is greyed out, and its tooltip says why.
 - The Help menu's "Documentation" entry does nothing today and is dropped until there is something to open.
