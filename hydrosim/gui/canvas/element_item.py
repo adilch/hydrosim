@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
-    QBrush, QColor, QFont, QFontMetrics, QPainter,
+    QBrush, QColor, QFontMetrics, QPainter,
     QPainterPath, QPen, QRadialGradient,
 )
 from PyQt6.QtWidgets import (
@@ -18,14 +18,15 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.port_item import PortItem
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_FIELD, BORDER_INNER,
+    BORDER_SUBTLE,
     CARD_PADDING_H, CARD_TOP_BAR_H, CARD_WIDTH, CARD_CORNER_R,
-    CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
-    CAT_COLOURS,
-    FONT_MONO, FONT_UI,
+    CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
+    CAT_COLOURS, CAT_STOCK,
+    OK_GREEN, PANEL_BG,
     PORT_DIAMETER, PORT_ROW_HEIGHT,
-    SEL_BLUE, TEXT_PRIMARY, TEXT_SECONDARY,
+    SEL_BLUE, STORAGE_FILL_TOP, SURFACE_ACTIVE, TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.base import ElementBase, ElementCategory, Port, PortType
 from hydrosim.model.elements.field_element import FieldElement
@@ -82,7 +83,7 @@ class ElementItem(QGraphicsItem):
     def __init__(self, element: ElementBase, parent: QGraphicsItem | None = None):
         super().__init__(parent)
         self.element    = element
-        self._cat_str   = _CAT_STR.get(element.category, "#888888")
+        self._cat_str   = _CAT_STR[element.category]
         self._cat_col   = QColor(self._cat_str)
         self._port_items: dict[tuple[PortType, str], PortItem] = {}
         self._drawn_ports: list[tuple] = []
@@ -197,23 +198,25 @@ class ElementItem(QGraphicsItem):
         the card is taken off the scene. So a deleted card could be left behind in
         the scene, which aborts the app as soon as that part is drawn.
         """
+        colour = QColor(CARD_SHADOW)
         for larger_by, opacity in CARD_SHADOW_LAYERS.items():
             layer = r.adjusted(-larger_by, -larger_by, larger_by, larger_by)
             path  = QPainterPath()
             path.addRoundedRect(layer.translated(0, CARD_SHADOW_DROP),
                                 CARD_CORNER_R + larger_by, CARD_CORNER_R + larger_by)
-            painter.fillPath(path, QColor(0, 0, 0, opacity))
+            colour.setAlpha(opacity)
+            painter.fillPath(path, colour)
 
     def _paint_background(self, painter: QPainter, r: QRectF) -> None:
         path = QPainterPath()
         path.addRoundedRect(r, CARD_CORNER_R, CARD_CORNER_R)
 
-        painter.fillPath(path, QColor("#FFFFFF"))
+        painter.fillPath(path, QColor(PANEL_BG))
 
         if self.isSelected():
             pen = QPen(QColor(SEL_BLUE), 2.5)
         else:
-            pen = QPen(QColor(BORDER_FIELD), 1.0)
+            pen = QPen(QColor(BORDER_SUBTLE), 1.0)
         painter.strokePath(path, pen)
 
     def _paint_category_bar(self, painter: QPainter) -> None:
@@ -240,54 +243,51 @@ class ElementItem(QGraphicsItem):
         text_w = CARD_WIDTH - text_x - CARD_PADDING_H
 
         # Element name — 2 lines if long
-        name_font = QFont(FONT_UI, 12)
-        name_font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(name_font)
+        painter.setFont(theme.font(16, bold=True))
         painter.setPen(QColor(TEXT_PRIMARY))
-        name_y = top + 16
+        name_y = top + 14
         painter.drawText(
-            QRectF(text_x, name_y, text_w, 18),
+            QRectF(text_x, name_y, text_w, 22),
             Qt.TextFlag.TextSingleLine,
             self.element.name,
         )
 
         # Element ID — 6 chars, very faint (acts as a debug handle only)
-        id_font = QFont(FONT_MONO, 8)
-        painter.setFont(id_font)
-        painter.setPen(QColor("#C5C9D1"))   # near-invisible, not distracting
+        painter.setFont(theme.font(11))
+        painter.setPen(QColor(TEXT_FAINT))   # near-invisible, not distracting
         short_id = self.element.id[:6]
         painter.drawText(
-            QRectF(text_x, name_y + 17, text_w, 13),
+            QRectF(text_x, name_y + 18, text_w, 15),
             Qt.TextFlag.TextSingleLine,
             short_id,
         )
 
     def _paint_divider(self, painter: QPainter) -> None:
         y = CARD_TOP_BAR_H + _HEAD_H
-        painter.setPen(QPen(QColor(BORDER_INNER), 1))
+        painter.setPen(QPen(QColor(BORDER_SUBTLE), 1))
         painter.drawLine(QPointF(0, y), QPointF(CARD_WIDTH, y))
 
     def _paint_body(self, painter: QPainter, card_rect: QRectF) -> None:
         body_top = CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H
 
         # Port labels — small, truncated, readable
-        lbl_font = QFont(FONT_UI, 9)
+        lbl_font = theme.font(12)
         painter.setFont(lbl_font)
         painter.setPen(QColor(TEXT_SECONDARY))
 
         for i, (name, port) in enumerate(self.element.input_ports.items()):
-            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 6
+            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 8
             painter.drawText(
-                QRectF(CARD_PADDING_H, y, CARD_WIDTH / 2 - CARD_PADDING_H, 14),
+                QRectF(CARD_PADDING_H, y, CARD_WIDTH / 2 - CARD_PADDING_H, 16),
                 Qt.TextFlag.TextSingleLine,
                 name,
             )
 
         width = CARD_WIDTH // 2 - CARD_PADDING_H
         for i, name in enumerate(self.element.output_ports):
-            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 6
+            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 8
             painter.drawText(
-                QRectF(CARD_WIDTH / 2, y, width, 14),
+                QRectF(CARD_WIDTH / 2, y, width, 16),
                 Qt.AlignmentFlag.AlignRight | Qt.TextFlag.TextSingleLine,
                 # An outlet can have any name, and its beginning has to be in sight
                 QFontMetrics(lbl_font).elidedText(name, Qt.TextElideMode.ElideRight, width),
@@ -307,24 +307,21 @@ class ElementItem(QGraphicsItem):
             self._paint_line(painter, body_top, self.element.summary())
 
     def _paint_constant_body(self, painter: QPainter, body_top: float) -> None:
-        val_font = QFont(FONT_MONO, 13)
-        val_font.setWeight(QFont.Weight.Medium)
-        painter.setFont(val_font)
+        painter.setFont(theme.font(17))
         painter.setPen(QColor(TEXT_PRIMARY))
         raw = self.element.value if hasattr(self.element, "value") else 0.0
         val_str = _fmt_value(raw)
-        y = body_top + PORT_ROW_HEIGHT + 4
+        y = body_top + PORT_ROW_HEIGHT + 2
         painter.drawText(
-            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 18),
+            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 23),
             Qt.TextFlag.TextSingleLine,
             val_str,
         )
-        units_font = QFont(FONT_MONO, 9)
-        painter.setFont(units_font)
+        painter.setFont(theme.font(12))
         painter.setPen(QColor(TEXT_SECONDARY))
         units = getattr(self.element, "units", "")
         painter.drawText(
-            QRectF(CARD_PADDING_H, y + 16, CARD_WIDTH - CARD_PADDING_H * 2, 12),
+            QRectF(CARD_PADDING_H, y + 17, CARD_WIDTH - CARD_PADDING_H * 2, 16),
             Qt.TextFlag.TextSingleLine,
             units,
         )
@@ -340,8 +337,8 @@ class ElementItem(QGraphicsItem):
 
         # Track
         track = QRectF(bar_x, bar_top, bar_w, bar_h)
-        painter.setBrush(QBrush(QColor("#EEF1F5")))
-        painter.setPen(QPen(QColor("#E5E7EB"), 1))
+        painter.setBrush(QBrush(QColor(SURFACE_ACTIVE)))
+        painter.setPen(QPen(QColor(BORDER_SUBTLE), 1))
         painter.drawRoundedRect(track, 4, 4)
 
         # Fill
@@ -354,22 +351,22 @@ class ElementItem(QGraphicsItem):
             pct  = max(0.0, min(1.0, (val - lo) / (hi - lo)))
             fill = QRectF(bar_x, bar_top, bar_w * pct, bar_h)
             grad = QRadialGradient(fill.center(), fill.width())
-            grad.setColorAt(0, QColor("#4aa3da"))
-            grad.setColorAt(1, QColor("#2E86C1"))
+            grad.setColorAt(0, QColor(STORAGE_FILL_TOP))
+            grad.setColorAt(1, QColor(CAT_STOCK))
             painter.setBrush(QBrush(grad))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(fill, 4, 4)
 
     def _paint_line(self, painter: QPainter, body_top: float, text: str) -> None:
         """One line below the ports: a formula, or what an element is set to."""
-        f = QFont(FONT_MONO, 10)
+        f = theme.font(13)
         painter.setFont(f)
         painter.setPen(self._cat_col)
         n_rows = max(len(self.element.input_ports), len(self.element.output_ports))
-        y = body_top + PORT_ROW_HEIGHT * n_rows + 4
+        y = body_top + PORT_ROW_HEIGHT * n_rows + 2
         width = CARD_WIDTH - CARD_PADDING_H * 2
         painter.drawText(
-            QRectF(CARD_PADDING_H, y, width, 16),
+            QRectF(CARD_PADDING_H, y, width, 18),
             Qt.TextFlag.TextSingleLine,
             QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, width),
         )
@@ -377,19 +374,17 @@ class ElementItem(QGraphicsItem):
     def _paint_timeseries_body(self, painter: QPainter, body_top: float) -> None:
         units = getattr(self.element, "units", "")
         n_pts = len(getattr(self.element, "data", []))
-        f     = QFont(FONT_MONO, 10)
-        painter.setFont(f)
+        painter.setFont(theme.font(13))
         painter.setPen(QColor(TEXT_SECONDARY))
-        y = body_top + PORT_ROW_HEIGHT + 4
+        y = body_top + PORT_ROW_HEIGHT + 3
         painter.drawText(
-            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 14),
+            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 18),
             Qt.TextFlag.TextSingleLine,
             units or "—",
         )
-        sm_f = QFont(FONT_MONO, 9)
-        painter.setFont(sm_f)
+        painter.setFont(theme.font(12))
         painter.drawText(
-            QRectF(CARD_PADDING_H, y + 13, CARD_WIDTH - CARD_PADDING_H * 2, 12),
+            QRectF(CARD_PADDING_H, y + 14, CARD_WIDTH - CARD_PADDING_H * 2, 16),
             Qt.TextFlag.TextSingleLine,
             f"{n_pts} rows",
         )
@@ -398,7 +393,7 @@ class ElementItem(QGraphicsItem):
         r = self._card_rect()
         # Green dot when results available
         if self._has_results:
-            painter.setBrush(QBrush(QColor("#43A047")))
+            painter.setBrush(QBrush(QColor(OK_GREEN)))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(r.right() - 12, r.top() + 12), 5, 5)
 

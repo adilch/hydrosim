@@ -1,29 +1,37 @@
 """
-HydroSim design system constants.
-All colours, dimensions, fonts, and shadows — single source of truth.
-Never hardcode these values elsewhere.
+HydroSim design system: all colours, fonts and sizes. Never write a colour or a font
+name anywhere else. The style sheet takes its colours from here too, see stylesheet().
 """
+from __future__ import annotations
 
-# ── App surfaces ───────────────────────────────────────────────────────────────
-APP_BG           = "#F5F6FA"
-PANEL_BG         = "#FFFFFF"
-BORDER_SUBTLE    = "#E7E9EE"
-BORDER_FIELD     = "#E5E7EB"
-BORDER_INNER     = "#ECEEF2"
-SURFACE_RAISED   = "#F4F6F9"
-SURFACE_DEEPENED = "#F5F6FA"
+import re
+from pathlib import Path
+
+from PyQt6.QtGui import QFont
+
+_STYLESHEET = Path(__file__).parent / "stylesheet.qss"
+
+# ── Surfaces and lines ─────────────────────────────────────────────────────────
+APP_BG         = "#F5F6FA"   # the window, bars, headings of tables, a button under the mouse
+PANEL_BG       = "#FFFFFF"   # panels, dialogs, cards, boxes to type in
+SURFACE_QUIET  = "#F9FAFB"   # every other row of a table, a box that cannot be changed
+SURFACE_ACTIVE = "#EEF0F4"   # what is selected or pressed, an entry under the mouse, an empty track
+BORDER_SUBTLE  = "#E5E7EB"
+BORDER_STRONG  = "#D5D9E0"   # a border under the mouse, and what can be dragged
+TOOLTIP_BG     = "#1A1A2E"
 
 # ── Text ───────────────────────────────────────────────────────────────────────
 TEXT_PRIMARY   = "#1A1A2E"
 TEXT_SECONDARY = "#6B7280"
-TEXT_TERTIARY  = "#9CA3AF"
-TEXT_FAINT     = "#C2C7D0"
+TEXT_TERTIARY  = "#9CA3AF"   # of something that is off
+TEXT_FAINT     = "#C2C7D0"   # an icon of something that is off
+ON_ACCENT      = "#FFFFFF"   # on blue, green or the dark of a tooltip
 
 # ── Element category colours ───────────────────────────────────────────────────
-CAT_INPUT  = "#4CAF82"   # Leaf Green  — Constant, TimeSeries
-CAT_STOCK  = "#2E86C1"   # Ocean Blue  — WaterStore
-CAT_EXPR   = "#00897B"   # Teal        — Expression
-CAT_RESULT = "#E8633A"   # Coral Orange — TimeHistoryResult
+CAT_INPUT  = "#4CAF82"   # green   Constant, Time Series …
+CAT_STOCK  = "#2E86C1"   # blue    Water Store, Reservoir …
+CAT_EXPR   = "#7650BE"   # violet  Expression, Sum …
+CAT_RESULT = "#E8633A"   # orange  Time History
 
 CAT_COLOURS = {
     "input":      CAT_INPUT,
@@ -32,59 +40,59 @@ CAT_COLOURS = {
     "result":     CAT_RESULT,
 }
 
-# ── Semantic colours ───────────────────────────────────────────────────────────
-SEL_BLUE  = "#2E86C1"
-ERR_RED   = "#E53935"
-OK_GREEN  = "#43A047"
-WARN_AMBER = "#FB8C00"
+# Behind the icon in a dialog
+DIALOG_ICON_BG = {
+    "input":      "#E8F5EE",
+    "stock":      "#E3F0FA",
+    "expression": "#EFEAF8",
+    "result":     "#FBE9E4",
+}
 
-# ── Syntax highlighting (formula editor) ──────────────────────────────────────
+# ── What is chosen, and the main button ────────────────────────────────────────
+SEL_BLUE         = "#2E86C1"
+SEL_BLUE_HOVER   = "#2877AD"
+SEL_BLUE_PRESSED = "#21699E"
+SEL_BLUE_OFF     = "#7AAFD4"   # text on SEL_TINT, of a main button that is off
+SEL_TINT         = "#E3F0FA"
+TEXT_SELECTION   = "#BFD9ED"   # behind selected letters
+
+# ── Good, wrong, and to be careful with ────────────────────────────────────────
+OK_GREEN    = "#43A047"
+OK_DARK     = "#2F7D33"      # text on OK_TINT, a green button under the mouse
+OK_TINT     = "#E8F5E9"
+ERR_RED     = "#E53935"
+ERR_TINT    = "#FEF2F2"
+ERR_BORDER  = "#F0C6C5"
+WARN_AMBER  = "#FB8C00"
+WARN_TINT   = "#FFF8E1"
+WARN_BORDER = "#FFE082"
+WARN_TEXT   = "#795500"      # on WARN_TINT
+
+# ── Formulas ───────────────────────────────────────────────────────────────────
 SYNTAX_ELEM = "#4CAF82"
 SYNTAX_OP   = "#8A93A0"
 SYNTAX_NUM  = "#7B68C8"
 SYNTAX_FN   = "#00897B"
+CHIP_BG     = "#F2F8F4"      # a name that can be put into a formula
+CHIP_BORDER = "#D9EBE0"
+
+# ── Charts ─────────────────────────────────────────────────────────────────────
+SERIES_COLOURS = (
+    "#2E86C1", "#E8633A", "#4CAF82", "#7B68C8",
+    "#E8A020", "#00897B", "#E53935", "#795548",
+)
+CHART_FRAME  = "#AAAAAA"
+CHART_MEDIAN = "#808080"     # in the legend, where it stands for all the series
 
 # ── Canvas ─────────────────────────────────────────────────────────────────────
 GRID_DOT      = "#DEE2E8"
 GRID_DOT_SIZE = 1.6
 GRID_SPACING  = 20
 
-# ── Overlay ────────────────────────────────────────────────────────────────────
-OVERLAY_BG = "rgba(20, 22, 34, 0.34)"
-
-# ── Dialog icon background tints ──────────────────────────────────────────────
-DIALOG_ICON_BG = {
-    "input":      "#E8F5EE",
-    "stock":      "#E3F0FA",
-    "expression": "#E0F2F1",
-    "result":     "#FBE9E4",
-}
-
 # ── Fonts ──────────────────────────────────────────────────────────────────────
-FONT_UI   = "Inter"
-FONT_MONO = "Fira Code"
-FONT_UI_FAMILY   = "Inter, Segoe UI, system-ui, sans-serif"
-FONT_MONO_FAMILY = "Fira Code, ui-monospace, SF Mono, Menlo, Consolas, monospace"
-FONT_FORMULA     = ["Fira Code", "Cascadia Mono", "Consolas", "Menlo", "monospace"]    # as in the style sheet
-
-# ── Type scale (pixels) ────────────────────────────────────────────────────────
-TEXT_XS       = 10
-TEXT_SM       = 11
-TEXT_SM_PLUS  = 11.5
-TEXT_MD       = 12
-TEXT_MD_PLUS  = 12.5
-TEXT_BASE     = 13
-TEXT_BASE_PLUS = 13.5
-TEXT_LG       = 15
-TEXT_XL       = 13  # same size as base but weight 700
-
-# ── Shadows ────────────────────────────────────────────────────────────────────
-SHADOW_FLAT     = "0 1px 2px rgba(0, 0, 0, 0.07)"
-SHADOW_SUBTLE   = "0 4px 12px rgba(0, 0, 0, 0.10)"
-SHADOW_FLOATING = "0 10px 26px rgba(0, 0, 0, 0.16)"
-SHADOW_DIALOG   = "0 24px 64px rgba(0, 0, 0, 0.30)"
-SHADOW_DROPDOWN = "0 8px 28px rgba(0, 0, 0, 0.14)"
-SHADOW_RUN_BTN  = "0 1px 2px rgba(67, 160, 71, 0.35)"
+# The first one that there is. The others are for macOS and Linux
+FONT_UI   = ["Segoe UI", "Helvetica Neue", "Noto Sans", "DejaVu Sans"]
+FONT_MONO = ["Cascadia Mono", "Consolas", "Menlo", "Noto Sans Mono", "DejaVu Sans Mono"]
 
 # ── Application frame ──────────────────────────────────────────────────────────
 APP_MIN_WIDTH    = 1280
@@ -105,7 +113,8 @@ CARD_DIVIDER_H     = 1
 CARD_HEAD_HEIGHT   = 50   # icon + name + id area
 CARD_MIN_HEIGHT    = 80
 # The soft shadow: rounded rectangles on top of each other, each this much larger
-# than the card on every side, in black with this opacity (of 255)
+# than the card on every side, in this colour with this opacity (of 255)
+CARD_SHADOW        = "#000000"
 CARD_SHADOW_LAYERS = {6: 2, 5: 1, 4: 1, 3: 2, 2: 3, 1: 4, 0: 4, -1: 3, -2: 2, -3: 2}
 CARD_SHADOW_DROP   = 4    # how far the shadow lies below the card
 
@@ -156,15 +165,11 @@ FIELD_ROW_GAP    = 16
 BTN_RADIUS      = 6
 BTN_PAD_V       = 8
 BTN_PAD_H       = 16
-BTN_FONT_SIZE   = 13
-BTN_FONT_WEIGHT = 600
 
 # ── Form fields ────────────────────────────────────────────────────────────────
 FIELD_RADIUS    = 6
 FIELD_PAD_V     = 9
 FIELD_PAD_H     = 11
-FIELD_FONT_SIZE = 13
-FIELD_LABEL_SIZE = 11.5
 
 # ── Forms drawn from the fields of an element ──────────────────────────────────
 FORM_FIELD_GAP   = 10   # between two fields
@@ -176,8 +181,6 @@ FORM_TABLE_ROWS  = 12   # a longer table scrolls
 TBTN_HEIGHT  = 32
 TBTN_RADIUS  = 7
 TBTN_PAD_H   = 12
-TBTN_FONT_SIZE = 13
-TBTN_FONT_W  = 500
 
 # ── Chips (Available Elements in Expression dialog) ────────────────────────────
 CHIP_RADIUS  = 20
@@ -200,12 +203,28 @@ PROGRESS_TRANSITION = 100
 
 # ── Status pills ───────────────────────────────────────────────────────────────
 PILL_RADIUS    = 20
-PILL_FONT_SIZE = 11.5
 PILL_DOT_SIZE  = 7
 
 # ── Storage indicator (WaterStore dialog) ──────────────────────────────────────
 STORAGE_TRACK_HEIGHT = 30
 STORAGE_TRACK_RADIUS = 8
-STORAGE_TRACK_BG     = "#EEF1F5"
-STORAGE_FILL_TOP     = "#4aa3da"
-STORAGE_FILL_BOT     = "#2E86C1"
+STORAGE_FILL_TOP     = "#4AA3DA"   # the light end of the fill, which goes on to CAT_STOCK
+
+
+def font(pixels: int, bold: bool = False, mono: bool = False) -> QFont:
+    """
+    The font for a text of this height, which is at least 11 pixels. Formulas are `mono`, where
+    all letters have the same width. A size in the style sheet counts more than the one of a font.
+    """
+    made = QFont(FONT_MONO if mono else FONT_UI)
+    made.setStyleHint(QFont.StyleHint.Monospace if mono else QFont.StyleHint.SansSerif)
+    made.setPixelSize(pixels)
+    if bold:
+        made.setWeight(QFont.Weight.DemiBold)
+    return made
+
+
+def stylesheet() -> str:
+    """The style sheet of the app: @PANEL_BG@ in stylesheet.qss stands for PANEL_BG of this file."""
+    constants = {name: value for name, value in globals().items() if name.isupper()}
+    return re.sub(r"@(\w+)@", lambda name: str(constants[name[1]]), _STYLESHEET.read_text(encoding="utf-8"))

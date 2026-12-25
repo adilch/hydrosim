@@ -1,0 +1,83 @@
+"""
+The icons in resources/icons, in any colour and size. They are drawn for HydroSim, each in a
+square of 20 x 20 with `currentColor` for its colour.
+"""
+from __future__ import annotations
+
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+
+from PyQt6.QtCore import QRect, QRectF, QSize, Qt
+from PyQt6.QtGui import QGuiApplication, QIcon, QIconEngine, QPainter, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
+
+from hydrosim.gui.styles import theme
+
+_FOLDER = Path(__file__).parent.parent / "resources" / "icons"
+
+# The signs in boxes, which the style sheet draws
+_SIGNS = {"arrow_up": theme.TEXT_SECONDARY, "arrow_down": theme.TEXT_SECONDARY, "tick": theme.ON_ACCENT}
+
+
+def pixmap(name: str, size: int, colour: str) -> QPixmap:
+    """An icon in one colour, sharp on a screen of any scale."""
+    return QPixmap(_drawn(name, size, colour, QGuiApplication.instance().devicePixelRatio()))
+
+
+def icon(name: str, colour: str = theme.TEXT_PRIMARY) -> QIcon:
+    """An icon for a button or a menu, which is fainter while its command is off."""
+    return QIcon(_Engine(name, colour))
+
+
+@lru_cache(maxsize=1)
+def folder_of_signs() -> tempfile.TemporaryDirectory:
+    """
+    The signs that the style sheet names, in their colours. It can only take files and cannot
+    colour them, so they are written to a folder that is there until the app ends.
+    """
+    folder = tempfile.TemporaryDirectory(prefix="hydrosim-", ignore_cleanup_errors=True)
+    for name, colour in _SIGNS.items():
+        Path(folder.name, f"{name}.svg").write_bytes(_svg(name, colour))
+    return folder
+
+
+def _svg(name: str, colour: str) -> bytes:
+    svg = (_FOLDER / f"{name}.svg").read_text(encoding="utf-8")
+    return svg.replace("currentColor", colour).encode("utf-8")
+
+
+@lru_cache(maxsize=None)
+def _drawn(name: str, size: int, colour: str, scale: float) -> QPixmap:
+    """Kept, because the canvas asks for the icon of each card at every paint. Do not change it."""
+    drawn = QPixmap(round(size * scale), round(size * scale))
+    drawn.setDevicePixelRatio(scale)
+    drawn.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(drawn)
+    QSvgRenderer(_svg(name, colour)).render(painter, QRectF(0, 0, size, size))
+    painter.end()
+    return drawn
+
+
+class _Engine(QIconEngine):
+    """Draws an icon in the size that Qt asks for, so that it is sharp after a move to another screen too."""
+
+    def __init__(self, name: str, colour: str):
+        super().__init__()
+        self._name   = name
+        self._colour = colour
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        """`size` counts the pixels of the screen."""
+        colour = theme.TEXT_FAINT if mode == QIcon.Mode.Disabled else self._colour
+        return QPixmap(_drawn(self._name, min(size.width(), size.height()), colour, 1.0))
+
+    def paint(self, painter: QPainter, rect: QRect, mode: QIcon.Mode, state: QIcon.State) -> None:
+        drawn = self.pixmap(rect.size() * painter.device().devicePixelRatio(), mode, state)
+        side  = min(rect.width(), rect.height())
+        place = QRectF(0, 0, side, side)
+        place.moveCenter(QRectF(rect).center())
+        painter.drawPixmap(place, drawn, QRectF(drawn.rect()))
+
+    def clone(self) -> QIconEngine:
+        return _Engine(self._name, self._colour)

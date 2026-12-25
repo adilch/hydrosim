@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 
 from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
@@ -14,7 +13,8 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.number_table import import_csv, read_table
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY,
+    APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CHART_FRAME, PANEL_BG, SURFACE_ACTIVE, SURFACE_QUIET,
+    TEXT_PRIMARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir, VOLUME_UNITS, FLOW_UNITS
@@ -50,30 +50,30 @@ class _CurvePreviewDialog(QDialog):
         has_area = len(ea_rows) >= 2
         ncols    = 2 if has_area else 1
 
-        fig = Figure(facecolor="white", figsize=(ncols * 4, 3.5), tight_layout=True)
+        fig = Figure(facecolor=PANEL_BG, figsize=(ncols * 4, 3.5), tight_layout=True)
         import matplotlib as mpl
-        mpl.rcParams.update({"axes.edgecolor": "#AAAAAA", "axes.labelsize": 10})
+        mpl.rcParams.update({"axes.edgecolor": CHART_FRAME, "axes.labelsize": 10})
 
         if ev_rows:
             vols  = [r[1] for r in ev_rows]
             elevs = [r[0] for r in ev_rows]
             ax1   = fig.add_subplot(1, ncols, 1)
-            ax1.plot(vols, elevs, "o-", color="#2E86C1", linewidth=1.8, markersize=5)
+            ax1.plot(vols, elevs, "o-", color=CAT_STOCK, linewidth=1.8, markersize=5)
             ax1.set_xlabel(f"Volume ({volume_units})")
             ax1.set_ylabel("Elevation (m)")
             ax1.set_title("E-V Curve")
-            ax1.grid(True, color="#EEEEEE", linewidth=0.7)
+            ax1.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
             ax1.set_axisbelow(True)
 
         if has_area:
             a_elevs = [r[0] for r in ea_rows]
             areas   = [r[1] for r in ea_rows]
             ax2     = fig.add_subplot(1, 2, 2)
-            ax2.plot(areas, a_elevs, "o-", color="#4CAF82", linewidth=1.8, markersize=5)
+            ax2.plot(areas, a_elevs, "o-", color=CAT_INPUT, linewidth=1.8, markersize=5)
             ax2.set_xlabel("Area (m²)")
             ax2.set_ylabel("Elevation (m)")
             ax2.set_title("E-A Curve")
-            ax2.grid(True, color="#EEEEEE", linewidth=0.7)
+            ax2.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
             ax2.set_axisbelow(True)
 
         canvas = FigureCanvasQTAgg(fig)
@@ -150,7 +150,6 @@ class ReservoirDialog(BaseElementDialog):
             self.element.max_volume if self.element.max_volume is not None else 1e6
         )
         self._unbounded_cb = QCheckBox("Unbounded")
-        self._unbounded_cb.setFont(QFont(FONT_UI, 11))
         self._unbounded_cb.setChecked(self.element.max_volume is None)
         self._max_volume_spin.setEnabled(self.element.max_volume is not None)
         self._unbounded_cb.toggled.connect(
@@ -172,11 +171,10 @@ class ReservoirDialog(BaseElementDialog):
         hdr_row.addStretch()
         preview_btn = QPushButton("Preview Curves")
         preview_btn.setFixedHeight(24)
-        preview_btn.setFont(QFont(FONT_UI, 10))
         preview_btn.setStyleSheet(
             f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 5px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; padding: 0 10px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; }}"
         )
         preview_btn.clicked.connect(self._preview_curves)
         hdr_row.addWidget(preview_btn)
@@ -186,14 +184,13 @@ class ReservoirDialog(BaseElementDialog):
         self._table = QTableWidget(0, 3)
         self._table.setHorizontalHeaderLabels(["Elevation (m)", "Volume", "Area (m²)  optional"])
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table.setFont(QFont(FONT_MONO, 10))
         self._table.setAlternatingRowColors(True)
         self._table.setMinimumHeight(160)
         self._table.setStyleSheet(
             f"QTableWidget {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; "
-            f"background: white; color: {TEXT_PRIMARY}; "
-            f"alternate-background-color: #F9FAFB; gridline-color: #F0F1F5; }}"
-            f"QHeaderView::section {{ background: #F5F6FA; color: {TEXT_PRIMARY}; "
+            f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
+            f"alternate-background-color: {SURFACE_QUIET}; gridline-color: {BORDER_SUBTLE}; }}"
+            f"QHeaderView::section {{ background: {APP_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; border: none; border-bottom: 1px solid {BORDER_SUBTLE}; "
             f"padding: 4px 8px; }}"
         )
@@ -258,7 +255,6 @@ class ReservoirDialog(BaseElementDialog):
     @staticmethod
     def _spin(value: float) -> NumberBox:
         s = NumberBox(value, 4, 0.0, 1e12)
-        s.setFont(QFont(FONT_MONO, 11))
         s.setMinimumWidth(150)   # with room for 1e12, three in a row would be too wide
         return s
 

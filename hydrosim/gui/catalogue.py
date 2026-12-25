@@ -6,12 +6,10 @@ read it from here.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
-from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QGuiApplication, QPainter, QPixmap
-from PyQt6.QtSvg import QSvgRenderer
+from PyQt6.QtGui import QPixmap
 
+from hydrosim.gui import icons
 from hydrosim.gui.dialogs import BaseElementDialog
 from hydrosim.gui.dialogs.constant_dialog import ConstantDialog
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
@@ -20,8 +18,6 @@ from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.timehistory_dialog import TimeHistoryDialog
 from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
 from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
-
-_ICONS = Path(__file__).parent.parent / "resources" / "icons"
 
 
 @dataclass(frozen=True)
@@ -36,16 +32,7 @@ class Entry:
 
     def pixmap(self, size: int, colour: str) -> QPixmap:
         """The icon in one colour, sharp on a screen of any scale."""
-        svg = (_ICONS / f"{self.icon}.svg").read_text(encoding="utf-8")
-        renderer = QSvgRenderer(svg.replace("currentColor", colour).encode("utf-8"))
-        scale = QGuiApplication.instance().devicePixelRatio()
-        pixmap = QPixmap(round(size * scale), round(size * scale))
-        pixmap.setDevicePixelRatio(scale)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        renderer.render(painter, QRectF(0, 0, size, size))
-        painter.end()
-        return pixmap
+        return icons.pixmap(self.icon, size, colour)
 
 
 GROUPS = INPUTS, STORES, FLOWS, FORMULAS, RESULTS = (

@@ -27,7 +27,7 @@ from matplotlib.backends.backend_qtagg import (
 )
 
 from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QValidator
+from PyQt6.QtGui import QColor, QValidator
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -42,9 +42,11 @@ from hydrosim.gui.results.range_band import RangeBand
 from hydrosim.gui.results.statistics_view import (
     DIGITS_OF_ONE, SeriesStatistics, Statistics, StatisticsWidget, number_texts,
 )
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, FONT_MONO, FONT_UI,
-    PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
+    APP_BG, BORDER_STRONG, BORDER_SUBTLE, CHART_FRAME, CHART_MEDIAN,
+    ON_ACCENT, PANEL_BG, SEL_BLUE, SEL_BLUE_HOVER, SEL_TINT, SERIES_COLOURS,
+    SURFACE_ACTIVE, SURFACE_QUIET, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.elements.peak import Peak
 from hydrosim.model.elements.timehistory import TimeHistoryResult
@@ -57,20 +59,20 @@ if TYPE_CHECKING:
 # ── Matplotlib global style (MATLAB-like) ─────────────────────────────────────
 
 mpl.rcParams.update({
-    "axes.facecolor":      "white",
-    "figure.facecolor":    "white",
-    "axes.edgecolor":      "#AAAAAA",
-    "axes.labelcolor":     "#1A1A2E",
+    "axes.facecolor":      PANEL_BG,
+    "figure.facecolor":    PANEL_BG,
+    "axes.edgecolor":      CHART_FRAME,
+    "axes.labelcolor":     TEXT_PRIMARY,
     "axes.labelsize":      11,
     "axes.labelweight":    "bold",
     "axes.titlesize":      12,
     "axes.titleweight":    "bold",
     "axes.titlelocation":  "left",
     "axes.grid":           True,
-    "grid.color":          "#EEEEEE",
+    "grid.color":          BORDER_SUBTLE,
     "grid.linewidth":      0.8,
-    "xtick.color":         "#1A1A2E",
-    "ytick.color":         "#1A1A2E",
+    "xtick.color":         TEXT_PRIMARY,
+    "ytick.color":         TEXT_PRIMARY,
     "xtick.labelsize":     10,
     "ytick.labelsize":     10,
     "lines.linewidth":     1.5,
@@ -79,16 +81,10 @@ mpl.rcParams.update({
     "font.size":           10,
     "legend.fontsize":     9,
     "legend.framealpha":   0.85,
-    "legend.edgecolor":    "#DDDDDD",
+    "legend.edgecolor":    BORDER_STRONG,
     "savefig.dpi":         150,
     "savefig.bbox":        "tight",
 })
-
-# Auto-assigned line colours
-_COLOURS = [
-    "#2E86C1", "#E8633A", "#4CAF82", "#7B68C8",
-    "#E8A020", "#00897B", "#E53935", "#795548",
-]
 
 
 # ── SeriesConfig ──────────────────────────────────────────────────────────────
@@ -148,7 +144,7 @@ class _SeriesRow(QWidget):
         # Series label — elided with tooltip for long names
         short = config.label if len(config.label) <= 22 else config.label[:20] + "…"
         lbl = QLabel(short)
-        lbl.setFont(QFont(FONT_MONO, 10))
+        lbl.setFont(theme.font(13))
         lbl.setStyleSheet(f"color: {TEXT_PRIMARY};")
         lbl.setToolTip(config.label)
         lay.addWidget(lbl, stretch=1)
@@ -177,7 +173,7 @@ class _SeriesRow(QWidget):
             self.config.colour = col.name()
             self._colour_btn.setStyleSheet(
                 f"background: {self.config.colour}; "
-                f"border: 1px solid #CCCCCC; border-radius: 3px;"
+                f"border: 1px solid {BORDER_STRONG}; border-radius: 3px;"
             )
             self.changed.emit()
 
@@ -205,19 +201,19 @@ class SeriesManagerPanel(QWidget):
         hdr = QWidget()
         hdr.setFixedHeight(36)
         hdr.setStyleSheet(
-            f"background: #F5F6FA; border-bottom: 1px solid {BORDER_SUBTLE};"
+            f"background: {APP_BG}; border-bottom: 1px solid {BORDER_SUBTLE};"
         )
         hdr_lay = QHBoxLayout(hdr)
         hdr_lay.setContentsMargins(12, 0, 10, 0)
         hdr_lbl = QLabel("Series")
-        hdr_lbl.setFont(QFont(FONT_UI, 11))
+        hdr_lbl.setFont(theme.font(15))
         hdr_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 700; background: transparent;")
         hdr_lay.addWidget(hdr_lbl)
         hdr_lay.addStretch()
         badge = QLabel(str(len(configs)))
-        badge.setFont(QFont(FONT_MONO, 9))
+        badge.setFont(theme.font(12))
         badge.setStyleSheet(
-            f"background: #E4EDF5; color: #2E86C1; border-radius: 8px; "
+            f"background: {SEL_TINT}; color: {SEL_BLUE}; border-radius: 8px; "
             f"padding: 1px 7px; font-weight: 600;"
         )
         hdr_lay.addWidget(badge)
@@ -231,14 +227,14 @@ class SeriesManagerPanel(QWidget):
         sub_lay.setSpacing(7)
         for text, width in [("", 16), ("", 16), ("Name", 0), ("Axis", 40)]:
             l = QLabel(text)
-            l.setFont(QFont(FONT_UI, 9))
+            l.setFont(theme.font(12))
             l.setStyleSheet(f"color: {TEXT_SECONDARY}; background: transparent;")
             if width:
                 l.setFixedWidth(width)
             else:
                 l.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             sub_lay.addWidget(l)
-        sub.setStyleSheet(f"background: #F9FAFB; border-bottom: 1px solid {BORDER_SUBTLE};")
+        sub.setStyleSheet(f"background: {SURFACE_QUIET}; border-bottom: 1px solid {BORDER_SUBTLE};")
         root.addWidget(sub)
 
         # Rows
@@ -271,9 +267,9 @@ class PlotCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: white;")
+        self.setStyleSheet(f"background: {PANEL_BG};")
 
-        self.fig = Figure(facecolor="white")
+        self.fig = Figure(facecolor=PANEL_BG)
 
         self.ax1 = self.fig.add_subplot(111)   # left Y-axis
         self.ax2 = self.ax1.twinx()            # right Y-axis
@@ -281,10 +277,10 @@ class PlotCanvas(QWidget):
         self._auto_y: tuple[float | None, float | None] = (None, None)      # see set_y_range()
 
         self.canvas  = FigureCanvasQTAgg(self.fig)
-        self.canvas.setStyleSheet("background: white;")
+        self.canvas.setStyleSheet(f"background: {PANEL_BG};")
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
         self.toolbar.setStyleSheet(
-            f"background: #F5F6FA; border-bottom: 1px solid {BORDER_SUBTLE};"
+            f"background: {APP_BG}; border-bottom: 1px solid {BORDER_SUBTLE};"
         )
 
         lay = QVBoxLayout(self)
@@ -325,7 +321,7 @@ class PlotCanvas(QWidget):
             t   = time_arr[:n]
             y   = arr[:n]
             ax  = self.ax1 if cfg.axis == "left" else self.ax2
-            col = cfg.colour or _COLOURS[0]
+            col = cfg.colour or SERIES_COLOURS[0]
 
             ln, = ax.plot(t, y, color=col, linewidth=1.5,
                           label=cfg.label, zorder=3)
@@ -340,9 +336,9 @@ class PlotCanvas(QWidget):
 
         if has_band:        # in grey, for all the series
             lines_for_legend += [
-                Line2D([], [], color="#808080", linewidth=1.5,
+                Line2D([], [], color=CHART_MEDIAN, linewidth=1.5,
                        label=f"median of {results_store.runs:,} runs"),
-                Patch(facecolor="#808080", alpha=0.3, linewidth=0, label="5% to 95% of the runs"),
+                Patch(facecolor=CHART_MEDIAN, alpha=0.3, linewidth=0, label="5% to 95% of the runs"),
             ]
 
         # Axis labels
@@ -382,7 +378,7 @@ class PlotCanvas(QWidget):
                     bbox_to_anchor=(1.01, 1),
                     borderaxespad=0,
                     framealpha=0.9,
-                    edgecolor="#DDDDDD",
+                    edgecolor=BORDER_STRONG,
                 )
             else:
                 self.fig.subplots_adjust(left=0.10, right=0.93, top=0.91, bottom=0.11)
@@ -390,7 +386,7 @@ class PlotCanvas(QWidget):
                     handles=lines_for_legend,
                     loc=legend_loc,
                     framealpha=0.85,
-                    edgecolor="#DDDDDD",
+                    edgecolor=BORDER_STRONG,
                 )
         else:
             # "none" or no series — restore normal margins
@@ -402,10 +398,10 @@ class PlotCanvas(QWidget):
 
         # Spine styling
         for spine in self.ax1.spines.values():
-            spine.set_color("#AAAAAA")
+            spine.set_color(CHART_FRAME)
         if has_right:
             for spine in self.ax2.spines.values():
-                spine.set_color("#AAAAAA")
+                spine.set_color(CHART_FRAME)
 
         self.canvas.draw_idle()
 
@@ -536,19 +532,19 @@ class DataTableWidget(QWidget):
         hdr = QWidget()
         hdr.setFixedHeight(34)
         hdr.setStyleSheet(
-            f"background: #F5F6FA; border-bottom: 1px solid {BORDER_SUBTLE};"
+            f"background: {APP_BG}; border-bottom: 1px solid {BORDER_SUBTLE};"
         )
         hdr_lay = QHBoxLayout(hdr)
         hdr_lay.setContentsMargins(12, 0, 10, 0)
         hdr_lay.setSpacing(8)
 
         icon_lbl = QLabel("≡")
-        icon_lbl.setFont(QFont(FONT_UI, 13))
+        icon_lbl.setFont(theme.font(17))
         icon_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; background: transparent;")
         hdr_lay.addWidget(icon_lbl)
 
         title_lbl = QLabel("Data Table")
-        title_lbl.setFont(QFont(FONT_UI, 11))
+        title_lbl.setFont(theme.font(15))
         title_lbl.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-weight: 700; background: transparent;"
         )
@@ -556,7 +552,7 @@ class DataTableWidget(QWidget):
         hdr_lay.addStretch()
 
         self._row_count_lbl = QLabel()
-        self._row_count_lbl.setFont(QFont(FONT_MONO, 10))
+        self._row_count_lbl.setFont(theme.font(13))
         self._row_count_lbl.setStyleSheet(
             f"color: {TEXT_SECONDARY}; background: transparent;"
         )
@@ -569,7 +565,7 @@ class DataTableWidget(QWidget):
         copy_btn.setStyleSheet(
             f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 5px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; }}"
         )
         copy_btn.clicked.connect(self._copy_to_clipboard)
         hdr_lay.addWidget(copy_btn)
@@ -578,7 +574,6 @@ class DataTableWidget(QWidget):
         # QTableView (virtual — no items created upfront)
         self._view = QTableView()
         self._view.setAlternatingRowColors(True)
-        self._view.setFont(QFont(FONT_MONO, 10))
         self._view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self._view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self._view.setSelectionMode(QTableView.SelectionMode.SingleSelection)
@@ -590,10 +585,10 @@ class DataTableWidget(QWidget):
         self._view.horizontalHeader().setMinimumSectionSize(80)
         self._view.horizontalHeader().setStretchLastSection(True)
         self._view.setStyleSheet(
-            f"QTableView {{ border: none; background: white; color: {TEXT_PRIMARY}; "
-            f"alternate-background-color: #F9FAFB; gridline-color: #F0F1F5; }}"
+            f"QTableView {{ border: none; background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
+            f"alternate-background-color: {SURFACE_QUIET}; gridline-color: {BORDER_SUBTLE}; }}"
             f"QTableView::item {{ color: {TEXT_PRIMARY}; padding: 0px 6px; }}"
-            f"QHeaderView::section {{ background: #F5F6FA; color: {TEXT_PRIMARY}; "
+            f"QHeaderView::section {{ background: {APP_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; border: none; "
             f"border-bottom: 1px solid {BORDER_SUBTLE}; padding: 4px 8px; }}"
         )
@@ -731,9 +726,9 @@ class ResultTab(QWidget):
         self._h_splitter.setHandleWidth(4)
         self._h_splitter.setChildrenCollapsible(False)
         self._h_splitter.setStyleSheet(
-            "QSplitter::handle:horizontal { background: #E7E9EE; "
-            "border-left: 1px solid #D5D9E0; }"
-            "QSplitter::handle:horizontal:hover { background: #D0D5DE; }"
+            f"QSplitter::handle:horizontal {{ background: {BORDER_SUBTLE}; "
+            f"border-left: 1px solid {BORDER_STRONG}; }}"
+            f"QSplitter::handle:horizontal:hover {{ background: {BORDER_STRONG}; }}"
         )
         root.addWidget(self._h_splitter)
 
@@ -756,21 +751,21 @@ class ResultTab(QWidget):
         bar1 = QWidget()
         bar1.setFixedHeight(40)
         bar1.setStyleSheet(
-            f"background: #F5F6FA; border-bottom: 1px solid {BORDER_SUBTLE};"
+            f"background: {APP_BG}; border-bottom: 1px solid {BORDER_SUBTLE};"
         )
         b1_lay = QHBoxLayout(bar1)
         b1_lay.setContentsMargins(12, 0, 12, 0)
         b1_lay.setSpacing(6)
 
         self._btn_style_active = (
-            "QPushButton { background: #2E86C1; color: white; border: none; "
-            "border-radius: 6px; padding: 0 16px; font-weight: 600; font-size: 12px; }"
+            f"QPushButton {{ background: {SEL_BLUE}; color: {ON_ACCENT}; border: none; "
+            f"border-radius: 6px; padding: 0 16px; font-weight: 600; font-size: 12px; }}"
         )
         self._btn_style_inactive = (
             f"QPushButton {{ background: transparent; color: {TEXT_SECONDARY}; "
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; "
             f"padding: 0 16px; font-size: 12px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
 
         self._btn_chart = QPushButton("Chart")
@@ -779,7 +774,6 @@ class ResultTab(QWidget):
         self._view_buttons = (self._btn_chart, self._btn_table, self._btn_statistics)
         for index, b in enumerate(self._view_buttons):
             b.setFixedHeight(28)
-            b.setFont(QFont(FONT_UI, 12))
             b.setStyleSheet(self._btn_style_inactive if index else self._btn_style_active)
             b.clicked.connect(lambda _checked, index=index: self._switch_view(index))
             b1_lay.addWidget(b)
@@ -787,7 +781,7 @@ class ResultTab(QWidget):
 
         # Legend position — right side of row 1
         leg_lbl = QLabel("Legend:")
-        leg_lbl.setFont(QFont(FONT_UI, 11))
+        leg_lbl.setFont(theme.font(15))
         leg_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; background: transparent;")
         b1_lay.addWidget(leg_lbl)
 
@@ -826,13 +820,13 @@ class ResultTab(QWidget):
 
         def _axis_lbl(text):
             l = QLabel(text)
-            l.setFont(QFont(FONT_UI, 11))
+            l.setFont(theme.font(15))
             l.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; background: transparent;")
             return l
 
         def _range_lbl(text):
             l = QLabel(text)
-            l.setFont(QFont(FONT_UI, 10))
+            l.setFont(theme.font(13))
             l.setStyleSheet(f"color: {TEXT_SECONDARY}; background: transparent;")
             return l
 
@@ -842,7 +836,6 @@ class ResultTab(QWidget):
             s.setDecimals(dec)
             s.setValue(val)
             s.setFixedSize(88, 28)
-            s.setFont(QFont(FONT_MONO, 11))
             s.setSpecialValueText("Auto")
             return s
 
@@ -860,7 +853,7 @@ class ResultTab(QWidget):
 
         # Vertical separator
         sep = QWidget(); sep.setFixedSize(1, 24)
-        sep.setStyleSheet("background: #D5D9E0;")
+        sep.setStyleSheet(f"background: {BORDER_STRONG};")
         b2_lay.addSpacing(6)
         b2_lay.addWidget(sep)
         b2_lay.addSpacing(6)
@@ -869,7 +862,6 @@ class ResultTab(QWidget):
         self._y_lo, self._y_hi = _AutoBox(), _AutoBox()
         for box in (self._y_lo, self._y_hi):
             box.setFixedSize(88, 28)
-            box.setFont(QFont(FONT_MONO, 11))
         b2_lay.addWidget(self._y_lo)
         b2_lay.addWidget(_range_lbl("to"))
         b2_lay.addWidget(self._y_hi)
@@ -879,9 +871,9 @@ class ResultTab(QWidget):
         self._apply_btn = apply_btn = QPushButton("Apply")
         apply_btn.setProperty("compact", True)
         apply_btn.setStyleSheet(
-            "QPushButton { background: #2E86C1; color: white; border: none; "
-            "border-radius: 6px; font-weight: 600; }"
-            "QPushButton:hover { background: #2877ad; }"
+            f"QPushButton {{ background: {SEL_BLUE}; color: {ON_ACCENT}; border: none; "
+            f"border-radius: 6px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {SEL_BLUE_HOVER}; }}"
         )
         apply_btn.clicked.connect(self._apply_range)
 
@@ -890,7 +882,7 @@ class ResultTab(QWidget):
         reset_btn.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {TEXT_SECONDARY}; "
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
         reset_btn.clicked.connect(self._reset_range)
 
@@ -1031,7 +1023,7 @@ class ResultTab(QWidget):
                 element_id=conn.from_element_id,
                 port_name=conn.from_port_name,
                 label=label,
-                colour=_COLOURS[i % len(_COLOURS)],
+                colour=SERIES_COLOURS[i % len(SERIES_COLOURS)],
                 units=src.output_ports[conn.from_port_name].units,
                 adds_up=not isinstance(src, Peak),
             )
@@ -1150,21 +1142,21 @@ class ResultsDashboard(QMainWindow):
         self._tab_widget.setDocumentMode(True)
         self._tab_widget.setStyleSheet(
             f"QTabWidget::pane {{ border: none; background: {PANEL_BG}; }}"
-            f"QTabBar {{ background: #F5F6FA; border-bottom: 2px solid {BORDER_SUBTLE}; }}"
+            f"QTabBar {{ background: {APP_BG}; border-bottom: 2px solid {BORDER_SUBTLE}; }}"
             f"QTabBar::tab {{ background: transparent; color: {TEXT_SECONDARY}; "
-            f"  font-family: {FONT_UI}; font-size: 12px; "
+            f"  font-size: 12px; "
             f"  padding: 8px 20px; min-width: 160px; border: none; "
             f"  border-bottom: 3px solid transparent; margin-bottom: -2px; }}"
-            f"QTabBar::tab:selected {{ color: #2E86C1; font-weight: 700; "
-            f"  border-bottom: 3px solid #2E86C1; background: {PANEL_BG}; }}"
-            f"QTabBar::tab:hover:!selected {{ background: #EEF0F4; color: {TEXT_PRIMARY}; }}"
+            f"QTabBar::tab:selected {{ color: {SEL_BLUE}; font-weight: 700; "
+            f"  border-bottom: 3px solid {SEL_BLUE}; background: {PANEL_BG}; }}"
+            f"QTabBar::tab:hover:!selected {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
         self.setCentralWidget(self._tab_widget)
 
         # Status bar
         self._status = QStatusBar()
         self._status.setStyleSheet(
-            f"QStatusBar {{ background: #F5F6FA; "
+            f"QStatusBar {{ background: {APP_BG}; "
             f"border-top: 1px solid {BORDER_SUBTLE}; font-size: 11px; }}"
         )
         self.setStatusBar(self._status)

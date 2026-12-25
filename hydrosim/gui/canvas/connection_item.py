@@ -117,7 +117,7 @@ class ConnectionItem(QGraphicsPathItem):
     # ── Style ─────────────────────────────────────────────────────────────────
 
     def _update_style(self, selected: bool) -> None:
-        col   = QColor(CAT_COLOURS.get(self._category, "#888888"))
+        col   = QColor(CAT_COLOURS[self._category])
         if selected:
             col   = QColor(SEL_BLUE)
             width = CONN_SELECTED_W
@@ -134,7 +134,7 @@ class ConnectionItem(QGraphicsPathItem):
 
         selected  = self.isSelected()
         base_col  = QColor(SEL_BLUE) if selected \
-                    else QColor(CAT_COLOURS.get(self._category, "#888888"))
+                    else QColor(CAT_COLOURS[self._category])
         wire_col  = QColor(base_col)
         if not selected:
             wire_col.setAlphaF(CONN_STROKE_OPACITY)
@@ -159,7 +159,7 @@ class ConnectionItem(QGraphicsPathItem):
     # ── Hover ─────────────────────────────────────────────────────────────────
 
     def hoverEnterEvent(self, event) -> None:
-        col = QColor(CAT_COLOURS.get(self._category, "#888888"))
+        col = QColor(CAT_COLOURS[self._category])
         self.setPen(QPen(col, CONN_STROKE_W + 0.5))
         super().hoverEnterEvent(event)
 
@@ -188,7 +188,7 @@ class TempConnectionItem(QGraphicsPathItem):
         self._category = category
         self.setZValue(100)   # above everything
 
-        col = QColor(CAT_COLOURS.get(category, "#888888"))
+        col = QColor(CAT_COLOURS[category])
         col.setAlphaF(0.7)
         pen = QPen(col, CONN_STROKE_W)
         pen.setStyle(Qt.PenStyle.DashLine)

@@ -1,28 +1,272 @@
 """
-Whether texts can be read whole in the look of the app, whether a box shows what can be
-done with it, and the results window.
+Whether colours, fonts and icons come from one place, whether texts can be read whole in
+the look of the app, whether a box shows what can be done with it, and the results window.
 """
+import re
+import sys
+from collections import Counter
 from datetime import date
+from pathlib import Path
 
+import matplotlib
 import pytest
-from PyQt6.QtCore import QRect
+from PyQt6.QtCore import QRect, QSize
+from PyQt6.QtGui import QColor, QFontDatabase, QFontInfo, QIcon, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QPushButton,
-    QTableWidget, QWidget,
+    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QLabel,
+    QLineEdit, QMenuBar, QPushButton, QTabBar, QTableView, QTableWidget, QTextEdit, QToolButton, QWidget,
 )
 
-from hydrosim.gui import catalogue
+import hydrosim
+from hydrosim.gui import catalogue, icons
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
 from hydrosim.gui.dialogs.field_dialog import FieldDialog
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
 from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
+from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.results.hydrograph_widget import ResultsDashboard
+from hydrosim.gui.styles import theme
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES, Expression, LookupTable, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
-from tests.test_gui.conftest import edit, element, open_example
-from tests.test_gui.test_undo import HAWKESBURY, results, run
+from tests.test_gui.conftest import edit, element, item, open_example, repaint
+from tests.test_gui.test_undo import HAWKESBURY, list_entry, results, run
+
+GUI   = Path(hydrosim.__file__).parent / "gui"
+ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
+OLD_TEAL = "#00897b"
+
+COMMANDS = """
+    new open recent examples save save_as undo redo delete about exit settings check run stop
+    clear_results debug charts export_chart export_all fit zoom_in zoom_out zoom_100 log more
+    error warning note no_problems""".split()
+
+
+# ── Colours, fonts and icons ──────────────────────────────────────────────────
+
+def lines_with(pattern: str) -> list[str]:
+    """Where the code of the window, apart from the theme, has something like this."""
+    return [f"{path.name}:{number}" for path in GUI.rglob("*.py") if path.name != "theme.py"
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if re.search(pattern, line)]
+
+
+def test_colours_and_fonts_come_from_the_theme():
+    assert lines_with(r"#[0-9A-Fa-f]{6}\b|QFont\(") == []
+    assert lines_with(r"\b(white|black)\b[\";]|rgba?\(|QColor\(\d|font-family") == []
+    sheet = (GUI / "styles" / "stylesheet.qss").read_text(encoding="utf-8")
+    assert not re.search(r"#[0-9A-Fa-f]{3,8}\b", sheet)
+    assert "font-family" not in sheet
+    start = Path(hydrosim.__file__).parent / "__main__.py"
+    assert not re.search(r"#[0-9A-Fa-f]{6}\b", start.read_text(encoding="utf-8"))
+
+
+def test_the_style_sheet_has_the_colours_of_the_theme(monkeypatch, tmp_path):
+    assert not re.search(r"@\w+@", theme.stylesheet())
+    assert theme.SEL_BLUE in theme.stylesheet()
+    monkeypatch.setattr(theme, "_STYLESHEET", tmp_path / "wrong.qss")
+    (tmp_path / "wrong.qss").write_text("QLabel { color: @TEXT_PRIMARY@; }")
+    assert theme.stylesheet() == f"QLabel {{ color: {theme.TEXT_PRIMARY}; }}"
+    (tmp_path / "wrong.qss").write_text("QLabel { color: @NO_SUCH_COLOUR@; }")
+    with pytest.raises(KeyError):
+        theme.stylesheet()
+
+
+@pytest.fixture
+def drawn(monkeypatch) -> list[bytes]:
+    """The files that are drawn from now on, with none kept from before."""
+    files, original = [], icons.QSvgRenderer
+
+    def count(svg):
+        files.append(bytes(svg))
+        return original(svg)
+
+    monkeypatch.setattr(icons, "QSvgRenderer", count)
+    icons._drawn.cache_clear()
+    return files
+
+
+def test_an_icon_is_drawn_once(qapp, drawn):
+    icons.pixmap("save", 20, "#112233")
+    icons.pixmap("save", 20, "#112233")
+    assert len(drawn) == 1
+    for other in (("save", 16, "#112233"), ("save", 20, "#332211"), ("open", 20, "#112233")):
+        icons.pixmap(*other)
+        icons.pixmap(*other)
+    assert len(drawn) == 4
+
+
+def test_a_button_does_not_draw_its_icon_again(qtbot, drawn):
+    button = QToolButton()
+    qtbot.addWidget(button)
+    button.setIcon(icons.icon("save"))
+    button.grab()
+    assert len(drawn) == 1
+    button.grab()
+    assert len(drawn) == 1
+
+
+def test_the_canvas_does_not_draw_its_icons_again(window, drawn):
+    open_example(window, HAWKESBURY)
+    repaint(window)
+    assert drawn
+    drawn.clear()
+    repaint(window)
+    assert not drawn
+
+
+def colours(pixmap: QPixmap) -> Counter[str]:
+    """How often each colour is in it, apart from the edges of shapes, which are partly transparent."""
+    image  = pixmap.toImage()
+    pixels = (image.pixelColor(x, y) for x in range(image.width()) for y in range(image.height()))
+    return Counter(pixel.name() for pixel in pixels if pixel.alpha() == 255)
+
+
+def colour_of(icon: QPixmap) -> str:
+    """Where a shape is on top of its pale filling, Qt is off by one in a few pixels."""
+    return colours(icon).most_common(1)[0][0]
+
+
+def test_all_commands_have_an_icon():
+    assert [name for name in COMMANDS if not (ICONS / f"{name}.svg").exists()] == []
+
+
+@pytest.mark.parametrize("name", sorted(path.stem for path in ICONS.glob("*.svg")))
+def test_every_icon_can_be_drawn(qapp, name):
+    svg = (ICONS / f"{name}.svg").read_text(encoding="utf-8")
+    assert 'width="20" height="20"' in svg and 'viewBox="0 0 20 20"' in svg
+    assert set(re.findall(r'\b(?:fill|stroke|color)="([^"]*)"', svg)) <= {"none", "currentColor"}
+    assert "currentColor" in svg and "style=" not in svg
+    drawn = icons.pixmap(name, 40, "#112233")
+    assert colour_of(drawn) == "#112233"
+    # Nothing is cut off at an edge
+    image, last = drawn.toImage(), drawn.width() - 1
+    edge = {(x, y) for n in range(last + 1) for x, y in ((0, n), (last, n), (n, 0), (n, last))}
+    assert not [place for place in edge if image.pixelColor(*place).alpha()]
+
+
+def test_an_unknown_icon_is_an_error(qapp):
+    with pytest.raises(FileNotFoundError):
+        icons.pixmap("no_such_icon", 20, "#112233")
+
+
+def test_an_icon_that_is_off_is_fainter(qapp):
+    icon = icons.icon("save")
+    assert colour_of(icon.pixmap(QSize(40, 40))) == theme.TEXT_PRIMARY.lower()
+    assert colour_of(icon.pixmap(QSize(40, 40), QIcon.Mode.Disabled)) == theme.TEXT_FAINT.lower()
+    assert colour_of(icons.icon("run", "#112233").pixmap(QSize(40, 40))) == "#112233"
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 2.0])
+def test_an_icon_is_sharp_on_a_screen_of_any_scale(qapp, scale):
+    """It has a pixel for each one of the screen, and none is made up from others."""
+    pixmap = icons.icon("save").pixmap(QSize(20, 20), scale)
+    assert pixmap.width() == round(20 * scale) and pixmap.devicePixelRatio() == scale
+    pixmap.setDevicePixelRatio(1.0)
+    assert pixmap.toImage() == icons.icon("save").pixmap(QSize(round(20 * scale), round(20 * scale)), 1.0).toImage()
+
+
+WITH_TEXT = (QLabel, QAbstractButton, QLineEdit, QTextEdit, QComboBox, QAbstractSpinBox, QTableView,
+             QTabBar, QMenuBar)
+
+
+def font_sizes(parent: QWidget) -> dict[int, str]:
+    """The heights of the letters in pixels, each with something that has them."""
+    return {widget.font().pixelSize(): f"{type(widget).__name__} in {type(parent).__name__}"
+            for widget in parent.findChildren(WITH_TEXT)}
+
+
+def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
+    painted, original = [], theme.font
+
+    def noted(pixels, *args, **kwargs):
+        painted.append(pixels)
+        return original(pixels, *args, **kwargs)
+
+    monkeypatch.setattr(theme, "font", noted)
+    open_example(window, HAWKESBURY)
+    run(window, qtbot)
+    painted.clear()
+    repaint(window)
+    assert painted and min(painted) >= 11
+
+    window._toolbar._btn_results.click()
+    graph, new = ModelGraph(), LookupTable("A")
+    graph.add_element(new)
+    store = next(e for e in window._graph.elements.values() if type(e).__name__ == "WaterStore")
+    old_dialog = shown(qtbot, catalogue.entry("WaterStore").dialog(store, window._graph))
+    painted.clear()
+    old_dialog._bar.grab()      # it has numbers of its own
+    assert painted and min(painted) >= 11
+    for parent in (window, old_dialog, shown(qtbot, FieldDialog(new, graph)), window._result_mgr._dashboard):
+        sizes = font_sizes(parent)
+        assert min(sizes) >= 11, sizes[min(sizes)]
+
+    # And what none of these shows
+    texts = [path.read_text(encoding="utf-8") for path in (*GUI.rglob("*.py"), *GUI.rglob("*.qss"))]
+    for size in re.findall(r"theme\.font\((\d+)|font-size: *([\d.]+)", "\n".join(texts)):
+        assert float("".join(size)) >= 11
+
+
+@pytest.fixture
+def windows_fonts(look):
+    """
+    Segoe UI and Cascadia Mono or Consolas, which the offscreen platform does not find by itself,
+    and another font, which is what it would take for any name that it does not know.
+    """
+    folder = Path("C:/Windows/Fonts")
+    if sys.platform != "win32" or not (folder / "segoeui.ttf").exists():
+        pytest.skip("Segoe UI comes with Windows")
+    other = Path(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans.ttf")
+    numbers = [QFontDatabase.addApplicationFont(str(path)) for path in (
+        other, folder / "segoeui.ttf", folder / "CascadiaMono.ttf", folder / "consola.ttf")]
+    yield
+    for number in numbers:
+        QFontDatabase.removeApplicationFont(number)
+
+
+def test_the_text_is_segoe_ui(windows_fonts, window, qtbot):
+    open_example(window, HAWKESBURY)
+    run(window, qtbot)
+    window._toolbar._btn_results.click()
+    formula = element(window, "RunoffRate")
+    dialog = shown(qtbot, ExpressionDialog(formula, window._graph))
+    for parent in (window, dialog, window._result_mgr._dashboard):
+        others = {QFontInfo(widget.font()).family(): widget for widget in parent.findChildren(WITH_TEXT)
+                  if widget is not dialog._formula_edit}
+        assert others.keys() == {"Segoe UI"}, others
+    line = FormulaLine(dialog._words)
+    qtbot.addWidget(line)
+    for box in (dialog._formula_edit, line):
+        box.ensurePolished()
+        assert QFontInfo(box.font()).family() in ("Cascadia Mono", "Consolas")
+
+
+def test_formulas_are_violet(window, qtbot):
+    violet = theme.CAT_EXPR.lower()
+    assert violet == "#7650be"
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_reset()
+    card = item(window, "RunoffRate")
+    window._canvas.centerOn(card)
+    place = window._canvas.mapFromScene(card.sceneBoundingRect()).boundingRect()
+    on_card = colours(window._canvas.grab(place))
+    link = next(shown for shown in window._scene.connection_items.values()
+                if shown.connection.from_element_id == card.element.id)
+    in_list = colours(list_entry(window, "Expression").findChild(QLabel).pixmap())
+    dialog = shown(qtbot, ExpressionDialog(card.element, window._graph))
+    in_dialog = colours(dialog.grab(QRect(0, 0, 64, 64)))
+
+    assert violet in on_card and violet in in_list and violet in in_dialog
+    assert link.pen().color().name() == violet
+    assert theme.DIALOG_ICON_BG["expression"].lower() == "#efeaf8" and "#efeaf8" in in_dialog
+    for shown_colours in (on_card, in_list, in_dialog):
+        assert OLD_TEAL not in shown_colours
+    assert QColor(theme.SYNTAX_FN).name() == OLD_TEAL       # a function in a formula keeps its colour
+
+
+# ── Whether it can be read ────────────────────────────────────────────────────
 
 
 def cut_off(parent: QWidget, *texts: str) -> dict[str, tuple]:

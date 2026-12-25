@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QAction, QColor, QFont, QPainter, QPainterPath,
+    QAction, QColor, QPainter, QPainterPath,
     QKeySequence, QPixmap,
 )
 from PyQt6.QtWidgets import (
@@ -33,11 +33,11 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.validator import ModelValidator
 
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE,
-    ERR_RED, OK_GREEN, PANEL_BG, SEL_BLUE,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_FAINT,
-    FONT_UI, FONT_MONO,
+    APP_BG, BORDER_STRONG, BORDER_SUBTLE, ERR_BORDER, ERR_RED, ERR_TINT, OK_DARK, OK_GREEN, OK_TINT,
+    ON_ACCENT, PANEL_BG, SEL_BLUE, SEL_TINT, SURFACE_ACTIVE, SURFACE_QUIET,
+    TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_TERTIARY, WARN_BORDER, WARN_TEXT, WARN_TINT,
     TOOLBAR_HEIGHT, STATUSBAR_HEIGHT,
     APP_MIN_WIDTH,
 )
@@ -129,7 +129,7 @@ class _Toolbar(QWidget):
 
         # Meta text (right side)
         self._meta_label = QLabel("Δt = 1 day · 365 steps")
-        self._meta_label.setFont(QFont(FONT_MONO, 12))
+        self._meta_label.setFont(theme.font(16))
         self._meta_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
         layout.addWidget(self._meta_label)
 
@@ -151,24 +151,22 @@ class _Toolbar(QWidget):
     def _file_btn(self, label: str, shortcut: str) -> QPushButton:
         btn = QPushButton(label)
         btn.setFixedHeight(32)
-        btn.setFont(QFont(FONT_UI, 13))
         btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid #E2E5EB; border-radius: 7px; "
+            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 500; padding: 0 12px; }}"
-            f"QPushButton:hover {{ background: #F4F6F9; border-color: #D5D9E0; }}"
+            f"QPushButton:hover {{ background: {APP_BG}; border-color: {BORDER_STRONG}; }}"
         )
         return btn
 
     def _run_btn(self) -> QPushButton:
         btn = QPushButton("▶  Run")
         btn.setFixedHeight(32)
-        btn.setFont(QFont(FONT_UI, 13))
         btn.setStyleSheet(
             f"QPushButton {{ background: {OK_GREEN}; border: 1px solid {OK_GREEN}; "
-            f"border-radius: 7px; color: white; font-weight: 600; padding: 0 16px; }}"
-            f"QPushButton:hover {{ background: #3d9242; }}"
-            f"QPushButton:disabled {{ background: #C8E6C9; border-color: #C8E6C9; color: #4CAF50; }}"
+            f"border-radius: 7px; color: {ON_ACCENT}; font-weight: 600; padding: 0 16px; }}"
+            f"QPushButton:hover {{ background: {OK_DARK}; }}"
+            f"QPushButton:disabled {{ background: {OK_TINT}; border-color: {OK_TINT}; color: {OK_GREEN}; }}"
         )
         return btn
 
@@ -176,12 +174,12 @@ class _Toolbar(QWidget):
         btn = QPushButton("■  Stop")
         btn.setFixedHeight(32)
         btn.setEnabled(False)
-        btn.setFont(QFont(FONT_UI, 13))
         btn.setStyleSheet(
-            f"QPushButton {{ color: {ERR_RED}; border: 1px solid #F0C6C5; "
-            f"background: #FFF6F6; border-radius: 7px; font-weight: 600; padding: 0 16px; }}"
-            f"QPushButton:hover {{ background: #FDECEC; }}"
-            f"QPushButton:disabled {{ color: #C9B6B6; border-color: #ECEEF2; background: #FAFBFC; }}"
+            f"QPushButton {{ color: {ERR_RED}; border: 1px solid {ERR_BORDER}; "
+            f"background: {ERR_TINT}; border-radius: 7px; font-weight: 600; padding: 0 16px; }}"
+            f"QPushButton:hover {{ border-color: {ERR_RED}; }}"
+            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
+            f"background: {SURFACE_QUIET}; }}"
         )
         return btn
 
@@ -189,14 +187,14 @@ class _Toolbar(QWidget):
         """Standard toolbar icon button (same style as file buttons)."""
         btn = QPushButton(label)
         btn.setFixedHeight(32)
-        btn.setFont(QFont(FONT_UI, 13))
         btn.setToolTip(tooltip)
         btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid #E2E5EB; border-radius: 7px; "
+            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 500; padding: 0 12px; }}"
-            f"QPushButton:hover {{ background: #F4F6F9; border-color: #D5D9E0; }}"
-            f"QPushButton:disabled {{ color: #C9B6B6; border-color: #ECEEF2; background: #FAFBFC; }}"
+            f"QPushButton:hover {{ background: {APP_BG}; border-color: {BORDER_STRONG}; }}"
+            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
+            f"background: {SURFACE_QUIET}; }}"
         )
         return btn
 
@@ -204,19 +202,19 @@ class _Toolbar(QWidget):
         btn = QPushButton("Results")
         btn.setFixedHeight(32)
         btn.setEnabled(False)   # disabled until a successful run
-        btn.setFont(QFont(FONT_UI, 13))
         btn.setToolTip(
             "Open Results Dashboard\n"
             "(available after a successful simulation run;\n"
             " disabled again when the model is edited)"
         )
         btn.setStyleSheet(
-            f"QPushButton {{ border: 1px solid #E2E5EB; border-radius: 7px; "
+            f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; padding: 0 14px; }}"
-            f"QPushButton:hover {{ background: #EEF4FB; border-color: #2E86C1; color: #2E86C1; }}"
-            f"QPushButton:enabled {{ border-color: #2E86C1; }}"
-            f"QPushButton:disabled {{ color: #C9B6B6; border-color: #ECEEF2; background: #FAFBFC; }}"
+            f"QPushButton:hover {{ background: {SEL_TINT}; border-color: {SEL_BLUE}; color: {SEL_BLUE}; }}"
+            f"QPushButton:enabled {{ border-color: {SEL_BLUE}; }}"
+            f"QPushButton:disabled {{ color: {TEXT_TERTIARY}; border-color: {BORDER_SUBTLE}; "
+            f"background: {SURFACE_QUIET}; }}"
         )
         return btn
 
@@ -227,7 +225,7 @@ class _Toolbar(QWidget):
     def _divider(self) -> QWidget:
         d = QWidget()
         d.setFixedSize(1, 24)
-        d.setStyleSheet("background: #E3E6EC;")
+        d.setStyleSheet(f"background: {BORDER_SUBTLE};")
         return d
 
     def set_simulation_state(self, state: str, step: int = 0, total: int = 365) -> None:
@@ -291,7 +289,7 @@ class _StatusBar(QWidget):
         left_layout.addWidget(self._logo_lbl)
 
         self._model_name_lbl = QLabel("Untitled")
-        self._model_name_lbl.setFont(QFont(FONT_UI, 11))
+        self._model_name_lbl.setFont(theme.font(15))
         self._model_name_lbl.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-weight: 600;"
         )
@@ -302,7 +300,7 @@ class _StatusBar(QWidget):
         left_layout.addWidget(dot)
 
         self._element_count_lbl = QLabel("0 elements")
-        self._element_count_lbl.setFont(QFont(FONT_MONO, 11))
+        self._element_count_lbl.setFont(theme.font(15))
         self._element_count_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         left_layout.addWidget(self._element_count_lbl)
 
@@ -311,12 +309,12 @@ class _StatusBar(QWidget):
         # ── Centre: status pill (absolute position) ────────────────────────
         outer.addStretch(1)
         self._pill = QLabel("Ready")
-        self._pill.setFont(QFont(FONT_UI, 11))
+        self._pill.setFont(theme.font(15))
         self._pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._pill.setMinimumWidth(160)
         self._pill.setStyleSheet(
             "padding: 2px 14px; border-radius: 10px; font-weight: 600; "
-            f"background: #F0F1F5; color: {TEXT_SECONDARY};"
+            f"background: {SURFACE_ACTIVE}; color: {TEXT_SECONDARY};"
         )
         outer.addWidget(self._pill)
         outer.addStretch(1)
@@ -331,7 +329,7 @@ class _StatusBar(QWidget):
         self._zoom_pct_lbl  = QLabel("100%")
         self._zoom_pct_lbl.setFixedWidth(40)
         self._zoom_pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._zoom_pct_lbl.setFont(QFont(FONT_MONO, 11))
+        self._zoom_pct_lbl.setFont(theme.font(15))
         self._zoom_pct_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         self._zoom_in_btn  = self._zoom_btn("+")
 
@@ -346,11 +344,10 @@ class _StatusBar(QWidget):
     def _zoom_btn(self, label: str) -> QPushButton:
         btn = QPushButton(label)
         btn.setFixedSize(22, 22)
-        btn.setFont(QFont(FONT_UI, 11))
         btn.setStyleSheet(
             f"QPushButton {{ border: none; background: transparent; "
             f"color: {TEXT_SECONDARY}; border-radius: 4px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
         return btn
 
@@ -365,11 +362,11 @@ class _StatusBar(QWidget):
 
     def set_sim_state(self, state: str, detail: str = "") -> None:
         styles = {
-            "idle":     (f"background:#F0F1F5; color:{TEXT_SECONDARY};", "Ready"),
-            "running":  (f"background:#E3F0FA; color:{SEL_BLUE};",       "Running…"),
-            "complete": (f"background:#E8F5E9; color:{OK_GREEN};",        "Complete"),
-            "stopped":  (f"background:#F0F1F5; color:{TEXT_SECONDARY};",  "Stopped"),
-            "error":    (f"background:#FEF2F2; color:{ERR_RED};",          "Error"),
+            "idle":     (f"background:{SURFACE_ACTIVE}; color:{TEXT_SECONDARY};", "Ready"),
+            "running":  (f"background:{SEL_TINT}; color:{SEL_BLUE};",       "Running…"),
+            "complete": (f"background:{OK_TINT}; color:{OK_GREEN};",        "Complete"),
+            "stopped":  (f"background:{SURFACE_ACTIVE}; color:{TEXT_SECONDARY};",  "Stopped"),
+            "error":    (f"background:{ERR_TINT}; color:{ERR_RED};",          "Error"),
         }
         style, default_text = styles.get(state, styles["idle"])
         text = detail if detail else default_text
@@ -400,7 +397,6 @@ class _SimLogDock(QDockWidget):
         )
         self._text = QTextEdit()
         self._text.setReadOnly(True)
-        self._text.setFont(QFont(FONT_MONO, 11))
         self._text.setStyleSheet(
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
             f"border: none; padding: 8px;"
@@ -476,13 +472,13 @@ class MainWindow(QMainWindow):
         self._stale_banner = QWidget()
         self._stale_banner.setFixedHeight(28)
         self._stale_banner.setStyleSheet(
-            "background: #FFF8E1; border-bottom: 1px solid #FFE082;"
+            f"background: {WARN_TINT}; border-bottom: 1px solid {WARN_BORDER};"
         )
         sb_lay = QHBoxLayout(self._stale_banner)
         sb_lay.setContentsMargins(12, 0, 12, 0)
         self._banner_text = QLabel(_OUT_OF_DATE)
-        self._banner_text.setFont(QFont(FONT_UI, 11))
-        self._banner_text.setStyleSheet("color: #795500; background: transparent;")
+        self._banner_text.setFont(theme.font(15))
+        self._banner_text.setStyleSheet(f"color: {WARN_TEXT}; background: transparent;")
         sb_lay.addWidget(self._banner_text)
         sb_lay.addStretch()
         self._run_now_btn = QPushButton("Run Now")
@@ -498,13 +494,9 @@ class MainWindow(QMainWindow):
         body_split.setHandleWidth(4)
         body_split.setChildrenCollapsible(False)
         body_split.setStyleSheet(
-            "QSplitter::handle:horizontal {"
-            "  background: #E7E9EE;"
-            "  border-left: 1px solid #D5D9E0;"
-            "}"
-            "QSplitter::handle:horizontal:hover {"
-            "  background: #D0D5DE;"
-            "}"
+            f"QSplitter::handle:horizontal {{ background: {BORDER_SUBTLE}; "
+            f"border-left: 1px solid {BORDER_STRONG}; }}"
+            f"QSplitter::handle:horizontal:hover {{ background: {BORDER_STRONG}; }}"
         )
 
         self._palette_panel = self._build_palette_placeholder()

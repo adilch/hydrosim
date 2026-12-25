@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QFont, QSyntaxHighlighter, QTextDocument
+from PyQt6.QtGui import QSyntaxHighlighter, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
@@ -10,8 +10,10 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import BaseElementDialog
 from hydrosim.gui.dialogs.formula_text import FormulaWords
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FONT_MONO, TEXT_SECONDARY,
+    APP_BG, BORDER_SUBTLE, CHIP_BG, CHIP_BORDER, ERR_RED, ERR_TINT, OK_DARK, OK_TINT, SURFACE_QUIET,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
@@ -81,17 +83,17 @@ class ExpressionDialog(BaseElementDialog):
         lay.addWidget(self._field_label("Formula"))
         editor_wrap = QWidget()
         editor_wrap.setStyleSheet(
-            "border: 1px solid #E5E7EB; border-radius: 8px; background: #FBFBFD;"
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 8px; background: {SURFACE_QUIET};"
         )
         ewl = QVBoxLayout(editor_wrap); ewl.setContentsMargins(0,0,0,0); ewl.setSpacing(0)
         ewl.setSizeConstraint(QLayout.SizeConstraint.SetMaximumSize)    # no higher than what is in it
 
         # Gutter bar
         gutter = QLabel("ƒ(x)  ·  expression")
-        gutter.setFont(QFont(FONT_MONO, 10))
+        gutter.setFont(theme.font(13))
         gutter.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; background: #F5F6FA; "
-            "border-bottom: 1px solid #EEF0F4; padding: 6px 12px; border-radius: 8px 8px 0 0;"
+            f"color: {TEXT_SECONDARY}; background: {APP_BG}; "
+            f"border-bottom: 1px solid {BORDER_SUBTLE}; padding: 6px 12px; border-radius: 8px 8px 0 0;"
         )
         gutter.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         ewl.addWidget(gutter)
@@ -99,14 +101,14 @@ class ExpressionDialog(BaseElementDialog):
         self._formula_edit = QTextEdit()
         self._formula_edit.setPlainText(self.element.formula)
         self._old_formula = self._formula()
-        self._formula_edit.setFont(QFont(FONT_MONO, 13))
+        self._formula_edit.setFont(theme.font(13, mono=True))
         self._formula_edit.setMinimumHeight(90)
         self._formula_edit.setMaximumHeight(150)
         # It takes the room that is left, but asks for no more than its minimum. Or it would
         # grow, and push the rest down, as soon as a label below it has text that wraps.
         self._formula_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self._formula_edit.setStyleSheet(
-            "border: none; background: #FBFBFD; padding: 10px 14px; border-radius: 0 0 8px 8px;"
+            f"border: none; background: {SURFACE_QUIET}; padding: 10px 14px; border-radius: 0 0 8px 8px;"
         )
         ewl.addWidget(self._formula_edit)
         lay.addWidget(editor_wrap, 1)
@@ -135,7 +137,7 @@ class ExpressionDialog(BaseElementDialog):
         self._test_btn.clicked.connect(self._run_test)
         test_row.addWidget(self._test_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._test_result = QLabel()
-        self._test_result.setFont(QFont(FONT_MONO, 11))
+        self._test_result.setFont(theme.font(15))
         self._test_result.setMinimumWidth(1)    # or a long reason would push the form sideways
         test_row.addWidget(self._test_result, 1, Qt.AlignmentFlag.AlignTop)
         test_row.addStretch()
@@ -164,11 +166,10 @@ class ExpressionDialog(BaseElementDialog):
 
     def _add_chip(self, ref: str) -> None:
         btn = QPushButton(ref)
-        btn.setFont(QFont(FONT_MONO, 11))
         btn.setStyleSheet(
-            "QPushButton { background: #F2F8F4; border: 1px solid #D9EBE0; "
-            "border-radius: 12px; padding: 4px 10px; color: #1A1A2E; }"
-            "QPushButton:hover { background: #E7F3EB; border-color: #BFE0CB; }"
+            f"QPushButton {{ background: {CHIP_BG}; border: 1px solid {CHIP_BORDER}; "
+            f"border-radius: 12px; padding: 4px 10px; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {CHIP_BORDER}; }}"
         )
         btn.clicked.connect(lambda _, r=ref: self._insert_ref(r))
         self._chips_layout.addWidget(btn)
@@ -191,9 +192,9 @@ class ExpressionDialog(BaseElementDialog):
             parser = ExpressionParser(formula, {k.lower(): k for k in inputs})
             val = parser.evaluate(inputs, t=0.0, dt=1.0)
             self._show_result(f"= {val:.6g}  {self._units_field.text()}",
-                              "background: #E8F5E9; color: #2f7d33; font-weight: 600;")
+                              f"background: {OK_TINT}; color: {OK_DARK}; font-weight: 600;")
         except Exception as exc:
-            self._show_result(f"Error: {exc}", "background: #FEF2F2; color: #E53935;")
+            self._show_result(f"Error: {exc}", f"background: {ERR_TINT}; color: {ERR_RED};")
 
     def _show_result(self, text: str, look: str) -> None:
         """In one line if there is room for it, and else in as many as it needs."""

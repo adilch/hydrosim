@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A beetle -->
+  <path d="M10 6.2a4.2 4.2 0 0 1 4.2 4.2v2.8a4.2 4.2 0 0 1-8.4 0v-2.8A4.2 4.2 0 0 1 10 6.2z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M7.4 6.4a2.7 2.7 0 0 1 5.2 0"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5.8 11.6H2.4M17.6 11.6h-3.4M6.2 8.6L3.4 6.4M13.8 8.6l2.8-2.2M6.4 14.8L3.6 17M13.6 14.8l2.8 2.2"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

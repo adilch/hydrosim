@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QComboBox, QHBoxLayout, QHeaderView,
     QLineEdit, QPushButton,
@@ -11,7 +10,6 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.dialogs import BaseElementDialog, number_text
 from hydrosim.gui.dialogs.number_table import import_csv, read_table
-from hydrosim.gui.styles.theme import FONT_MONO
 from hydrosim.model import editing
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements.timeseries import TimeSeries
@@ -72,7 +70,6 @@ class TimeSeriesDialog(BaseElementDialog):
         self._table = QTableWidget(0, 2)
         self._table.setHorizontalHeaderLabels(self._HEADINGS)
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table.setFont(QFont(FONT_MONO, 11))
         self._table.setAlternatingRowColors(True)
         self._table.setMinimumHeight(160)
         for row in self.element.data:

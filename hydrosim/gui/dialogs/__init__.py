@@ -4,15 +4,16 @@ Base dialog class shared by all element property dialogs.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QTextLayout, QTextOption
+from PyQt6.QtGui import QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QDialog, QDoubleSpinBox, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
 )
 
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    CAT_COLOURS, DIALOG_ICON_BG, FONT_UI,
-    PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
+    BORDER_SUBTLE, CAT_COLOURS, DIALOG_ICON_BG, ERR_RED, ON_ACCENT,
+    PANEL_BG, SEL_BLUE, SEL_BLUE_HOVER, SEL_BLUE_OFF, SEL_TINT, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.base import ElementBase
@@ -75,8 +76,8 @@ class _Reason(QLabel):
     def __init__(self):
         super().__init__()
         self._message = ""
-        self.setFont(QFont(FONT_UI, 10))
-        self.setStyleSheet("color: #E53935;")
+        self.setFont(theme.font(13))
+        self.setStyleSheet(f"color: {ERR_RED};")
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
@@ -192,7 +193,7 @@ class BaseElementDialog(QDialog):
 
         # Icon container
         cat  = self.element.category.value
-        bg   = DIALOG_ICON_BG.get(cat, "#F5F5F5")
+        bg   = DIALOG_ICON_BG[cat]
         icon_w = QWidget()
         icon_w.setFixedSize(34, 34)
         icon_w.setStyleSheet(
@@ -209,11 +210,11 @@ class BaseElementDialog(QDialog):
         text_col = QVBoxLayout()
         text_col.setSpacing(1)
         title = QLabel(entry.label)
-        title.setFont(QFont(FONT_UI, 15))
+        title.setFont(theme.font(20))
         title.setStyleSheet(f"font-weight: 700; color: {TEXT_PRIMARY};")
         text_col.addWidget(title)
         sub = QLabel(self.element.name)
-        sub.setFont(QFont(FONT_UI, 11))
+        sub.setFont(theme.font(15))
         sub.setStyleSheet(f"color: {TEXT_SECONDARY};")
         text_col.addWidget(sub)
         lay.addLayout(text_col)
@@ -223,11 +224,10 @@ class BaseElementDialog(QDialog):
         # × close button
         close_btn = QPushButton("×")
         close_btn.setFixedSize(28, 28)
-        close_btn.setFont(QFont(FONT_UI, 15))
         close_btn.setStyleSheet(
             f"QPushButton {{ border: none; background: transparent; "
             f"color: {TEXT_SECONDARY}; border-radius: 7px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; color: {TEXT_PRIMARY}; }}"
         )
         close_btn.clicked.connect(self.reject)
         lay.addWidget(close_btn)
@@ -253,10 +253,10 @@ class BaseElementDialog(QDialog):
         ok_btn = QPushButton("OK")
         ok_btn.setFixedSize(80, 34)
         ok_btn.setStyleSheet(
-            "QPushButton { background: #2E86C1; border: 1px solid #2E86C1; "
-            "border-radius: 6px; color: white; font-weight: 600; font-size: 13px; }"
-            "QPushButton:hover { background: #2877ad; border-color: #2877ad; }"
-            "QPushButton:disabled { background: #DBEAF6; border-color: #DBEAF6; color: #7AAFD4; }"
+            f"QPushButton {{ background: {SEL_BLUE}; border: 1px solid {SEL_BLUE}; "
+            f"border-radius: 6px; color: {ON_ACCENT}; font-weight: 600; font-size: 13px; }}"
+            f"QPushButton:hover {{ background: {SEL_BLUE_HOVER}; border-color: {SEL_BLUE_HOVER}; }}"
+            f"QPushButton:disabled {{ background: {SEL_TINT}; border-color: {SEL_TINT}; color: {SEL_BLUE_OFF}; }}"
         )
         ok_btn.clicked.connect(self._on_ok)
         lay.addWidget(ok_btn)
@@ -265,7 +265,7 @@ class BaseElementDialog(QDialog):
     def _separator(self) -> QWidget:
         line = QWidget()
         line.setFixedHeight(1)
-        line.setStyleSheet(f"background: #EEF0F4;")
+        line.setStyleSheet(f"background: {BORDER_SUBTLE};")
         return line
 
     # ── Validation ────────────────────────────────────────────────────────────
@@ -316,15 +316,15 @@ class BaseElementDialog(QDialog):
     @staticmethod
     def _field_label(text: str) -> QLabel:
         lbl = QLabel(text)
-        lbl.setFont(QFont(FONT_UI, 11))
+        lbl.setFont(theme.font(15))
         lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-weight: 600;")
         return lbl
 
     @staticmethod
     def _error_label() -> QLabel:
         lbl = QLabel()
-        lbl.setFont(QFont(FONT_UI, 10))
-        lbl.setStyleSheet("color: #E53935;")
+        lbl.setFont(theme.font(13))
+        lbl.setStyleSheet(f"color: {ERR_RED};")
         lbl.setVisible(False)
         lbl.setWordWrap(True)
         lbl.setMinimumWidth(1)   # or a long word would widen the body

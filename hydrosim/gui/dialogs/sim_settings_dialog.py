@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import date
 
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QDateEdit, QDialog, QDialogButtonBox,
     QHBoxLayout, QLabel, QRadioButton,
@@ -11,7 +10,8 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.gui.dialogs import NumberBox
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import PANEL_BG, TEXT_SECONDARY, WARN_AMBER
 from hydrosim.model.base import HIGHEST_SEED, MOST_RUNS, SimulationSettings
 from hydrosim.model.fields import count_text, number_text
 
@@ -41,8 +41,6 @@ class SimulationSettingsDialog(QDialog):
         mode_row = QHBoxLayout()
         self._elapsed_rb  = QRadioButton("Elapsed Days")
         self._calendar_rb = QRadioButton("Calendar")
-        self._elapsed_rb.setFont(QFont(FONT_UI, 12))
-        self._calendar_rb.setFont(QFont(FONT_UI, 12))
         if self._settings.time_mode == "elapsed":
             self._elapsed_rb.setChecked(True)
         else:
@@ -57,7 +55,7 @@ class SimulationSettingsDialog(QDialog):
         root.addWidget(self._start_date_lbl)
         self._start_date_edit = QDateEdit()
         self._start_date_edit.setCalendarPopup(True)
-        self._start_date_edit.setFont(QFont(FONT_UI, 12))
+        self._start_date_edit.setFont(theme.font(16))
         if self._settings.start_date:
             from PyQt6.QtCore import QDate
             self._start_date_edit.setDate(
@@ -93,13 +91,13 @@ class SimulationSettingsDialog(QDialog):
 
         # Computed info
         self._computed_lbl = QLabel()
-        self._computed_lbl.setFont(QFont(FONT_MONO, 11))
+        self._computed_lbl.setFont(theme.font(15))
         self._computed_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         root.addWidget(self._computed_lbl)
 
         self._warn_lbl = QLabel()
-        self._warn_lbl.setFont(QFont(FONT_UI, 11))
-        self._warn_lbl.setStyleSheet("color: #FB8C00;")
+        self._warn_lbl.setFont(theme.font(15))
+        self._warn_lbl.setStyleSheet(f"color: {WARN_AMBER};")
         self._warn_lbl.setWordWrap(True)
         self._warn_lbl.setVisible(False)
         root.addWidget(self._warn_lbl)
@@ -167,14 +165,14 @@ class SimulationSettingsDialog(QDialog):
     @staticmethod
     def _label(text: str) -> QLabel:
         lbl = QLabel(text)
-        lbl.setFont(QFont(FONT_UI, 11))
+        lbl.setFont(theme.font(15))
         lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-weight: 600;")
         return lbl
 
     @staticmethod
     def _help(text: str) -> QLabel:
         lbl = QLabel(text)
-        lbl.setFont(QFont(FONT_UI, 11))
+        lbl.setFont(theme.font(15))
         lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         lbl.setWordWrap(True)
         return lbl
@@ -182,9 +180,7 @@ class SimulationSettingsDialog(QDialog):
     @staticmethod
     def _make_spin(value: float, lo: float, hi: float, decimals: int = 6) -> NumberBox:
         # A time needs six, such as 0.010417 for a quarter hour: see the guide, "Times and dates"
-        s = NumberBox(value, decimals, lo, hi)
-        s.setFont(QFont(FONT_MONO, 12))
-        return s
+        return NumberBox(value, decimals, lo, hi)
 
     def get_settings(self) -> SimulationSettings:
         """Return a new SimulationSettings from dialog values."""

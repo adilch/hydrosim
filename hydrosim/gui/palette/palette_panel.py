@@ -5,7 +5,7 @@ Items are draggable onto the canvas. Double-click creates at viewport centre.
 from __future__ import annotations
 
 from PyQt6.QtCore import QByteArray, QMimeData, Qt, pyqtSignal
-from PyQt6.QtGui import QDrag, QFont, QPainter, QPixmap
+from PyQt6.QtGui import QDrag, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -13,8 +13,9 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.view import PALETTE_MIME
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    APP_BG, BORDER_SUBTLE, CAT_COLOURS, CAT_HEADER_H, FONT_UI,
+    APP_BG, BORDER_SUBTLE, CAT_COLOURS, CAT_HEADER_H,
     PAL_ICON_SIZE, PAL_ROW_H, PANEL_BG,
     TEXT_PRIMARY, TEXT_SECONDARY,
 )
@@ -45,7 +46,7 @@ class _PaletteItem(QWidget):
         layout.addWidget(icon_lbl)
 
         name_lbl = QLabel(entry.label)
-        name_lbl.setFont(QFont(FONT_UI, 10))
+        name_lbl.setFont(theme.font(13))
         name_lbl.setStyleSheet(f"color: {TEXT_PRIMARY};")
         layout.addWidget(name_lbl)
         layout.addStretch()
@@ -129,7 +130,7 @@ class _GroupSection(QWidget):
         self._header.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; "
             f"text-align: left; padding: 0 8px; color: {TEXT_SECONDARY}; "
-            f"font-family: {FONT_UI}; font-size: 11px; font-weight: 700; }}"
+            f"font-size: 11px; font-weight: 700; }}"
             f"QPushButton:hover {{ background: {APP_BG}; }}"
         )
         self._update_header()
@@ -194,14 +195,13 @@ class PalettePanel(QWidget):
         search_wrap = QWidget()
         search_wrap.setFixedHeight(48)
         search_wrap.setStyleSheet(
-            f"background: {PANEL_BG}; border-bottom: 1px solid #EEF0F4;"
+            f"background: {PANEL_BG}; border-bottom: 1px solid {BORDER_SUBTLE};"
         )
         sw_layout = QHBoxLayout(search_wrap)
         sw_layout.setContentsMargins(10, 8, 10, 8)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("🔍  Search elements…")
-        self._search.setFont(QFont(FONT_UI, 12))
         self._search.setStyleSheet(
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 7px; "
             f"padding: 4px 8px; background: {APP_BG}; color: {TEXT_PRIMARY};"

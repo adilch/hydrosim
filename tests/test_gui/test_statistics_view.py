@@ -17,8 +17,9 @@ from hydrosim.engine.results import ResultsStore
 from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
 from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
 from hydrosim.gui.results import hydrograph_widget
-from hydrosim.gui.results.hydrograph_widget import _COLOURS, ResultTab
+from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.gui.results.statistics_view import number_texts
+from hydrosim.gui.styles.theme import SERIES_COLOURS
 from hydrosim.model import editing
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
@@ -145,7 +146,7 @@ def test_many_runs_have_a_band_and_say_what_it_is(window, qtbot):
     tab, store = results_window(window)._current_tab(), window._results_store
     draw(tab)
     assert len(bands(tab)) == 2
-    for band, name, colour in zip(bands(tab), ("rain0", "rain1"), _COLOURS):
+    for band, name, colour in zip(bands(tab), ("rain0", "rain1"), SERIES_COLOURS):
         low, high = np.percentile(store.get_runs(name, "value"), [5, 95], axis=0)
         ((outline,), times) = band.get_paths(), store.timesteps
         for time, bottom, top in zip(times, low, high):
@@ -249,7 +250,7 @@ def test_a_saved_picture_has_the_band(tab_of):
     file.seek(0)
     pixels = matplotlib.image.imread(file)[:, :, :3]
     share  = bands(tab)[0].get_facecolor()[0][3]
-    colour = 1 - share * (1 - np.array(to_rgb(_COLOURS[0])))
+    colour = 1 - share * (1 - np.array(to_rgb(SERIES_COLOURS[0])))
     assert np.mean(np.all(np.abs(pixels - colour) < 0.01, axis=2)) > 0.3
 
 

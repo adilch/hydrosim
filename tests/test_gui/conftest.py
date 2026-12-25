@@ -132,31 +132,29 @@ def held_run(window, monkeypatch):
 @pytest.fixture
 def look(qapp):
     """The style, colours, fonts and style sheet with which the app starts."""
-    style, palette = qapp.style().objectName(), QPalette(qapp.palette())
+    style, palette, usual = qapp.style().objectName(), QPalette(qapp.palette()), qapp.font().toString()
     apply_look(qapp)
     yield
     qapp.setStyleSheet("")
     qapp.setStyle(style)
     qapp.setPalette(palette)
-    QFontDatabase.removeAllApplicationFonts()
+    # A font that was used keeps the letters it had, so the app gets a new one
+    font = QFont()
+    font.fromString(usual)
+    qapp.setFont(font)
 
 
 @pytest.fixture
-def real_font(look, qapp):
+def real_font(look):
     """
     The look of the app with letters of the usual width. The offscreen platform finds
     no fonts, and draws every letter as a box twice as wide. This one comes with
     matplotlib, and is a little wider than the one that Windows takes.
     """
-    usual = qapp.font().toString()
     folder = Path(matplotlib.get_data_path(), "fonts", "ttf")
     number = QFontDatabase.addApplicationFont(str(folder / "DejaVuSans.ttf"))
     yield
     QFontDatabase.removeApplicationFont(number)
-    # A font that was used keeps the letters it had, so the app gets a new one
-    font = QFont()
-    font.fromString(usual)
-    qapp.setFont(font)
 
 
 def _close_without_question(window: MainWindow) -> None:

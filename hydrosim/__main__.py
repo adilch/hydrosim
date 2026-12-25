@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 
 
 def _apply_light_palette(app) -> None:
@@ -14,62 +13,47 @@ def _apply_light_palette(app) -> None:
     widget rendering (dropdown popups, scrollbars, list views, etc.).
     """
     from PyQt6.QtGui import QColor, QPalette
+    from hydrosim.gui.styles import theme
 
-    c = {
-        "bg":          "#F5F6FA",  # Window / Panel background
-        "base":        "#FFFFFF",  # Input fields, list views
-        "alt_base":    "#F9FAFB",  # Alternating row colour
-        "text":        "#1A1A2E",  # Primary text
-        "mid_text":    "#6B7280",  # Secondary / placeholder text
-        "border":      "#E5E7EB",  # Subtle border
-        "highlight":   "#2E86C1",  # Selected item background
-        "hi_text":     "#FFFFFF",  # Text on highlight
-        "button":      "#FFFFFF",  # Button face
-        "button_text": "#1A1A2E",  # Button text
-        "disabled_bg": "#F9FAFB",  # Disabled widget background
-        "disabled_tx": "#9CA3AF",  # Disabled text
-        "tooltip_bg":  "#1A1A2E",  # Tooltip background
-        "tooltip_tx":  "#FFFFFF",  # Tooltip text
+    Role = QPalette.ColorRole
+    usual = {
+        Role.Window:          theme.APP_BG,
+        Role.WindowText:      theme.TEXT_PRIMARY,
+        Role.Base:            theme.PANEL_BG,
+        Role.AlternateBase:   theme.SURFACE_QUIET,
+        Role.Text:            theme.TEXT_PRIMARY,
+        Role.PlaceholderText: theme.TEXT_SECONDARY,
+        Role.Button:          theme.PANEL_BG,
+        Role.ButtonText:      theme.TEXT_PRIMARY,
+        Role.BrightText:      theme.ON_ACCENT,
+        Role.Highlight:       theme.SEL_BLUE,
+        Role.HighlightedText: theme.ON_ACCENT,
+        Role.Link:            theme.SEL_BLUE,
+        Role.LinkVisited:     theme.SEL_BLUE,
+        Role.Mid:             theme.BORDER_SUBTLE,
+        Role.Light:           theme.PANEL_BG,
+        Role.Midlight:        theme.APP_BG,
+        Role.Dark:            theme.BORDER_SUBTLE,
+        Role.Shadow:          theme.BORDER_STRONG,
+        Role.ToolTipBase:     theme.TOOLTIP_BG,
+        Role.ToolTipText:     theme.ON_ACCENT,
+    }
+    off = {
+        Role.Window:          theme.SURFACE_QUIET,
+        Role.WindowText:      theme.TEXT_TERTIARY,
+        Role.Base:            theme.SURFACE_QUIET,
+        Role.Text:            theme.TEXT_TERTIARY,
+        Role.Button:          theme.SURFACE_QUIET,
+        Role.ButtonText:      theme.TEXT_TERTIARY,
+        Role.Highlight:       theme.BORDER_SUBTLE,
+        Role.HighlightedText: theme.TEXT_SECONDARY,
     }
 
     p = QPalette()
-
-    def col(hex_str: str) -> QColor:
-        return QColor(hex_str)
-
-    # ── Active / Inactive groups ──────────────────────────────────────────
-    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
-        p.setColor(group, QPalette.ColorRole.Window,          col(c["bg"]))
-        p.setColor(group, QPalette.ColorRole.WindowText,      col(c["text"]))
-        p.setColor(group, QPalette.ColorRole.Base,            col(c["base"]))
-        p.setColor(group, QPalette.ColorRole.AlternateBase,   col(c["alt_base"]))
-        p.setColor(group, QPalette.ColorRole.Text,            col(c["text"]))
-        p.setColor(group, QPalette.ColorRole.PlaceholderText, col(c["mid_text"]))
-        p.setColor(group, QPalette.ColorRole.Button,          col(c["button"]))
-        p.setColor(group, QPalette.ColorRole.ButtonText,      col(c["button_text"]))
-        p.setColor(group, QPalette.ColorRole.BrightText,      col(c["hi_text"]))
-        p.setColor(group, QPalette.ColorRole.Highlight,       col(c["highlight"]))
-        p.setColor(group, QPalette.ColorRole.HighlightedText, col(c["hi_text"]))
-        p.setColor(group, QPalette.ColorRole.Link,            col(c["highlight"]))
-        p.setColor(group, QPalette.ColorRole.LinkVisited,     col("#7B68C8"))
-        p.setColor(group, QPalette.ColorRole.Mid,             col(c["border"]))
-        p.setColor(group, QPalette.ColorRole.Light,           col(c["base"]))
-        p.setColor(group, QPalette.ColorRole.Midlight,        col(c["bg"]))
-        p.setColor(group, QPalette.ColorRole.Dark,            col(c["border"]))
-        p.setColor(group, QPalette.ColorRole.Shadow,          col("#C9CDD4"))
-        p.setColor(group, QPalette.ColorRole.ToolTipBase,     col(c["tooltip_bg"]))
-        p.setColor(group, QPalette.ColorRole.ToolTipText,     col(c["tooltip_tx"]))
-
-    # ── Disabled group ────────────────────────────────────────────────────
-    g = QPalette.ColorGroup.Disabled
-    p.setColor(g, QPalette.ColorRole.Window,     col(c["disabled_bg"]))
-    p.setColor(g, QPalette.ColorRole.WindowText, col(c["disabled_tx"]))
-    p.setColor(g, QPalette.ColorRole.Base,       col(c["disabled_bg"]))
-    p.setColor(g, QPalette.ColorRole.Text,       col(c["disabled_tx"]))
-    p.setColor(g, QPalette.ColorRole.Button,     col(c["disabled_bg"]))
-    p.setColor(g, QPalette.ColorRole.ButtonText, col(c["disabled_tx"]))
-    p.setColor(g, QPalette.ColorRole.Highlight,  col(c["border"]))
-    p.setColor(g, QPalette.ColorRole.HighlightedText, col(c["mid_text"]))
+    for group, colours in ((QPalette.ColorGroup.Active, usual), (QPalette.ColorGroup.Inactive, usual),
+                           (QPalette.ColorGroup.Disabled, off)):
+        for role, colour in colours.items():
+            p.setColor(group, role, QColor(colour))
 
     app.setPalette(p)
 
@@ -77,7 +61,8 @@ def _apply_light_palette(app) -> None:
 def apply_look(app) -> None:
     """Give the application its style, colours, fonts and style sheet."""
     from PyQt6.QtCore import QDir
-    from PyQt6.QtGui import QFontDatabase
+    from hydrosim.gui import icons
+    from hydrosim.gui.styles import theme
 
     # ── Force light palette regardless of Windows dark mode ──────────────
     # Qt6 on Windows inherits the system palette (dark or light) for native
@@ -86,18 +71,13 @@ def apply_look(app) -> None:
     app.setStyle("Fusion")
     _apply_light_palette(app)
 
-    # Load bundled fonts (Inter + Fira Code)
-    resources = Path(__file__).parent / "resources"
-    fonts_dir = resources / "fonts"
-    for font_file in sorted(fonts_dir.glob("*.ttf")):
-        QFontDatabase.addApplicationFont(str(font_file))
+    # The fonts are those of the system, there are none in the app
+    app.setFont(theme.font(12))
 
     # Apply global stylesheet (on top of the explicit palette). Its pictures are named
     # as icons:tick.svg, which works from any folder that the app is started in.
-    QDir.setSearchPaths("icons", [str(resources / "icons")])
-    qss_path = Path(__file__).parent / "gui" / "styles" / "stylesheet.qss"
-    if qss_path.exists():
-        app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+    QDir.setSearchPaths("icons", [icons.folder_of_signs().name])
+    app.setStyleSheet(theme.stylesheet())
 
 
 def offer_a_model(window) -> None:

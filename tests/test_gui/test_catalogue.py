@@ -1410,7 +1410,7 @@ def test_a_long_message_is_whole(real_font, dialog_of):
 
 def test_a_formula_has_its_own_font(look, form):
     fonts = {key: form._editors[key].font() for key in ("rule", "units")}
-    assert fonts["rule"].families()[0] == FONT_MONO and fonts["units"].families()[0] == FONT_UI
+    assert fonts["rule"].families() == FONT_MONO and fonts["units"].families() == FONT_UI
     assert fonts["rule"].pixelSize() == fonts["units"].pixelSize()
 
 

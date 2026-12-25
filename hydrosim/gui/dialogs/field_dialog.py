@@ -11,7 +11,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
@@ -21,8 +20,9 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
 from hydrosim.gui.dialogs.number_table import import_csv
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FONT_UI, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
+    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
     TEXT_SECONDARY,
 )
 from hydrosim.model import editing
@@ -583,7 +583,6 @@ class _Table(QTableWidget):
     def __init__(self, columns: tuple[Field, ...]):
         super().__init__(0, len(columns))
         self.setProperty("compact", True)
-        self.setFont(QFont(FONT_UI, 9))
         self.setMinimumWidth(80)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -720,7 +719,7 @@ def _labelled(label: str, editor: QWidget, help_text: str = "") -> QWidget:
 
 def _grey_text(text: str, bold: bool = False) -> QLabel:
     label = QLabel(text)
-    label.setFont(QFont(FONT_UI, 9))
+    label.setFont(theme.font(12))
     label.setStyleSheet(f"color: {TEXT_SECONDARY};{' font-weight: 600;' if bold else ''}")
     label.setWordWrap(True)
     return label

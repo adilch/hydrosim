@@ -11,9 +11,9 @@ from PyQt6.QtWidgets import (
     QApplication, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, FONT_MONO, FONT_UI,
-    PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
+    APP_BG, BORDER_SUBTLE, PANEL_BG, SURFACE_ACTIVE, SURFACE_QUIET, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 
 # What the columns are, by the names that summarise() gives
@@ -209,16 +209,16 @@ class StatisticsWidget(QWidget):
         # Header bar, like that of the data table
         head = QWidget()
         head.setFixedHeight(34)
-        head.setStyleSheet(f"background: #F5F6FA; border-bottom: 1px solid {BORDER_SUBTLE};")
+        head.setStyleSheet(f"background: {APP_BG}; border-bottom: 1px solid {BORDER_SUBTLE};")
         in_head = QHBoxLayout(head)
         in_head.setContentsMargins(12, 0, 10, 0)
         in_head.setSpacing(8)
         icon = QLabel("Σ")
-        icon.setFont(QFont(FONT_UI, 13))
+        icon.setFont(theme.font(17))
         icon.setStyleSheet(f"color: {TEXT_SECONDARY}; background: transparent;")
         in_head.addWidget(icon)
         title = QLabel("Statistics")
-        title.setFont(QFont(FONT_UI, 11))
+        title.setFont(theme.font(15))
         title.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 700; background: transparent;")
         in_head.addWidget(title)
         in_head.addStretch()
@@ -228,7 +228,7 @@ class StatisticsWidget(QWidget):
         self._copy_btn.setStyleSheet(
             f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 5px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; }}"
         )
         self._copy_btn.clicked.connect(self._copy_to_clipboard)
         in_head.addWidget(self._copy_btn)
@@ -236,14 +236,13 @@ class StatisticsWidget(QWidget):
 
         self._says = QLabel()
         self._says.setWordWrap(True)
-        self._says.setFont(QFont(FONT_UI, 10))
+        self._says.setFont(theme.font(13))
         self._says.setContentsMargins(12, 6, 12, 6)
         self._says.setStyleSheet(f"color: {TEXT_SECONDARY}; background: {PANEL_BG};")
         root.addWidget(self._says)
 
         self._view = QTableView()
         self._view.setAlternatingRowColors(True)
-        self._view.setFont(QFont(FONT_MONO, 10))
         self._view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self._view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self._view.setSelectionMode(QTableView.SelectionMode.SingleSelection)
@@ -255,14 +254,14 @@ class StatisticsWidget(QWidget):
         down.setHighlightSections(False)
         down.setMaximumWidth(_WIDEST_NAME)
         self._view.setStyleSheet(
-            f"QTableView {{ border: none; border-top: 1px solid {BORDER_SUBTLE}; background: white; "
-            f"color: {TEXT_PRIMARY}; alternate-background-color: #F9FAFB; gridline-color: #F0F1F5; }}"
+            f"QTableView {{ border: none; border-top: 1px solid {BORDER_SUBTLE}; background: {PANEL_BG}; "
+            f"color: {TEXT_PRIMARY}; alternate-background-color: {SURFACE_QUIET}; gridline-color: {BORDER_SUBTLE}; }}"
             f"QTableView::item {{ color: {TEXT_PRIMARY}; padding: 0px 4px; }}"
-            f"QHeaderView {{ background: #F5F6FA; }}"
-            f"QHeaderView::section {{ background: #F5F6FA; color: {TEXT_PRIMARY}; "
+            f"QHeaderView {{ background: {APP_BG}; }}"
+            f"QHeaderView::section {{ background: {APP_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; border: none; "
             f"border-bottom: 1px solid {BORDER_SUBTLE}; padding: 4px {_NAME_PADDING}px; }}"
-            f"QTableCornerButton::section {{ background: #F5F6FA; border: none; "
+            f"QTableCornerButton::section {{ background: {APP_BG}; border: none; "
             f"border-bottom: 1px solid {BORDER_SUBTLE}; }}"
         )
         root.addWidget(self._view, stretch=1)
@@ -301,7 +300,7 @@ class StatisticsWidget(QWidget):
 
     def _shorten(self, name: str) -> str:
         """In the middle: the outputs of one element differ only at the end. Qt would cut that off."""
-        font = QFont(self._view.verticalHeader().font())
+        font = self._view.verticalHeader().font()
         font.setWeight(QFont.Weight.DemiBold)
         return QFontMetrics(font).elidedText(
             name, Qt.TextElideMode.ElideMiddle, _WIDEST_NAME - 2 * _NAME_PADDING - 2)

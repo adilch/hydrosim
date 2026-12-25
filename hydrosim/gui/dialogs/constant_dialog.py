@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCompleter, QHBoxLayout,
     QLineEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS, NumberBox
-from hydrosim.gui.styles.theme import FONT_MONO
 from hydrosim.model import editing
 from hydrosim.model.elements.constant import Constant
 
@@ -47,7 +45,6 @@ class ConstantDialog(BaseElementDialog):
         val_col = QVBoxLayout()
         val_col.addWidget(self._field_label("Value"))
         self._value_spin = NumberBox(self.element.value, 6, -1e15, 1e15)
-        self._value_spin.setFont(QFont(FONT_MONO, 13))
         val_col.addWidget(self._value_spin)
         row.addLayout(val_col)
 

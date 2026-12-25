@@ -1,14 +1,14 @@
 """Property dialog for TimeHistoryResult elements."""
 from __future__ import annotations
 
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QCheckBox, QHBoxLayout,
     QLineEdit, QListWidget, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog, NumberBox
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import BORDER_SUBTLE, SURFACE_QUIET
 from hydrosim.model import editing
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 
@@ -53,7 +53,6 @@ class TimeHistoryDialog(BaseElementDialog):
         uc.addWidget(self._yunits_field); row2.addLayout(uc)
         gc = QVBoxLayout(); gc.addWidget(self._field_label("Grid"))
         self._grid_cb = QCheckBox("Show grid lines")
-        self._grid_cb.setFont(QFont(FONT_UI, 12))
         self._grid_cb.setChecked(self.element.show_grid)
         gc.addWidget(self._grid_cb); row2.addLayout(gc)
         lay.addLayout(row2)
@@ -68,7 +67,6 @@ class TimeHistoryDialog(BaseElementDialog):
             self.element.y_min if self.element.y_min is not None else 0.0
         )
         self._ymin_auto = QCheckBox("Auto")
-        self._ymin_auto.setFont(QFont(FONT_UI, 12))
         self._ymin_auto.setChecked(self.element.y_min is None)
         self._ymin_spin.setEnabled(self.element.y_min is not None)
         mrow.addWidget(self._ymin_spin); mrow.addWidget(self._ymin_auto)
@@ -80,7 +78,6 @@ class TimeHistoryDialog(BaseElementDialog):
             self.element.y_max if self.element.y_max is not None else 150.0
         )
         self._ymax_auto = QCheckBox("Auto")
-        self._ymax_auto.setFont(QFont(FONT_UI, 12))
         self._ymax_auto.setChecked(self.element.y_max is None)
         self._ymax_spin.setEnabled(self.element.y_max is not None)
         xrow.addWidget(self._ymax_spin); xrow.addWidget(self._ymax_auto)
@@ -96,9 +93,9 @@ class TimeHistoryDialog(BaseElementDialog):
         lay.addWidget(self._field_label("Connected Series (read-only)"))
         self._series_list = QListWidget()
         self._series_list.setMaximumHeight(90)
-        self._series_list.setFont(QFont(FONT_MONO, 11))
+        self._series_list.setFont(theme.font(15))
         self._series_list.setStyleSheet(
-            "border: 1px solid #E5E7EB; border-radius: 6px; background: #F9FAFB;"
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; background: {SURFACE_QUIET};"
         )
         # Populate with connected sources
         conns_to = self.graph.get_connections_to(self.element.id)
@@ -124,9 +121,7 @@ class TimeHistoryDialog(BaseElementDialog):
 
     @staticmethod
     def _make_spin(value: float) -> NumberBox:
-        s = NumberBox(value, 2, -1e9, 1e9)
-        s.setFont(QFont(FONT_MONO, 12))
-        return s
+        return NumberBox(value, 2, -1e9, 1e9)
 
     def _on_title_edited(self) -> None:
         self._title_is_name = False

@@ -10,13 +10,14 @@ from collections.abc import Iterator
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRect, QRegularExpression, Qt
 from PyQt6.QtGui import (
-    QColor, QFont, QFontMetrics, QInputMethodEvent, QPainter, QPalette, QTextCharFormat, QTextFormat,
+    QColor, QFontInfo, QFontMetrics, QInputMethodEvent, QPainter, QPalette, QTextCharFormat, QTextFormat,
     QTextLayout, QTextLine,
 )
 from PyQt6.QtWidgets import QCompleter, QLineEdit, QStyleOptionViewItem, QWidget
 
 from hydrosim.engine.parser import MOST_CHARACTERS, SAFE_FUNCTIONS
-from hydrosim.gui.styles.theme import FONT_FORMULA, SYNTAX_ELEM, SYNTAX_FN, SYNTAX_NUM, SYNTAX_OP
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import SYNTAX_ELEM, SYNTAX_FN, SYNTAX_NUM, SYNTAX_OP
 from hydrosim.model.base import ElementBase
 from hydrosim.model.graph import ModelGraph
 
@@ -88,7 +89,7 @@ class FormulaLine(QLineEdit):
 
     def __init__(self, words: FormulaWords, text: str = "", parent: QWidget | None = None):
         super().__init__(parent)
-        self.setProperty("formula", True)       # its font is in the style sheet
+        self.setFont(theme.font(13, mono=True))
         self._words = words
         self._offer = QCompleter(words.references, self)
         self._offer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -160,8 +161,7 @@ def paint_formula(
     painter: QPainter, cell: QStyleOptionViewItem, room: QRect, words: FormulaWords
 ) -> None:
     """Draw the text of a cell in its colours, on one line. Dots stand for what has no room."""
-    font = QFont(cell.font)
-    font.setFamilies(FONT_FORMULA)
+    font = theme.font(QFontInfo(cell.font).pixelSize(), mono=True)
 
     def laid_out(text: str) -> tuple[QTextLayout, QTextLine]:
         layout, parts = QTextLayout(text, font), []

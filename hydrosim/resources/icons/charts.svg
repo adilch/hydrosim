@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Axes with a curve -->
+  <path d="M5.4 14.4V11l3.2-3.6 3 2.6 5-5.6v10z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.8 2.8v14.4h14.4"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5.6 11.2l3.2-3.6 3 2.6 5-5.6"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

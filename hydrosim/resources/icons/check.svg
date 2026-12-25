@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A list that is ticked off -->
+  <path d="M2.4 5l1.6 1.6 3-3.2M2.4 13.4L4 15l3-3.2M10.4 5.2h7.2M10.4 13.6h7.2"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
