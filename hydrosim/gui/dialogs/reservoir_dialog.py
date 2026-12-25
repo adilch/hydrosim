@@ -293,7 +293,7 @@ class ReservoirDialog(BaseElementDialog):
         self._run_validation()
 
     def _import_csv(self) -> None:
-        import_csv(self, "Import Bathymetry CSV", 3, 2, self._show_rows)
+        import_csv(self, "Import Bathymetry CSV", ["Elevation (m)", "Volume", "Area (m²)"], 2, self._show_rows)
 
     def _show_rows(self, rows: list[list[float]]) -> None:
         """Put rows of [elevation, volume, area?] into the table in place of its own."""

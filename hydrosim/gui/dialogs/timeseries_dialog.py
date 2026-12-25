@@ -18,6 +18,8 @@ from hydrosim.model.elements.timeseries import TimeSeries
 
 
 class TimeSeriesDialog(BaseElementDialog):
+    _HEADINGS = ["Time (days)", "Value"]
+
     def __init__(self, element: TimeSeries, graph, parent=None):
         self._name_field  = None
         self._name_err    = None
@@ -69,7 +71,7 @@ class TimeSeriesDialog(BaseElementDialog):
         # Data table
         lay.addWidget(self._field_label("Data  (Time [days] / Value)"))
         self._table = QTableWidget(0, 2)
-        self._table.setHorizontalHeaderLabels(["Time (days)", "Value"])
+        self._table.setHorizontalHeaderLabels(self._HEADINGS)
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self._table.setFont(QFont(FONT_MONO, 11))
         self._table.setAlternatingRowColors(True)
@@ -128,7 +130,7 @@ class TimeSeriesDialog(BaseElementDialog):
         self._run_validation()
 
     def _import_csv(self) -> None:
-        import_csv(self, "Import CSV", 2, 2, self._show_rows)
+        import_csv(self, "Import CSV", self._HEADINGS, 2, self._show_rows)
 
     def _show_rows(self, rows: list[list[float]]) -> None:
         """Put rows of [time, value] into the table in place of its own, by time."""

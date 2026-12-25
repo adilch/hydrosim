@@ -373,7 +373,7 @@ def import_text(tmp_path, boxes):
     """Import a CSV file with this text in a dialog, and return the boxes after it."""
     def run(dialog, text, *replies):
         path = tmp_path / "data.csv"
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
         boxes.shown.clear()
         boxes.replies = [path, *replies]
         dialog._import_csv()
@@ -434,6 +434,8 @@ def test_import_curve(dialog_of, import_text, header):
      "2 rows were left out, because a number in them is missing or cannot be read."),
     (series_dialog, 'Time,Value\n0,1\n1,"12,5"\n', 1,
      "1 row was left out, because a number in it is missing or cannot be read."),
+    (series_dialog, "Time,Value\n0,1\nNA,NA\n2,NA\n", 1,
+     "2 rows were left out, because a number in them is missing or cannot be read."),
     (series_dialog, "0,x\n1,2\n", 1,   # has a number, so it is no header
      "1 row was left out, because a number in it is missing or cannot be read."),
     (lake_dialog, "Elevation,Volume,Area\n0,0,1\n1,?,2\n2,9,?\n3,12,4\n", 2,
@@ -447,16 +449,52 @@ def test_import_tells_what_was_left_out(dialog_of, import_text, make, text, rows
     assert dialog._errors == []
 
 
+NEEDED = {
+    series_dialog: "the columns Time (days) and Value",
+    lake_dialog: "the columns Elevation (m), Volume and Area (m²) (optional)"}
+NO_NUMBERS = "No row of the file has the numbers that are needed."
+SEMICOLONS = "The file has semicolons between its columns."
+EXCEL = "This is an Excel file. Save its sheet as a CSV file first."
+
+
+def dates(one):
+    return (f"The file has dates, such as {one}, where a number is needed. "
+            "Write a time as the number of days since the start date.")
+
+
 @pytest.mark.parametrize("make", [series_dialog, lake_dialog])
-@pytest.mark.parametrize("text, message", [
-    ("a;b\n1;2\n", "Expected at least 2 columns, got 1."),
-    ("Time,Value\nx,y\n", "No row of the file has the numbers that are needed."),
+@pytest.mark.parametrize("content, wrong", [
+    ("a;b\n1;2\n", SEMICOLONS),
+    ("Time;Value\n0;1,5\n1;2,5\n", SEMICOLONS), ("0;1,5\n1;2\n", SEMICOLONS),
+    ("Time,Value\n2020-01-01,5\n2020-01-02,6\n", dates("2020-01-01")),
+    ("1/2/2020 06:00,5\n1/3/2020 06:00,6\n", dates("1/2/2020 06:00")), ("01.02.2020,5\n", dates("01.02.2020")),
+    (b"PK\x03\x04\x14\x00\x06\x00\xff\xfe", EXCEL), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00", EXCEL),
+    ("Time,Value\nx,y\n", NO_NUMBERS), ("Rain gauge\nTime,Value\n0,1\n", NO_NUMBERS), ("", NO_NUMBERS),
+    ("0\n1\n", NO_NUMBERS), ("0\t1\n1\t2\n", NO_NUMBERS), ("NA,NA\nNA,NA\n", NO_NUMBERS),
+    ("0,1\n".encode("utf-16"), NO_NUMBERS), (bytes(range(256)), NO_NUMBERS),
 ])
-def test_import_without_numbers_changes_nothing(dialog_of, import_text, make, text, message):
+def test_import_of_a_file_that_cannot_be_read(dialog_of, import_text, make, content, wrong):
+    """It says what is wrong, where that is known, and what the file has to look like. Nothing is changed."""
     dialog = make(dialog_of)
     before = table(dialog)
-    assert import_text(dialog, text, QMessageBox.StandardButton.Ok) == [("Import Error", message)]
+    assert import_text(dialog, content, QMessageBox.StandardButton.Ok) == [("Import Error", (
+        f"{wrong}\n\nA CSV file for this table has {NEEDED[make]}, in this order, with commas between them. "
+        "Decimals have a point, and there is at most one line of headings above the numbers."))]
     assert table(dialog) == before
+
+
+def test_import_of_a_file_that_is_not_there(dialog_of, boxes, tmp_path):
+    dialog = series_dialog(dialog_of)
+    boxes.replies = [tmp_path / "gone.csv", QMessageBox.StandardButton.Ok]
+    dialog._import_csv()
+    assert boxes.shown[-1] == ("Import Error", "The file could not be opened: No such file or directory")
+
+
+def test_import_of_a_file_that_is_not_in_unicode(dialog_of, import_text):
+    """As Excel saves a CSV file: only the heading has letters that are no ASCII."""
+    dialog = lake_dialog(dialog_of)
+    assert import_text(dialog, "Elevation,Volume,Area (m²)\n0,0,1\n5,9,2\n".encode("cp1252")) == []
+    assert table(dialog) == [["0", "0", "1"], ["5", "9", "2"]]
 
 
 # ── Names and formulas ────────────────────────────────────────────────────────

@@ -162,6 +162,20 @@ In GoldSim: Time Series.
 
 **What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
+**A CSV file.** *Import CSV…* takes the rows from a file, in place of those in the table. The file has the columns of the table in the same order, here the time and the value:
+
+```
+Time (days),Value
+0,4
+2,10.5
+```
+
+- A comma stands between two columns, and decimals have a point.
+- One line of headings can stand above the numbers. More than one, or a title, cannot.
+- A time is a number of days, with 0 for the start date. Dates are not read.
+- A row in which a number is missing or cannot be read is left out, and HydroSim says how many there were.
+- An Excel file has to be saved as a CSV file first. If Excel then writes semicolons and decimal commas, replace them, first the commas with points and then the semicolons with commas.
+
 **Example.** *Step*, for daily totals.
 
 | Setting | Value |
@@ -219,7 +233,7 @@ In GoldSim: Lookup Table. There it can have two or three inputs. Here it has one
 - *The month (1 to 12)* or *The day of the year (1 to 366)*: at the date on which the step begins.
 - *Days since the start*: at the time of the step. Day 0 is the start date, or time 0.
 
-Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. With a straight line you also choose what is *Outside the points*: *Hold the end value* or *Continue the line*. With the previous value, the end values hold.
+Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. With a straight line you also choose what is *Outside the points*: *Hold the end value* or *Continue the line*. With the previous value, the end values hold. *Import* takes the points from a CSV file, as at [Time Series](#time-series).
 
 **What to know.** With *Days since the start* and *Previous value*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates).
 
@@ -350,7 +364,7 @@ In GoldSim: Stochastic. For a Decision or a Random Choice, link it to a [Selecto
 | Gumbel | Mean, Standard deviation | the largest flood of a year |
 | Pearson III | Mean, Standard deviation, Skew | floods, see [log-Pearson III](#floods-by-log-pearson-iii) |
 | Yes or no | Chance of yes | a failure: 1 for yes, 0 for no |
-| Table of values | Values, each with a Weight | a few measured values |
+| Table of values | Values, each with a Weight. *Import* takes them from a CSV file, as at [Time Series](#time-series) | a few measured values |
 
 The mean and the standard deviation are those of the value itself, also for Log-normal, not those of its logarithm.
 
@@ -490,7 +504,7 @@ In GoldSim: Reservoir, with Lookup Tables for the level and the area.
 | out | `level` | m | the water level. It is there if the table has two rows or more |
 | out | `area` | m2 | the surface area. It is there if two rows or more have an area |
 
-**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial*, *Minimum* and *Maximum*. With *Unbounded* there is no maximum. The level is read from the table of elevations and volumes, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table.
+**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial*, *Minimum* and *Maximum*. With *Unbounded* there is no maximum. The level is read from the table of elevations and volumes, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table. *Import CSV* takes it from a file, as at [Time Series](#time-series): the elevation, the volume and, if you have it, the area.
 
 **What to know.** *Volume units* and *Flow units* are chosen from lists, but they are labels as well. HydroSim adds flow × days to the volume, whatever you choose. Only pairs such as m3 with m3/day or ML with ML/day are right. With m3/s, ML/s or cfs the volume is wrong.
 
@@ -810,7 +824,7 @@ In GoldSim: Material Delay and Convolution.
 | Delay | Travel time (days) | all arrives after this time, and a wave keeps its shape |
 | Reservoirs in series | Travel time (days), Number of reservoirs | the water runs through so many equal stores. More of them flatten a wave less |
 | Muskingum | Travel time (days), Weight X | the usual method for a flood wave in a river. The travel time is K |
-| Unit hydrograph | Shares | the parts as you measured them, one row for each step. They are scaled to add up to 1 |
+| Unit hydrograph | Shares | the parts as you measured them, one row for each step. They are scaled to add up to 1. *Import* takes them from a CSV file, as at [Time Series](#time-series) |
 
 The travel time is the mean time that the water takes. *Starting flow* is a flow that has always run before the start, so that the reach is not empty.
 

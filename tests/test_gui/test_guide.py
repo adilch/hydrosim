@@ -18,6 +18,7 @@ from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.statistics import summarise
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
+from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.examples import EXAMPLES
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
@@ -471,6 +472,11 @@ def test_the_line_in_the_log_about_a_supply_below_0():
         editing.add(graph, element)
     editing.link(graph, river.id, "value", weir.id, "supply")
     assert SimulationRunner(graph, run_settings(365)).run().warnings == [line]
+
+
+def test_the_csv_file_of_the_guide_can_be_read():
+    text = only(re.findall(r"^```\n(.+?)^```", section("Time Series"), re.M | re.S), "Time Series, a CSV file")
+    assert _read_csv(text.encode(), 2, 2) == ([[0, 4], [2, 10.5]], 0)
 
 
 def test_the_pump_and_the_tank_follow_each_other_as_the_guide_says():

@@ -101,6 +101,6 @@ def test_file_with_a_gap_and_a_number_too_high():
         link["to_port_name"] = port
     repairs = []
     opened, _, _ = ModelSerialiser.from_dict(data, repairs)
-    assert repairs == ["C2.value → Total.in_21"]
+    assert repairs == ["The link C2.value → Total.in_21 is left out, since one of its ends does not exist."]
     assert sources(opened, total) == {"in_1": "C3", "in_2": "C1"}
     assert list(opened.get_element(total.id).input_ports) == ["in_1", "in_2", "in_3"]

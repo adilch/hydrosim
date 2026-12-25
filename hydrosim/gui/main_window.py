@@ -918,13 +918,19 @@ class MainWindow(QMainWindow):
         """Returns False if the model was not saved: cancelled or failed."""
         if self._model_path is None:
             return self._on_save_as()
+        if examples.is_among_the_examples(self._model_path):    # by an earlier version
+            self._refuse_the_examples()
+            return self._on_save_as()
         return self._save_to(self._model_path)
 
     def _on_save_as(self) -> bool:
         """Returns False if the model was not saved: cancelled or failed."""
+        proposed = self._model_path
+        if proposed is None or examples.is_among_the_examples(proposed):
+            proposed = f"{self._get_model_name()}.hydrosim"
         chosen, _ = QFileDialog.getSaveFileName(
             self, "Save Model As",
-            str(self._model_path or f"{self._get_model_name()}.hydrosim"),
+            str(proposed),
             "HydroSim files (*.hydrosim);;All files (*)"
         )
         if not chosen:
@@ -935,9 +941,8 @@ class MainWindow(QMainWindow):
                 "HydroSim keeps its automatic backups in this folder and deletes them "
                 "when they are no longer needed. Choose another folder."))
             return False
-        if path.resolve().parent == examples.FOLDER:
-            self._error("Cannot Save Here", (
-                "This folder belongs to HydroSim and holds its examples. Choose another folder."))
+        if examples.is_among_the_examples(path):
+            self._refuse_the_examples()
             return False
         if not chosen.endswith(".hydrosim"):
             path = Path(chosen + ".hydrosim")
@@ -945,6 +950,10 @@ class MainWindow(QMainWindow):
             if path.exists() and not self._confirm_replace(path):
                 return False
         return self._save_to(path)
+
+    def _refuse_the_examples(self) -> None:
+        self._error("Cannot Save Here", (
+            "This folder belongs to HydroSim and holds its examples. Choose another folder."))
 
     def _confirm_replace(self, path: Path) -> bool:
         reply = QMessageBox.question(
@@ -1014,11 +1023,8 @@ class MainWindow(QMainWindow):
         self._show_file_state("Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
         if repairs:
-            self._warn("Some links were left out", "\n".join((
-                "These links pointed at inputs or outputs that no longer exist:",
-                *repairs,
-                "The file is unchanged until you save.",
-            )))
+            self._warn("Check This Model", "\n".join((
+                *repairs, "The file is unchanged until you save.")))
 
     # ── Simulation ────────────────────────────────────────────────────────────
 
@@ -1171,7 +1177,7 @@ class MainWindow(QMainWindow):
 
     def _add_recent_file(self, path: Path) -> None:
         prefs = self._load_prefs()
-        recent = prefs.get("recent_files", [])
+        recent = self._recent_files(prefs)
         s = str(path)
         if s in recent:
             recent.remove(s)
@@ -1180,10 +1186,15 @@ class MainWindow(QMainWindow):
         self._save_prefs(prefs)
         self._rebuild_recent_menu()
 
+    @staticmethod
+    def _recent_files(prefs: dict) -> list[str]:
+        """Only what can be one: somebody may have changed the file."""
+        recent = prefs.get("recent_files")
+        return [path for path in recent if isinstance(path, str)] if isinstance(recent, list) else []
+
     def _rebuild_recent_menu(self) -> None:
         self._recent_menu.clear()
-        prefs  = self._load_prefs()
-        recent = prefs.get("recent_files", [])
+        recent = self._recent_files(self._load_prefs())
         for p in recent:
             act = QAction(Path(p).name, self)
             act.setData(p)
@@ -1201,14 +1212,13 @@ class MainWindow(QMainWindow):
         return Path.home() / ".hydrosim" / "preferences.json"
 
     def _load_prefs(self) -> dict:
+        """What is stored, or {} if that is damaged."""
         import json
-        p = self._prefs_path()
-        if p.exists():
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-        return {}
+        try:
+            prefs = json.loads(self._prefs_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return prefs if isinstance(prefs, dict) else {}
 
     def _save_prefs(self, prefs: dict) -> None:
         import json

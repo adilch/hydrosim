@@ -573,8 +573,8 @@ class _TableEditor(QWidget):
         self._store(self._rows)
 
     def _import_csv(self) -> None:
-        count = len(self._field.columns)
-        import_csv(self, f"Import {self._field.label} CSV", count, count, self._replace_rows)
+        headings = [column.label for column in self._field.columns]
+        import_csv(self, f"Import {self._field.label} CSV", headings, len(headings), self._replace_rows)
 
     def _replace_rows(self, rows: list[list[float]]) -> None:
         self._rows     = rows

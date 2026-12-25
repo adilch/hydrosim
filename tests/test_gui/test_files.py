@@ -14,6 +14,7 @@ from hydrosim import __main__ as app
 from hydrosim.gui import examples
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.model.elements import Constant
+from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
     _close_without_question, element, in_dialog, open_example, press,
@@ -266,9 +267,8 @@ def test_damaged_file_opens(window, home, boxes):
 
     boxes.replies = [OK]
     choose_recent(window, path)
-    assert boxes.shown == [("Some links were left out", (
-        "These links pointed at inputs or outputs that no longer exist:\n"
-        "RunoffCoeff.value → RunoffRate.Gone\n"
+    assert boxes.shown == [("Check This Model", (
+        "The link RunoffCoeff.value → RunoffRate.Gone is left out, since one of its ends does not exist.\n"
         "The file is unchanged until you save."))]
     assert (window._graph.element_count, len(window._graph.connections)) == (11, 13)
     assert window.windowTitle() == f"HydroSim — {HAWKESBURY}*"
@@ -283,6 +283,19 @@ def test_damaged_file_opens(window, home, boxes):
     window._load_file(path)
     assert len(window._graph.connections) == 13
     assert not window._modified and boxes.shown == []
+
+
+def test_a_file_with_a_date_that_cannot_be_read(window, home, boxes):
+    path = open_example(window, HAWKESBURY)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["simulation_settings"].update(time_mode="calendar", start_date="1 July 2020")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    boxes.replies = [OK]
+    choose_recent(window, path)
+    assert boxes.shown == [("Check This Model", (
+        'The start date "1 July 2020" cannot be read. The run takes 1 January of a year with 365 days instead. '
+        "Set the date in Simulation > Simulation Settings.\nThe file is unchanged until you save."))]
+    assert window._modified and len(window._graph.connections) == 14
 
 
 @pytest.mark.parametrize("debug_mode", [False, True])
@@ -599,6 +612,22 @@ def example_files(monkeypatch, tmp_path):
     assert {path: path.read_bytes() for path in examples.FOLDER.iterdir()} == before
 
 
+@pytest.mark.parametrize("content", [
+    "[1]", "null", "5", "", "{", '{"recent_files": 5}', '{"recent_files": "abc"}', '{"recent_files": null}',
+    '{"recent_files": {"a": 1}}', '{"recent_files": [5, null, "old.hydrosim", ["x"]]}'])
+def test_damaged_preferences(next_start, home, example_files, content):
+    """The program starts, and has what can still be read."""
+    preferences = home / ".hydrosim" / "preferences.json"
+    preferences.parent.mkdir(exist_ok=True)
+    preferences.write_text(content, encoding="utf-8")
+    window = next_start()
+    readable = ["old.hydrosim"] if "old" in content else []
+    entries = [action.text() for action in window._recent_menu.actions()]
+    assert entries == (readable or ["(empty)"])
+    window._add_recent_file(home / "new.hydrosim")
+    assert recent_files(window) == [str(home / "new.hydrosim"), *readable]
+
+
 def test_the_menu_lists_every_example(window, example_files):
     names_in_menu = [entry.text() for entry in window._example_menu.actions()]
     assert names_in_menu == [SIMPLE, "Water supply system"]
@@ -694,8 +723,52 @@ def test_an_example_that_is_opened_as_a_file(window, home, boxes, example_files,
     assert window._on_save() is False and boxes.shown[-1][0] == "Save Model As"
 
 
-@pytest.mark.parametrize("spell", [Path, spelled_differently])
-@pytest.mark.parametrize("name", ["simple_water_balance.hydrosim", "simple_water_balance", "mine"])
+def as_device(path):
+    return Path(f"\\\\?\\{path}")
+
+
+def on_the_network(path):
+    """By the share that Windows has for each drive, which may be switched off."""
+    drive = Path(f"\\\\localhost\\{path.drive[0]}$\\")
+    if not drive.exists():
+        pytest.skip("this computer does not share its drives")
+    return drive / path.relative_to(path.anchor)
+
+
+SPELLINGS = [Path, spelled_differently, *([as_device, on_the_network] if os.name == "nt" else [])]
+
+
+@pytest.mark.parametrize("spell", SPELLINGS)
+def test_which_paths_lie_among_the_examples(example_files, home, spell):
+    folder = examples.FOLDER
+    (folder / "kept" / "below").mkdir(parents=True)
+    try:
+        for name in ("mine.hydrosim", "kept/mine.hydrosim", "kept/below/mine.hydrosim", "new/folder/mine.hydrosim"):
+            assert examples.is_among_the_examples(spell(folder / name)), name
+        for path in (home / "mine.hydrosim", folder.parent / "mine.hydrosim", folder.with_name("examples 2") / "mine.hydrosim"):
+            assert not examples.is_among_the_examples(spell(path)), path
+        assert not examples.is_among_the_examples(folder / "kept" / ".." / ".." / "mine.hydrosim")
+    finally:
+        shutil.rmtree(folder / "kept")
+
+
+@pytest.mark.parametrize("spell", SPELLINGS)
+def test_save_does_not_change_a_model_among_the_examples(window, home, boxes, example_files, spell):
+    """An earlier version let the user save there."""
+    path = spell(examples.FOLDER / "old.hydrosim")
+    window._start_model(ModelGraph(), window._default_settings(), saved=True, path=path)
+    add(window, "Rain")
+    boxes.replies = [OK, home / "mine.hydrosim"]
+    window._act_save.trigger()
+    assert boxes.shown == [
+        ("Cannot Save Here", "This folder belongs to HydroSim and holds its examples. Choose another folder."),
+        ("Save Model As", "old.hydrosim")]
+    assert window._model_path == home / "mine.hydrosim" and elements_in(home / "mine.hydrosim") == {"Rain"}
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("spell", SPELLINGS)
+@pytest.mark.parametrize("name", ["simple_water_balance.hydrosim", "simple_water_balance", "mine", "new/mine"])
 def test_a_model_is_not_saved_among_the_examples(window, boxes, example_files, spell, name):
     """It would change one, or be lost with the next version of HydroSim."""
     choose_example(window, SIMPLE)
@@ -719,7 +792,8 @@ def test_an_example_that_cannot_be_opened(window, home, boxes, monkeypatch, prob
     if problem == "missing":
         assert (title, text) == ("File Not Found", f"Could not find:\n{path}")
     else:
-        assert title == "Could Not Open" and "file may be corrupted" in text
+        assert title == "Could Not Open" and text == (
+            "This is not a HydroSim model, or the file is damaged: line 1, column 2 cannot be read.")
     assert names(window) == {"Rain"} and window._modified
 
 

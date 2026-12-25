@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import pytest
 from pathlib import Path
 from datetime import date
@@ -10,6 +11,7 @@ from hydrosim.model.graph      import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.base import (
     Connection,
+    RunInfo,
     SimulationSettings,
     ModelFileError,
     VersionMismatchError,
@@ -23,6 +25,9 @@ from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model import snapshot
 from hydrosim.model.elements import ELEMENT_TYPES, Sum
 from tests.test_model.test_examples import OLD_EXAMPLES
+
+
+NO_MODEL = "This is not a HydroSim model, or the file is damaged"
 
 
 def _conn(a, ap, b, bp):
@@ -289,8 +294,123 @@ def test_load_file_not_found():
 def test_load_bad_json(tmp_path):
     path = tmp_path / "bad.hydrosim"
     path.write_text("not valid json {{{", encoding="utf-8")
-    with pytest.raises(ModelFileError, match="corrupted"):
+    with pytest.raises(ModelFileError) as error:
         ModelSerialiser.load(path)
+    assert str(error.value) == f"{NO_MODEL}: line 1, column 1 cannot be read."
+
+
+@pytest.mark.parametrize("content", [
+    b"PK\x03\x04\xff\xfe", b"[" * 100_000, b"1" * 5_000, "[1]".encode("utf-16"),
+    b"[]", b"5", b"null", b'"text"'], ids=["zip", "deep", "long number", "utf-16", "list", "number", "null", "text"])
+def test_load_something_else(tmp_path, content):
+    path = tmp_path / "other.hydrosim"
+    path.write_bytes(content)
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.load(path)
+    assert str(error.value) == f"{NO_MODEL}."
+
+
+def test_load_with_a_byte_order_mark(tmp_path):
+    """As the Editor of Windows can save it."""
+    path = tmp_path / "model.hydrosim"
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    path.write_text(json.dumps(data), encoding="utf-8-sig")
+    graph, settings, _ = ModelSerialiser.load(path)
+    assert ModelSerialiser.to_dict(graph, settings)["elements"] == data["elements"]
+
+
+@pytest.mark.parametrize("change, reason", [
+    (lambda d: d.update(file_format_version="abc"), '"file_format_version" must be a whole number, not "abc"'),
+    (lambda d: d.update(file_format_version=None), '"file_format_version" must be a whole number, not null'),
+    (lambda d: d.update(file_format_version=1), '"file_format_version" must be text, not 1'),
+    (lambda d: d.pop("file_format_version"), '"file_format_version" is missing'),
+    (lambda d: d.pop("simulation_settings"), '"simulation_settings" is missing'),
+    (lambda d: d.update(simulation_settings=[1]), '"simulation_settings" has the wrong form'),
+    (lambda d: d.update(metadata=[1]), '"metadata" has the wrong form'),
+    (lambda d: d.update(elements={}), '"elements" must be a list'),
+    (lambda d: d["elements"].insert(1, 5), 'number 2 of "elements" has the wrong form'),
+    (lambda d: d["connections"][2].pop("to_port_name"), '"to_port_name" in number 3 of "connections" is missing'),
+    (lambda d: d["connections"][0].update(id=5), '"id" in number 1 of "connections" must be text, not 5'),
+    *((lambda d, key=key, value=value: d["simulation_settings"].update({key: value}),
+       f'"{key}" in "simulation_settings" {reason}') for key, value, reason in (
+        ("dt", "abc", 'must be a number, not "abc"'), ("dt", None, "must be a number, not null"),
+        ("dt", 0, "must be above 0, not 0"), ("end_time", math.inf, "must be a number, not Infinity"),
+        ("time_mode", "years", 'must be "elapsed" or "calendar", not "years"'), ("runs", 0, "must be 1 or more, not 0"),
+        ("runs", 1001, "must be 1000 or less, not 1001"), ("runs", 2.5, "must be a whole number, not 2.5"),
+        ("runs", "many", 'must be a whole number, not "many"'), ("seed", math.nan, "must be a whole number, not NaN"))),
+])
+def test_load_a_damaged_file(change, reason):
+    """The place as it stands in the file, and what is wrong there."""
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    change(data)
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.from_dict(data)
+    assert str(error.value) == f"{NO_MODEL}: {reason}."
+
+
+def _damaged(data):
+    """The data with one part after the other left out, or replaced with something else."""
+    def places(node, path=()):
+        for key, value in list(node.items() if isinstance(node, dict) else enumerate(node)):
+            yield *path, key
+            if isinstance(value, (dict, list)):
+                yield from places(value, (*path, key))
+
+    for *path, key in places(data):
+        for wrong in ("left out", None, 5, "abc", [], {}, [5], {"a": 1}, True):
+            damaged = json.loads(json.dumps(data))
+            node = damaged
+            for step in path:
+                node = node[step]
+            if wrong == "left out":
+                del node[key]
+            else:
+                node[key] = wrong
+            yield damaged
+
+
+@pytest.mark.parametrize("type_name", ELEMENT_TYPES)
+def test_nothing_that_a_programmer_would_say_about_a_damaged_file(type_name):
+    graph = ModelGraph()
+    graph.add_element(ELEMENT_TYPES[type_name](name="X"))
+    refused = 0
+    for data in _damaged(ModelSerialiser.to_dict(graph, _default_settings())):
+        try:
+            ModelSerialiser.from_dict(data, [])
+        except (ModelFileError, VersionMismatchError) as error:
+            refused += 1
+            assert not re.search(
+                r"object|Schema|pydantic|None\b|Error|subscript|iterable|indices|Known|\[type|Type\b|'parameters'|literal",
+                str(error)), str(error)
+    assert refused > 50
+
+
+@pytest.mark.parametrize("stored, start", [
+    ("2020-07-01T00:00:00", date(2020, 7, 1)), ("2020-07-01T23:30:00+02:00", date(2020, 7, 1)),
+    ("2020-07-01 06:00", date(2020, 7, 1)), ("2020-07-01", date(2020, 7, 1))])
+def test_a_start_date_with_a_time(stored, start):
+    repairs, data = [], ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    data["simulation_settings"].update(time_mode="calendar", start_date=stored)
+    assert ModelSerialiser.from_dict(data, repairs)[1].start_date == start and repairs == []
+
+
+@pytest.mark.parametrize("stored, mode, begins", [
+    ("01/07/2020", "calendar", 'The start date "01/07/2020" cannot be read.'),
+    ("2020-13-01", "elapsed", 'The start date "2020-13-01" cannot be read.'),
+    (20200701, "calendar", "The start date 20200701 cannot be read."),
+    (None, "calendar", "The model runs with calendar dates, but its start date is missing."),
+    ("", "calendar", "The model runs with calendar dates, but its start date is missing."),
+    (None, "elapsed", ""), ("", "elapsed", "")])
+def test_a_start_date_that_cannot_be_read(stored, mode, begins):
+    """The run takes January, and a table that is read with the month gives another value."""
+    repairs, data = [], ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    data["simulation_settings"].update(time_mode=mode, start_date=stored)
+    graph, settings, _ = ModelSerialiser.from_dict(data, repairs)
+    assert repairs == ([begins + (
+        " The run takes 1 January of a year with 365 days instead. "
+        "Set the date in Simulation > Simulation Settings.")] if begins else [])
+    assert settings.start_date is None and RunInfo(settings, {}, 1).date_at(0) == date(2001, 1, 1)
+    snapshot.restore(snapshot.take(graph, settings))        # without a word
 
 
 def test_load_unknown_element_type(tmp_path):
@@ -303,8 +423,11 @@ def test_load_unknown_element_type(tmp_path):
     path = tmp_path / "bad_type.hydrosim"
     with open(path, "w") as f:
         json.dump(d, f)
-    with pytest.raises(ModelFileError, match="Unknown element type"):
+    with pytest.raises(ModelFileError) as error:
         ModelSerialiser.load(path)
+    assert str(error.value) == (
+        "The element 'C' has the type 'StochasticBlackBox', which this version of HydroSim does not know. "
+        "The file may come from a newer version.")
 
 
 def test_load_future_version_raises(tmp_path):
@@ -383,7 +506,7 @@ def test_runs_and_seed_that_are_wrong(numbers):
     """Like every other setting of a run that cannot be used."""
     data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
     data["simulation_settings"].update(numbers)
-    with pytest.raises(ModelFileError, match="Invalid model file"):
+    with pytest.raises(ModelFileError, match=NO_MODEL):
         ModelSerialiser.from_dict(data)
 
 
@@ -460,8 +583,47 @@ def test_load_wrong_value(name, field, value, reason):
     data = _with(name, lambda element: _put(element, field, value))
     with pytest.raises(ModelFileError) as error:
         ModelSerialiser.from_dict(data)
-    shown = value if field == "name" else name
-    assert str(error.value) == f"Could not load element '{shown}': {reason}"
+    shown = "number 1" if field == "name" else f"'{name}'"
+    assert str(error.value) == f"Could not load element {shown}: {reason}"
+
+
+@pytest.mark.parametrize("name, field, value, reason", [
+    ("RunoffCoeff", "type", None, "its type must be text, not null"),
+    ("RunoffCoeff", "type", [1], "its type must be text, not [1]"),
+    ("RunoffCoeff", "position", None, "its position must be two numbers, not null"),
+    ("RunoffCoeff", "parameters", None, "its parameters cannot be read"),
+    ("Daily_Rainfall", "interpolation", "cubic", "its parameters cannot be read"),
+])
+def test_load_something_else_than_an_element(name, field, value, reason):
+    data = _with(name, lambda element: _put(element, field, value))
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.from_dict(data)
+    assert str(error.value) == f"Could not load element '{name}': {reason}"
+
+
+def test_load_an_element_with_something_missing():
+    def message(change):
+        with pytest.raises(ModelFileError) as error:
+            ModelSerialiser.from_dict(_with("RunoffCoeff", change))
+        return str(error.value)
+
+    assert message(lambda e: e.pop("name")) == 'Could not load element number 1: "name" is missing'
+    assert message(lambda e: e["parameters"].pop("value")) == "Could not load element 'RunoffCoeff': \"value\" is missing"
+
+
+def test_load_two_elements_or_links_that_are_the_same():
+    data = ModelSerialiser.to_dict(_full_graph()[0], _default_settings())
+    first, second = data["elements"][:2]
+    second["id"], before = first["id"], second["id"]
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.from_dict(data)
+    assert str(error.value) == f"Could not load element '{second['name']}': another element has the same id"
+    second["id"] = before
+    data["connections"].append({**data["connections"][0], "id": "twice"})
+    with pytest.raises(ModelFileError) as error:
+        ModelSerialiser.from_dict(data, [])
+    assert str(error.value) == ("The link Daily_Rainfall.value → RunoffRate.Daily_Rainfall could not be made: "
+                                "Input port 'Daily_Rainfall' on 'RunoffRate' is already connected")
 
 
 def test_a_rounded_time_step_of_a_file_is_saved_exactly():
@@ -649,8 +811,8 @@ def test_load_reports_repairs_and_the_result_reopens(tmp_path):
     repairs = []
     graph, settings, _ = ModelSerialiser.load(path, repairs)
     assert repairs == [
-        "RunoffCoeff.value → (missing element).RunoffCoeff",
-        "SoilMoisture.storage → Storage_Plot.series_9",
+        "The link RunoffCoeff.value → (missing element).RunoffCoeff is left out, since one of its ends does not exist.",
+        "The link SoilMoisture.storage → Storage_Plot.series_9 is left out, since one of its ends does not exist.",
     ]
     assert list(graph.get_element(th.id).input_ports) == ["series_1"]
     again, _, _ = ModelSerialiser.from_dict(ModelSerialiser.to_dict(graph, settings))
