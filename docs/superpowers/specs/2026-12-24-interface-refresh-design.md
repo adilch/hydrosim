@@ -232,6 +232,19 @@ Small points that were left for the stages below. None gives a wrong result or l
 - **Other files:** `docs/screenshot.png` shows the window of stage 2. The script that downloaded the fonts Inter and Fira Code is gone, because nothing used them.
 - **Reasons of failed formulas:** a harmless power inside `abs()` can be named in place of the one that failed, and an exponent just beside 3 is shown as 3.
 
+## Found while stage 2 was built
+
+For the plans of the next stages. None gives a wrong result or loses work.
+
+- **Stage 3, canvas:** `card_size()` is meant to be the one source for the size of a card, but `element_item.py` uses `CARD_WIDTH` itself in over a dozen places. The signals `element_added` and `element_removed` of the scene are connected to nothing. "Phase 8" stands in the comments of two files.
+- **Stage 3, marks on the cards:** the lines of the last run only name their element. A click on one should show it, as with the problems of the model. For that the run has to tell the element with each line.
+- **Stage 4, details panel:** after a run, a double-click on a Time History opens the results, and its settings can only be opened after *Clear results*. The panel has to end that. Decide who gets Escape, which is Stop for the whole window and closes the list of problems, and where the list stands beside the panel. The state of the run and the problems are kept in several fields of `MainWindow`; one small class for them belongs before the panel.
+- **Rows of buttons:** a button in "More" comes back only when the window is resized, and Enter works on the tabs but not on the buttons below them.
+- **Results window:** the legend of a chart can lie over a line in its first place, "Best (auto)".
+- **After a failed run**, which is rare: "Saved" can stand beside the reason of the failure, and after an edit and an undo "Finished" beside a red "1 problem", if the same model ran before and then failed.
+- **Tests:** "FigureCanvasQTAgg has been deleted" is printed by `test_statistics_view.py` without a failure, and `repeat()` in `tests/test_gui/conftest.py` calls a private function of Qt.
+- **By hand, not tried yet:** a real drag with the mouse from the Build tab, Escape during it, and a drop outside the window.
+
 ## Constraints
 
 - PyQt6 and the current dependencies. Python 3.11 to 3.14.
