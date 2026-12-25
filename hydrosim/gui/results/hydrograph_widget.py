@@ -11,6 +11,7 @@ Architecture:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -23,10 +24,10 @@ from matplotlib.backends.backend_qtagg import (
     NavigationToolbar2QT,
 )
 
-from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
+    QApplication, QCheckBox, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
     QTabWidget, QTableView,
@@ -1014,6 +1015,11 @@ class ResultsDashboard(QMainWindow):
     """
     Single persistent window — one tab per TimeHistoryResult.
     Stays open when new results arrive, and shows them instead.
+
+    Its choosers and other dialogs work with the tab that opened them, and the code that
+    opened them goes on with it afterwards. A run can end meanwhile, so whatever deletes
+    tabs must go through when_free(). Qt deletes a message box together with its tab, and
+    if the box is open then, the app crashes.
     """
 
     def __init__(self, parent=None):
@@ -1025,6 +1031,12 @@ class ResultsDashboard(QMainWindow):
 
         self._tabs:  dict[str, ResultTab] = {}  # element_id → ResultTab
         self._graph: "ModelGraph | None"  = None
+
+        # See when_free()
+        self._waiting: Callable[[], None] | None = None
+        self._free_timer = QTimer(self)
+        self._free_timer.setInterval(100)
+        self._free_timer.timeout.connect(self._look_again)
 
         # Tab widget
         self._tab_widget = QTabWidget()
@@ -1138,6 +1150,70 @@ class ResultsDashboard(QMainWindow):
             tab.close_for_good()
         self._tabs.clear()
 
+    # ── Its dialogs ────────────────────────────────────────────────────────────
+
+    def open_dialogs(self) -> list[QWidget]:
+        """
+        The dialogs, choosers, message boxes, menus and lists of this window that are open,
+        also those of the chart toolbar, which Matplotlib makes. Any other is found as well
+        if its parent is this window or something in it.
+        """
+        def is_of_this_window(widget: QWidget) -> bool:
+            parent = widget.parentWidget()
+            while parent is not None and parent is not self:
+                parent = parent.parentWidget()
+            return parent is self
+
+        return [widget for widget in QApplication.topLevelWidgets()
+                if widget.isVisible() and widget.windowType() != Qt.WindowType.ToolTip
+                and is_of_this_window(widget)]
+
+    def when_free(self, action: Callable[[], None]) -> None:
+        """
+        Call action when no dialog of this window is open: now, or soon after the last one
+        is closed and what opened it is done with the answer. Only one action can wait, a
+        later one takes its place.
+        """
+        self._waiting = action
+        if self.open_dialogs():
+            self._free_timer.start()
+        elif not self._free_timer.isActive():
+            self._go_on()
+
+    @property
+    def waits(self) -> bool:
+        """Whether an action waits for a dialog."""
+        return self._waiting is not None
+
+    def _look_again(self) -> None:
+        # A dialog that something else than the user closed, as New does, is hidden before
+        # its exec() returns. Only the main loop is sure to come after that.
+        if not self.open_dialogs() and QThread.currentThread().loopLevel() <= 1:
+            self._go_on()
+
+    def _go_on(self) -> None:
+        self._free_timer.stop()
+        action, self._waiting = self._waiting, None
+        if action is not None:
+            action()
+
+    def closeEvent(self, event) -> None:
+        """The dialogs close too, as with Cancel. Some would stay open on their own."""
+        dialogs = self.open_dialogs()
+        for dialog in dialogs:
+            dialog.close()
+        if dialogs:
+            self._free_timer.start()    # what opened them has yet to go on
+        super().closeEvent(event)
+
+    def close_for_good(self) -> None:
+        self.close()
+        self.when_free(self._delete)
+
+    def _delete(self) -> None:
+        self.close_all_tabs()
+        self.deleteLater()      # its parent would keep it until the app ends
+
     # ── Internal helpers ───────────────────────────────────────────────────────
 
     @staticmethod
@@ -1218,7 +1294,8 @@ class ResultWindowManager:
     ) -> None:
         """
         Show the results of a new run of this model instead of those there are. The window
-        stays open or hidden, and closes only if the model has no charts any more.
+        stays open or hidden, and closes only if the model has no charts any more. To call
+        through when_free().
         """
         charts = [el for el in graph.elements.values() if isinstance(el, TimeHistoryResult)]
         if not charts:
@@ -1243,6 +1320,21 @@ class ResultWindowManager:
         self._dashboard.activateWindow()
         return self._dashboard
 
+    def when_free(self, action: Callable[[], None]) -> None:
+        """
+        Call action when the results window has no dialog open, which can be now. It is
+        forgotten if a later one comes first, or close_all().
+        """
+        if self._dashboard:
+            self._dashboard.when_free(action)
+        else:
+            action()
+
+    @property
+    def waits(self) -> bool:
+        """Whether an action waits for a dialog of the results window."""
+        return self._dashboard is not None and self._dashboard.waits
+
     def has(self, element_id: str) -> bool:
         """Whether there is a tab for this chart: it was part of the model that ran."""
         return self._dashboard is not None and element_id in self._dashboard._tabs
@@ -1257,8 +1349,6 @@ class ResultWindowManager:
             self._dashboard.rebind(graph)
 
     def close_all(self) -> None:
-        if self._dashboard:
-            self._dashboard.close_all_tabs()
-            self._dashboard.close()
-            self._dashboard.deleteLater()   # its parent would keep it until the app ends
-            self._dashboard = None
+        dashboard, self._dashboard = self._dashboard, None
+        if dashboard:
+            dashboard.close_for_good()

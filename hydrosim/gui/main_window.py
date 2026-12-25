@@ -41,6 +41,11 @@ from hydrosim.gui.styles.theme import (
     APP_MIN_WIDTH,
 )
 
+# What the banner can say about the results that are shown
+_OUT_OF_DATE   = "⚠  Model changed since last run — results may be out of date."
+_NEW_ONES_WAIT = ("New results are ready. They are shown when you close the open dialog of the "
+                  "results window.")
+
 
 # ── Water-drop logo painter ───────────────────────────────────────────────────
 
@@ -476,10 +481,10 @@ class MainWindow(QMainWindow):
         )
         sb_lay = QHBoxLayout(self._stale_banner)
         sb_lay.setContentsMargins(12, 0, 12, 0)
-        _sb_lbl = QLabel("⚠  Model changed since last run — results may be out of date.")
-        _sb_lbl.setFont(QFont(FONT_UI, 11))
-        _sb_lbl.setStyleSheet("color: #795500; background: transparent;")
-        sb_lay.addWidget(_sb_lbl)
+        self._banner_text = QLabel(_OUT_OF_DATE)
+        self._banner_text.setFont(QFont(FONT_UI, 11))
+        self._banner_text.setStyleSheet("color: #795500; background: transparent;")
+        sb_lay.addWidget(self._banner_text)
         sb_lay.addStretch()
         self._run_now_btn = QPushButton("Run Now")
         self._run_now_btn.setProperty("compact", True)
@@ -850,13 +855,19 @@ class MainWindow(QMainWindow):
         has_results = self._results_store is not None
         current = (has_results
                    and self._run_numbers == snapshot.numbers(self._history.current))
+        # What is shown are the results before, as long as the new ones wait for a dialog
+        new_ones_wait = self._result_mgr.waits
         self._toolbar.set_results_available(current)
-        self._stale_banner.setVisible(has_results and not current)
+        self._banner_text.setText(_NEW_ONES_WAIT if new_ones_wait else _OUT_OF_DATE)
+        self._run_now_btn.setVisible(not new_ones_wait)
+        self._stale_banner.setVisible(new_ones_wait or (has_results and not current))
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
 
         if self._sim_thread is not None:
             self._statusbar.set_sim_state("running")
+        elif new_ones_wait:
+            self._statusbar.set_sim_state("complete", "New results are ready")
         elif current:
             self._statusbar.set_sim_state("complete", self._run_summary)
         else:
@@ -1081,17 +1092,26 @@ class MainWindow(QMainWindow):
         """graph is the model that ran, and numbers its snapshot.numbers."""
         self._end_run()
         self.set_simulation_running(False)
-        self.set_simulation_complete(results)
-        self._run_numbers = numbers
-        # The new results take the place of the old ones, without opening the window
-        self._result_mgr.replace_all(results, graph, parent=self)
-        self._result_mgr.rebind(self._graph)
-        self._show_model_state()
+        self._result_mgr.when_free(lambda: self._show_new_results(results, graph, numbers))
+        if self._result_mgr.waits:
+            self.log(_NEW_ONES_WAIT)
+            self._show_model_state()
         if self._debug_mode:
             self.log(
                 "[DEBUG] Run complete. Check log above for element snapshots "
                 "and water balance."
             )
+
+    def _show_new_results(self, results, graph: ModelGraph, numbers: str) -> None:
+        """
+        They take the place of the old ones, without opening the window. If they had to
+        wait for a dialog of it, the next run may be under way.
+        """
+        self.set_simulation_complete(results)
+        self._run_numbers = numbers
+        self._result_mgr.replace_all(results, graph, parent=self)
+        self._result_mgr.rebind(self._graph)
+        self._show_model_state()
 
     def _on_show_results(self) -> None:
         """Results toolbar button clicked — show the dashboard."""
@@ -1322,9 +1342,6 @@ class MainWindow(QMainWindow):
         self._statusbar.set_sim_state(state)
 
     def set_simulation_complete(self, results_store: "ResultsStore") -> None:  # type: ignore
-        self._toolbar.set_simulation_state("complete")
-        self._act_run.setEnabled(True)
-        self._act_stop.setEnabled(False)
         runs, steps, elapsed_s = (
             results_store.runs, results_store.completed_steps, results_store.run_duration_s)
         if runs == 1:

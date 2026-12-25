@@ -114,11 +114,13 @@ def window(qtbot, home, boxes) -> MainWindow:
 
 @pytest.fixture
 def held_run(window, monkeypatch):
-    """Runs do not begin before held_run.set()."""
+    """Runs do not begin before held_run.set(), unless they are stopped."""
     go, original = threading.Event(), SimulationThread.run
 
     def wait_and_run(thread):
-        go.wait(20)
+        for _ in range(2000):
+            if go.wait(0.01) or thread._stop_requested:
+                break
         original(thread)
 
     monkeypatch.setattr(SimulationThread, "run", wait_and_run)
