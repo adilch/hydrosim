@@ -1,6 +1,6 @@
 # New elements to match GoldSim: design
 
-Status: the user asked for this on 2026-12-24 ("think about what more elements we can have to achieve the capability of GoldSim elements, implement those elements as well; go ahead"). The choices below are mine unless they are marked otherwise. Built on 2026-12-24. The text was brought in line with the program where the two had come to differ. How to use the elements is in the [guide](../../elements.md).
+Status: the user asked for this on 2026-12-24 ("think about what more elements we can have to achieve the capability of GoldSim elements, implement those elements as well; go ahead"). The choices below are mine unless they are marked otherwise. Built on 2026-12-24. The text was brought in line with the program where the two had come to differ. How to use the elements is in the [guide](../../elements.md). What was decided while building is in the [list of decisions](2026-12-24-decisions-while-building.md).
 
 ## Why
 

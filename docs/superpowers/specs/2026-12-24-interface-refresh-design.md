@@ -216,6 +216,20 @@ Each stage ends with a working app, and can be released or stopped at.
 
 Stage 1 builds on the timing fix in this folder (branch `fix/store-timing`), which is not committed yet and changes some of the same files.
 
+## Found while the elements were built
+
+Small points that were left for the stages below. None gives a wrong result or loses work.
+
+- **Results window:** colours, hidden series, axes and zoom start afresh with each run; "Right axis" stands over the left numbers; boxes overlap at 760 × 520; a typed range is dropped when a series, colour or legend changes; the status line keeps "Tab 2 of 2". `hydrograph_widget.py` has over 1,400 lines and should be split before its layout changes.
+- **Messages of a run** (what failed, in how many steps) stand only in the log. They belong beside the results as well.
+- **Canvas:** each icon is drawn again at every paint, and all dots of the grid are drawn when zoomed out; with 100 cards that is about 0.1 s. Keep the drawn icons before there are more of them. The units of a Constant hang below its card. Opening a model does not zoom to fit.
+- **Old dialogs** (Water Store, Reservoir, Time Series, Expression, Constant, Time History) set values directly and have a layout of their own. The common form of the new elements (`FieldForm`) can replace them, also in the details panel. The dialog of Random Value with Pearson III is 904 px high. "Data Type" of a Time Series has no effect. Two notes in the simulation settings may be cut off.
+- **Models:** a disabled start box can show 3 while 10 is stored, in calendar mode. Troubles are counted by the name of the element, so two with the same name share a line. An Allocator can call a rounding remainder a supply below 0, with flows of 100,000,000 beside a demand of 0.001. A value of 200,000 characters in a damaged file is quoted in full.
+- **Rare cases, kept as they are:** a chart title like a Windows short name can share a file with another; a second fault at the same line of the program is not logged; up to 0.00000000000002 of the upper limit can stay in a Pool for a step; a formula with an outlet name that would make it longer than 10,000 characters keeps the old name.
+- **Dragging** from the list and by a double-click was tested with simulated events only, not with a real mouse.
+- **Other files:** `docs/screenshot.png` shows the old window. The code font Fira Code is not in the repository.
+- **Reasons of failed formulas:** a harmless power inside `abs()` can be named in place of the one that failed, and an exponent just beside 3 is shown as 3.
+
 ## Constraints
 
 - PyQt6 and the current dependencies. Python 3.11 to 3.14.
