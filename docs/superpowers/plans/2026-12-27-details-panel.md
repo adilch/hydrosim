@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - The panel stands on the right of the canvas, below the tabs and above the bottom line. It is 280 px wide at first, can be dragged from 260 to 420 px, and can be hidden. Hidden, the canvas has the full width.
-- The panel has no OK button. A value takes effect on Enter or on leaving its field, a choice or a check box at once. A value that is not allowed is marked red with the reason, and the model keeps the previous one.
+- The panel has no OK button. A value takes effect on Enter or on leaving its field, a choice at once, and so does the check box for no value when it is ticked; when it is unticked it waits for the number. A value that is not allowed is marked red with the reason, and the model keeps the previous one.
 - Every change of the model goes through `hydrosim/model/editing.py` and `MainWindow._after_edit()`, and is one undo step. A change that changes nothing is no step.
 - The panel always shows the model as it is: after an edit, an undo, a redo, another selection, another model.
 - A setting has the same words in the panel, in the guide (`docs/elements.md`) and in the messages. Where a word changes, all three change in the same commit.
@@ -64,6 +64,7 @@ Inputs the design implies but does not spell out. Each has a test in the task na
 - Produces, in `editing.py`: `set_parameters(graph, element_id, values, rows=None) -> list[str]` and `parameters_problem(graph, element_id, values) -> str` take every kind. For an older kind the problem is the first reason that `validate()` gives for a copy with the new values, without the name in front. A new `formula` of an `Expression` is set as `set_formula()` sets it, and refused as `formula_problem()` and `unknown_names()` refuse it.
 - For every kind, a reason that `validate()` gives for the copy is a reason only if `validate()` does not give the same one, word for word, for the element as it is. Values are set one at a time in the panel, and a new Time Series (which has no rows yet), a new Splitter or an element that a file brought with an error must be able to get its other values. What is wrong stays in the list of problems. A test of a dialog that asserts the opposite is changed, and the report lists it.
 - A value that changes must be right in itself, whatever was wrong before: its kind, its range, its choice and each cell of its table (`Field.problem()` of the value, for a field that applies to the changed copy), and the names of outlets. So one wrong value does not take the place of another, and nothing is set that a file could not bring back. A limit that only `check()` of an element knows (above 0 for the delay of a Lag, for "Lasts (days)" and "Every (days)" of a Schedule, and for the shape of a Rain Generator) goes by the rule of the words.
+- A formula that changes may not name an element that the model does not have, in every kind that has a formula: an `Expression`, and "Otherwise" and the cases of a `Selector`. The reason is that of `unknown_names()`, after the place of the formula as for its other reasons. A formula that is left alone is no reason, whatever it names. So the panel refuses what the present dialogs refuse.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_model/test_values.py`:
   - `test_every_kind_lists_its_values`: for each of the 20 classes in `ELEMENT_TYPES`, `parameters()` has exactly the keys of `FIELDS`, and an element made again from its `to_dict()` has the same `parameters()`.
@@ -74,6 +75,7 @@ Inputs the design implies but does not spell out. Each has a test in the task na
   - `test_new_units_keep_the_links`: a `Constant` that a formula reads gets `{"units": "mm"}`: the link is there and its output has the units "mm".
   - `test_a_formula_as_a_value_links_like_set_formula`: the same links as `editing.set_formula()` makes for the same text, and the same refusal for a name that no element has.
   - `test_a_run_uses_the_new_table`: a `TimeSeries` is run, gets other `data` through `set_parameters()`, and the next run gives the new values.
+  - `test_a_formula_that_names_nothing_is_refused_in_every_kind`: "Otherwise" of a `Selector`, and the "if" and the "then" of one of its cases, are refused with "Unknown element(s): Nope" after their place, and nothing is set; another value of a `Selector` whose formula names an element that was deleted since is set.
   - `test_an_unknown_key_changes_nothing`: TypeError, and `parameters()` as before.
   - `test_what_is_wrong_already_is_no_reason`: each of the five kinds that have an error when they are new (Time Series, Expression, Splitter, Allocator, Lookup Table) gets another of its values through `set_parameters()`, and a series whose times do not go up, as a file can bring it, gets `{"units": "mm"}`.
   - `test_a_new_reason_is_one`: that series gets a table that is wrong in another row: the reason names that row, and nothing is set. A store with its bounds the wrong way round gets another initial storage, and then an upper bound that repairs it.
@@ -141,7 +143,7 @@ What the panel shows:
 - Consumes: Task 1 (`FIELDS` of every kind, `Field.empty`, `editing.set_parameters()`, `editing.parameters_problem()`), Task 2 (`DetailsPanel`).
 - Produces: `FieldForm` serves every kind at any width from 236 px, and has `committed = pyqtSignal(str)`: the key of a value that the user has finished, by Enter or by leaving a box of text or of a number, at once for a choice and a check box. `FieldDialog` goes on working until Task 8.
 
-Below the head of an element stand "Name", "Description" and its fields with the labels of `FIELDS`, one below the other (the guide takes these words in this task, the present dialogs keep theirs until they go); where they need more height than the panel has, it scrolls down. A table is one line, "365 rows" (Task 6 gives it its button). A formula has the line that the newer elements have (Task 7 gives an Expression its box). A text field is one of units if its key is `units` or ends in `_units`: it offers the common units while typing, and an empty one is "-", as the present dialogs have it. A choice whose value is not among its options, as a file can bring it, shows that value as one more option and keeps it until the user picks another. The check box for no value has the word of `Field.empty`.
+Below the head of an element stand "Name", "Description" and its fields with the labels of `FIELDS`, one below the other (the guide takes these words in this task, the present dialogs keep theirs until they go); where they need more height than the panel has, it scrolls down. A table is one line, "365 rows" (Task 6 gives it its button). The panel never copies a table to show it: the line takes the number of rows from the element itself. A formula has the line that the newer elements have (Task 7 gives an Expression its box). A text field is one of units if its key is `units` or ends in `_units`: it offers the common units while typing, and an empty one is "-", as the present dialogs have it. A choice whose value is not among its options, as a file can bring it, shows that value as one more option and keeps it until the user picks another. The check box for no value has the word of `Field.empty`.
 
 Setting a value: the name by `editing.rename()`, the description by `editing.describe()`, any other by `editing.set_parameters()` with that one value; then `edited` is sent. `MainWindow` calls `_after_edit()` and tells of removed links and of formulas left alone as `_open_property_dialog()` does today. If `editing.name_problem()` or `parameters_problem()` gives a reason, the field turns red, the reason stands below it, the model is not changed, and the text stays until the user changes it or selects something else.
 
@@ -153,7 +155,7 @@ Setting a value: the name by `editing.rename()`, the description by `editing.des
   - `test_undo_and_redo_are_shown`: the value before and after; the element that was added last is gone after undo and the panel shows the model; it is back after redo
   - `test_units_offer_the_common_ones`, for `units`, `output_units` and `y_axis_units`, and an empty one is "-". `test_a_choice_shows_a_value_that_is_not_in_its_list` (a Reservoir with the volume units "gal": shown, and not changed by selecting and leaving). `test_an_axis_of_a_chart_says_automatic`
   - `test_a_value_can_be_set_during_a_run`, as a dialog allows today
-  - `test_selecting_among_200_elements_takes_less_than_50_ms` (the best of five)
+  - `test_selecting_among_200_elements_takes_less_than_50_ms` (the best of five). `test_a_long_series_is_shown_as_fast`: with a Time Series of 100,000 rows among them, selecting it, and showing it again after another of its values was set, each take less than 50 ms
 - [ ] **Step 2: Run them.** Expected: fail, the first with "has no attribute 'committed'".
 - [ ] **Step 3: Implement.** The panel builds a form when another element or another kind is shown, and otherwise puts the new values into the form it has, so that the keyboard stays where it is.
 - [ ] **Step 4: Run** `pytest tests/test_gui -q`. Expected: pass.
@@ -168,7 +170,11 @@ Setting a value: the name by `editing.rename()`, the description by `editing.des
 **Interfaces:**
 - Produces: `DetailsPanel.apply_pending() -> None`: what is typed in the field that has the keyboard is set as if the field were left. `MainWindow` calls it before every command except Undo and Redo, before another model is shown and before the window closes. The panel calls it itself before it shows anything else.
 
-A text that is typed belongs to the element it was typed for. Escape in a field puts back the value of the model and gives the keyboard to the canvas; it stops no run and does not close the list of problems. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in a field take back and bring again what is typed there; when the field has nothing of its own for the key, the key is the Undo or Redo of the window, as in the description of the model since Task 2. Undo and Redo of the window drop what is typed.
+A text that is typed belongs to the element it was typed for. Escape in a field puts back the value of the model and gives the keyboard to the canvas; it stops no run and does not close the list of problems. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in a field take back and bring again what is typed there; when the field has nothing of its own for the key, the key is the Undo or Redo of the window, as in the description of the model since Task 2. Undo and Redo of the window drop what is typed. All of this holds for the description of the model and of an element as for a field.
+
+The check box for no value ("No limit", "Automatic") sets it at once when it is ticked. When it is unticked nothing is set yet: the keyboard goes into the box of the number with its text selected, and the number is set by Enter or by leaving, as any number that is typed.
+
+A field that is red is asked again whenever the model changes: the reason below it is the one that `parameters_problem()` gives now, and it goes when the value has become allowed. The text stays as typed and is set by Enter or by leaving.
 
 - [ ] **Step 1: Write the failing tests**:
   - `test_a_typed_value_goes_to_its_own_element`: typed for A, then a press on the card of B: A has it, in one step, and the panel shows B. The same after a click on a line of the list of problems
@@ -178,6 +184,8 @@ A text that is typed belongs to the element it was typed for. Escape in a field 
   - `test_keys_in_a_field_work_on_its_text`: with something typed, Ctrl+Z, Ctrl+C, Ctrl+V, Delete and Backspace leave the model and the copy of elements as they are; Tab sets the value and goes to the next field. With the keyboard on the canvas each works as before
   - `test_undo_and_redo_are_never_dead_in_a_field`: a value is set with Enter; Ctrl+Z in the same field takes the step back, and Ctrl+Y and Ctrl+Shift+Z there bring it again, for a line of text, a number and the description of the model
   - `test_a_click_on_undo_while_typing_drops_the_text`: the field shows the value of the model, and leaving it sets nothing
+  - `test_unticking_no_limit_waits_for_the_number`: a new Water Store, "No limit" of its upper bound unticked: the model has no step and nothing is red, and the box of the number has the keyboard; "150" and Enter set it in one step. Ticking it again sets no limit at once
+  - `test_a_red_reason_is_never_out_of_date`: lower bound 5, an upper bound of 3 is refused; the lower bound is set to 4: the reason names 4; it is set to 1: no reason and no red, the model still has the old upper bound, and Enter in the field sets 3
   - `test_an_odd_value_from_a_file_stays`: a number that its box cannot show, and a name of 60 characters: selecting, tabbing through all fields and selecting something else makes no step
 - [ ] **Step 2: Run them.** Expected: fail, the first with "has no attribute 'apply_pending'".
 - [ ] **Step 3: Implement.**
