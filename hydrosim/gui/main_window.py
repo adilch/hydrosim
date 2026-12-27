@@ -1267,13 +1267,20 @@ class MainWindow(QMainWindow):
         """Add what was copied last. Each time it lies one step of the grid further from the originals."""
         away = float(GRID_SPACING * (self._pastes + 1))
         try:
-            element_ids = editing.paste(self._graph, self._copied, (away, away))
+            element_ids, not_kept = editing.paste(self._graph, self._copied, (away, away))
         except editing.EditError as exc:
             self._warn("Cannot Paste", str(exc))
             return
         self._pastes += 1
         self._after_edit()
         self._select_new(element_ids, show=True)
+        if not_kept:
+            self._warn("Links not kept", "\n".join((
+                "These links of the originals could not be kept in the copies:",
+                *not_kept,
+                "The formulas there read what they name instead, so their results can differ. "
+                "Undo takes the copies away.",
+            )))
 
     def _on_tidy(self) -> None:
         """Put all elements into columns, whatever is selected, and show the whole model."""

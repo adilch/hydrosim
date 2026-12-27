@@ -169,12 +169,17 @@ def move(graph: ModelGraph, positions: Mapping[str, tuple[float, float]]) -> Non
 # The key that tells a copy from other texts. Its value is the version of the form of the text
 _COPY = "hydrosim_copy"
 _COPY_VERSION = 1
+_BY_HAND = "links_by_hand"
 
 
 def copy(graph: ModelGraph, element_ids: Iterable[str]) -> str:
     """
     These elements and the links among them as a text for paste(), in the order of the model.
     "" if there are none. Ids that are already gone are ignored.
+
+    A formula can also have an input that was linked by hand to another output than the one it
+    names. Such a link from an element that is not copied is noted too, or the copy would read
+    what the name says.
     """
     wanted   = set(element_ids)
     elements = [el for el in graph.elements.values() if el.id in wanted]
@@ -182,34 +187,46 @@ def copy(graph: ModelGraph, element_ids: Iterable[str]) -> str:
         return ""
     links = [conn for conn in graph.connections.values()
              if conn.from_element_id in wanted and conn.to_element_id in wanted]
+    by_hand = [{**asdict(conn), "from_name": graph.get_element(conn.from_element_id).name}
+               for el in elements if el.formulas()
+               for conn in graph.get_connections_to(el.id)
+               if conn.from_element_id not in wanted and not _follows_its_name(graph, conn)]
     return json.dumps({
         _COPY:         _COPY_VERSION,
         "elements":    [el.to_dict() for el in elements],
         "connections": [asdict(conn) for conn in links],
+        **({_BY_HAND: by_hand} if by_hand else {}),
     })
 
 
-def paste(graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20.0)) -> list[str]:
+def paste(
+    graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20.0)
+) -> tuple[list[str], list[str]]:
     """
     Add what copy() has written, each element this far from where its original was, and with its
-    name if that is free, else with the next one. Returns the new ids, in the order of the copy.
+    name if that is free, else with the next one. Returns the new ids, in the order of the copy,
+    and the links of formulas that could not be kept, worded as in refresh_links().
 
     A formula that names an element which was copied too names its copy then. All other names
-    in it stay. An input without a link among the copies is linked by name, as in add().
-    If two spellings of a name become one input and did not read the same, their links are
-    not copied, and the name decides.
+    in it stay, and so does the spelling where the copy has the name of its original. An input
+    that was linked by hand reads the same output, or the copy of it. Any other input is linked
+    by name, as in add(). If two spellings of a name become one input and did not read the same,
+    their links are not copied, and the name decides. It also does if the element of a link by
+    hand is not in this model.
 
     Raises EditError, and changes nothing, for a text that is not a copy, a name that cannot be
     used, and a formula that has no room for the new names.
     """
-    source    = _read_copy(copied)
+    source, by_hand = _read_copy(copied)
     originals = list(source.elements.values())
     new_names = _names_of_copies(graph, source)
 
     def new_name(reference: str) -> str:
         name, dot, output = reference.partition(".")
         original = _copied_element(source, name)
-        return new_names[original.id] + dot + output if original else reference
+        if original is None or new_names[original.id].lower() == name.lower():
+            return reference
+        return new_names[original.id] + dot + output
 
     formulas = {el.id: source.new_formulas(el, new_name) for el in originals}
     inputs   = {el.id: source.new_inputs(el, new_name) for el in originals if el.formulas()}
@@ -219,7 +236,7 @@ def paste(graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20
                             "with the names of the copies, so nothing was pasted")
 
     read_before = {(c.to_element_id, c.to_port_name): (c.from_element_id, c.from_port_name)
-                   for c in source.connections.values()}
+                   for c in [*source.connections.values(), *(conn for conn, _ in by_hand)]}
     links: dict[tuple[str, str], set[tuple[str, str] | None]] = {}      # {new input: what it read}
     for (to_id, port), output in read_before.items():
         links.setdefault((to_id, inputs.get(to_id, {}).get(port, port)), set()).add(output)
@@ -239,11 +256,25 @@ def paste(graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20
     for (to_id, port), outputs in links.items():
         if len(outputs) == 1 and None not in outputs:
             ((from_id, output),) = outputs
-            graph.add_connection(Connection("", new_ids[from_id], output, new_ids[to_id], port))
+            from_id = new_ids.get(from_id, from_id)
+            if from_id in graph.elements and output in graph.get_element(from_id).output_ports:
+                graph.add_connection(Connection("", from_id, output, new_ids[to_id], port))
     for el in originals:
         for name in el.input_ports if el.formulas() else ():
             _link_input(graph, el, name)
-    return list(new_ids.values())
+
+    # What each input of a formula was linked to, and is not any more
+    names    = {conn.from_element_id: name for conn, name in by_hand}
+    not_kept = []
+    for (to_id, port), (from_id, output) in read_before.items():
+        if to_id not in inputs:
+            continue
+        from_new, to_new = new_ids.get(from_id, from_id), new_ids[to_id]
+        now = graph.get_connections_to_port(to_new, inputs[to_id][port])
+        if [(conn.from_element_id, conn.from_port_name) for conn in now] != [(from_new, output)]:
+            name = graph.get_element(from_new).name if from_new in graph.elements else names[from_id]
+            not_kept.append(f"{name}.{output} → {graph.get_element(to_new).name}")
+    return list(new_ids.values()), list(dict.fromkeys(not_kept))
 
 
 def describe(graph: ModelGraph, element_id: str, description: str) -> None:
@@ -534,8 +565,11 @@ def _first_free(base: str, start: int, taken: Collection[str]) -> str:
     return next(name for name in names if name.lower() not in taken)
 
 
-def _read_copy(copied: str) -> ModelGraph:
-    """What copy() has written, as a model of its own. It is read as strictly as a file."""
+def _read_copy(copied: str) -> tuple[ModelGraph, list[tuple[Connection, str]]]:
+    """
+    What copy() has written, as a model of its own, and the links by hand from other elements,
+    each with the name that its source had. It is read as strictly as a file.
+    """
     try:
         data = json.loads(copied)
     except (ValueError, RecursionError):
@@ -546,11 +580,27 @@ def _read_copy(copied: str) -> ModelGraph:
     file     = ModelSerialiser.to_dict(ModelGraph(), settings)      # a file holds more than a copy
     for key in ("elements", "connections"):
         file[key] = data.get(key)
+    damaged = "The copy is damaged and cannot be pasted"
     try:
         source, _, _ = ModelSerialiser.from_dict(file)
     except ModelFileError as exc:
-        raise EditError("The copy is damaged and cannot be pasted") from exc
-    return source
+        raise EditError(damaged) from exc
+
+    by_hand, inputs = [], {(conn.to_element_id, conn.to_port_name) for conn in source.connections.values()}
+    try:
+        for link in data.get(_BY_HAND, []):
+            name, conn = link["from_name"], Connection(**{key: link[key] for key in Connection.__annotations__})
+            target     = source.elements[conn.to_element_id]
+            texts      = (name, conn.from_element_id, conn.from_port_name)
+            if (not all(isinstance(text, str) for text in texts) or not target.formulas()
+                    or conn.to_port_name not in target.input_ports
+                    or (target.id, conn.to_port_name) in inputs):
+                raise ValueError(link)
+            inputs.add((target.id, conn.to_port_name))
+            by_hand.append((conn, name))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise EditError(damaged) from exc
+    return source, by_hand
 
 
 def _copied_element(source: ModelGraph, name: str) -> ElementBase | None:
@@ -592,6 +642,12 @@ def _inputs_naming(graph: ModelGraph, source: ElementBase, target: ElementBase) 
     """The inputs of an element with formulas that name an output of the source, as {input: output}."""
     named = {name: named_output(graph, name) for name in target.input_ports}
     return {name: output for name, (element, output) in named.items() if element is source and output}
+
+
+def _follows_its_name(graph: ModelGraph, conn: Connection) -> bool:
+    """Whether a link into a formula comes from the output that its input names."""
+    source, output = named_output(graph, conn.to_port_name)
+    return source is not None and (source.id, output) == (conn.from_element_id, conn.from_port_name)
 
 
 def output_named(element: ElementBase, port: str) -> str | None:

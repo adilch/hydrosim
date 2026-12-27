@@ -491,13 +491,14 @@ def random_copy(rng, graph):
 def random_paste(rng, graph, text):
     """
     Refused without a copy, or if a new name has no room. Everything that was there stays as it
-    was, and of the copies each name, place, formula and link is looked at.
+    was, and of the copies each name, place, formula and link is looked at. Returns the links
+    that paste() could not keep.
     """
     elements, links = {el.id: el.to_dict() for el in graph.elements.values()}, all_links(graph)
     taken = {el.name.lower() for el in graph.elements.values()}
     taken |= {name.partition(".")[0].lower() for el in with_formulas(graph) for name in el.input_ports}
     shift = rng.choice([(20.0, 20.0), (40.0, 40.0)])
-    ids = editing.paste(graph, text, shift)
+    ids, not_kept = editing.paste(graph, text, shift)
 
     data = json.loads(text)
     assert {el.id: el.to_dict() for el in graph.elements.values() if el.id not in ids} == elements
@@ -519,12 +520,17 @@ def random_paste(rng, graph, text):
 
     def renamed(reference):
         name, dot, output = reference.partition(".")
-        return new_names.get(name.lower(), name) + dot + output
+        new = new_names.get(name.lower(), name)
+        return (name if new.lower() == name.lower() else new) + dot + output     # as it was spelled
 
     after  = all_links(graph)
     added  = [ends for link, ends in after.items() if link not in links]
     copied = [(new_ids[link["from_element_id"]], link["from_port_name"], new_ids[link["to_element_id"]],
                link["to_port_name"]) for link in data["connections"]]
+    by_hand = data.get("links_by_hand", [])     # from elements that were not copied, which can be gone
+    copied += [(link["from_element_id"], link["from_port_name"], new_ids[link["to_element_id"]], link["to_port_name"])
+               for link in by_hand if link["from_element_id"] in elements
+               and link["from_port_name"] in graph.get_element(link["from_element_id"]).output_ports]
     assert {link: ends for link, ends in after.items() if link in links} == links
     assert all(target in ids for _, _, target, _ in added)
 
@@ -536,6 +542,17 @@ def random_paste(rng, graph, text):
         others  = {port: output for *output, _, port in links_into
                    if not (prefix and port.removeprefix(prefix).isdigit())}
         return [growing[number] for number in sorted(growing)], others
+
+    # Of the links into formulas, those are told that no copy has
+    told = set()
+    for link in [*data["connections"], *by_hand]:
+        new = graph.get_element(new_ids[link["to_element_id"]])
+        if new.formulas():
+            source = new_ids.get(link["from_element_id"], link["from_element_id"])
+            name   = graph.get_element(source).name if source in graph.elements else link["from_name"]
+            if (source, link["from_port_name"], new.id, renamed(link["to_port_name"])) not in added:
+                told.add(f"{name}.{link['from_port_name']} → {new.name}")
+    assert sorted(told) == sorted(not_kept)
 
     reads = what_formulas_read(graph)
     for old in data["elements"]:
@@ -560,6 +577,7 @@ def random_paste(rng, graph, text):
                 assert link in of_input or link == stands_for
                 if len(of_input) == 1 and link not in of_input:     # one of two spellings was open
                     assert [renamed(port) for port in before.input_ports].count(name) > 1
+    return not_kept
 
 
 def random_edit(rng, graph, kept):
@@ -727,7 +745,7 @@ def test_random_edits_reach_copies_of_formulas(monkeypatch):
     reached, paste = Counter(), editing.paste
 
     def counted(graph, text, shift):
-        ids = paste(graph, text, shift)
+        ids, not_kept = paste(graph, text, shift)
         for link in graph.connections.values():
             if link.to_element_id in ids and graph.get_element(link.to_element_id).formulas():
                 reached["copy" if link.from_element_id in ids else "original"] += 1
@@ -736,12 +754,33 @@ def test_random_edits_reach_copies_of_formulas(monkeypatch):
         reached["several"] += len(ids) > 1
         for old, new in zip(json.loads(text)["elements"], ids):
             reached["kept" if graph.get_element(new).name == old["name"] else "counted"] += 1
-        return ids
+        return ids, not_kept
 
     monkeypatch.setattr(editing, "paste", counted)
     for seed in range(60):
         test_random_edits(seed)
     assert min(reached[name] for name in ("copy", "original", "several", "open", "kept", "counted")) >= 20, reached
+
+
+def test_random_copies_of_formulas_that_were_linked_by_hand():
+    """random_paste() looks at what each copy reads, and at the links that it tells of."""
+    reached = Counter()
+    for seed in range(200):
+        rng = random.Random(seed)
+        graph, _ = start_model(rng)
+        for reader in with_formulas(graph):
+            for link in graph.get_connections_to(reader.id):
+                source = pick_element(rng, graph)
+                if rng.random() < 0.5 and source.output_ports and not graph.would_loop(source.id, reader.id):
+                    editing.delete(graph, [], [link.id])
+                    editing.link(graph, source.id, rng.choice(list(source.output_ports)), reader.id, link.to_port_name)
+        text = random_copy(rng, graph)
+        if not text:
+            continue
+        reached["by hand"] += len(json.loads(text).get("links_by_hand", []))
+        for target in (graph, ModelGraph()):
+            reached["not kept"] += len(random_paste(rng, target, text))
+    assert min(reached["by hand"], reached["not kept"]) >= 20, reached
 
 
 def test_random_edits_reach_the_newest_elements(monkeypatch):

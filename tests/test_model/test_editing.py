@@ -20,7 +20,7 @@ from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.helpers import run_settings, words_of_a_programmer
+from tests.helpers import run_graph, run_settings, words_of_a_programmer
 from tests.test_elements.test_field_element import Dam, Sample
 from tests.test_model.test_examples import EXAMPLES
 
@@ -1751,13 +1751,15 @@ def copy_of(g, *names):
     return text
 
 
-def pasted(g, text, *shift):
+def pasted(g, text, *shift, not_kept=()):
     """
     The new elements, by their names. What was there must be as before, and all links into or out
-    of a new element must fit it, also after the model was saved and opened.
+    of a new element must fit it, also after the model was saved and opened. `not_kept` are the
+    links of the originals that paste() has to tell of.
     """
     elements, links, ports, _ = state(g)
-    ids = editing.paste(g, text, *shift)
+    ids, told = editing.paste(g, text, *shift)
+    assert told == [*not_kept]
     elements_now, links_now, ports_now, _ = state(g)
     assert elements_now[:len(elements)] == elements and links_now[:len(links)] == links
     assert ports_now.items() >= ports.items()
@@ -1995,7 +1997,7 @@ def test_a_name_that_a_copied_formula_means_for_another_element_is_not_kept():
         g.add_element(element)
     other = ModelGraph()
     new = pasted(other, copy_of(g, "Rain", "X"))
-    assert list(new) == ["Rain", "X"] and new["X"].formula == "Rain * 2"
+    assert list(new) == ["Rain", "X"] and new["X"].formula == "rain * 2"
     new = pasted(ModelGraph(), editing.copy(g, g.elements))
     assert list(new) == ["Rain_2", "RAIN_3", "X"] and new["X"].formula == "rain * 2"
     assert list(new["X"].input_ports) == ["rain"]
@@ -2139,8 +2141,99 @@ def test_two_spellings_become_one_input():
     assert new["X_2"].formula == "Rain_2 + Rain_2" and inputs(g, new["X_2"]) == {"Rain_2": ("Rain_2", "value")}
     unlink(g, x, "rain")
     link_named(g, "Max", "value", "X", "rain")
-    new = pasted(g, copy_of(g, "X", "Rain", "Max"))
+    new = pasted(g, copy_of(g, "X", "Rain", "Max"), not_kept=["Max_3.value → X_3"])
     assert inputs(g, new["X_3"]) == {"Rain_3": ("Rain_3", "value")}
+
+
+def two_spellings():
+    """E is Rain + Other, as its input `rain` was linked by hand to Other. Without that it would be 2."""
+    g = with_elements(Constant("Rain", 1.0), Constant("Other", 100.0), Expression("E", "Rain + rain"))
+    unlink(g, by_name(g, "E"), "rain")
+    link_named(g, "Other", "value", "E", "rain")
+    assert value(g, "E") == 101
+    return g
+
+
+def value(g, name):
+    """What a formula of a model gives in the first step. The model stays as it is."""
+    other, settings = snapshot.restore(snapshot.take(g, run_settings(1)))
+    ((first,),) = run_graph(other, settings, [(by_name(other, name), "value")])
+    return first
+
+
+def test_a_copy_reads_the_original_that_was_linked_by_hand():
+    g = two_spellings()
+    new = pasted(g, copy_of(g, "E"))
+    assert new["E_2"].formula == "Rain + rain" and value(g, "E_2") == 101
+    assert inputs(g, new["E_2"]) == {"Rain": ("Rain", "value"), "rain": ("Other", "value")}
+
+
+def test_a_copy_reads_the_original_also_under_a_new_name():
+    g = two_spellings()
+    text = copy_of(g, "E")
+    editing.rename(g, by_name(g, "Other").id, "Tap")
+    pasted(g, text)
+    assert value(g, "E_2") == 101
+
+
+def test_a_copy_that_cannot_keep_its_link_tells_it():
+    """Both spellings become the name of the copy, so there is one input for two links."""
+    g = two_spellings()
+    new = pasted(g, copy_of(g, "Rain", "Other", "E"), not_kept=["Other_2.value → E_2"])
+    assert new["E_2"].formula == "Rain_2 + Rain_2" and value(g, "E_2") == 2
+    new = pasted(g, copy_of(g, "Rain", "E"), not_kept=["Other.value → E_3"])
+    assert new["E_3"].formula == "Rain_3 + Rain_3" and inputs(g, new["E_3"]) == {"Rain_3": ("Rain_3", "value")}
+
+
+def test_a_copy_where_the_names_are_free_keeps_every_link():
+    g, other = two_spellings(), ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "Other", "E"))
+    assert new["E"].formula == "Rain + rain" and value(other, "E") == 101
+
+
+def test_a_copy_in_a_model_without_the_element_that_was_linked_by_hand():
+    text = copy_of(two_spellings(), "E")
+    g = with_elements(Constant("Rain", 1.0))
+    pasted(g, text, not_kept=["Other.value → E"])
+    assert value(g, "E") == 2
+    g = with_elements(Constant("Rain", 1.0), Constant("Other", 100.0))      # not the one that was linked
+    pasted(g, text, not_kept=["Other.value → E"])
+    g = two_spellings()
+    text = copy_of(g, "E")
+    editing.delete(g, [by_name(g, "Other").id])
+    pasted(g, text, not_kept=["Other.value → E_2"])
+
+
+def test_a_copy_reads_the_output_that_was_linked_by_hand():
+    g, x = model(X="S * 2")
+    unlink(g, x, "S")
+    link_named(g, "S", "overflow", "X", "S")
+    assert inputs(g, pasted(g, copy_of(g, "X"))["X_2"]) == {"S": ("S", "overflow")}
+    assert inputs(g, pasted(g, copy_of(g, "X", "S"))["X_3"]) == {"S_2": ("S_2", "overflow")}
+
+
+@pytest.mark.parametrize("formula", ["rain * 2", "RAIN.value + rain"])
+def test_a_formula_keeps_its_spelling_where_the_copy_keeps_its_name(formula):
+    g, x = model(X=formula)
+    other = ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain", "X"] and new["X"].formula == formula
+    assert set(inputs(other, new["X"])) == set(x.input_ports)
+    assert value(other, "X") == value(g, "X") == 2
+
+
+@pytest.mark.parametrize("change", [
+    lambda link: link.pop("from_name"), lambda link: link.update(from_name=3),
+    lambda link: link.update(to_port_name="nothing"), lambda link: link.update(to_element_id="gone"),
+    lambda link: link.pop("from_port_name"), lambda link: link.update(from_element_id=None),
+])
+def test_a_copy_with_a_damaged_link_by_hand_is_refused(change):
+    g = two_spellings()
+    data = json.loads(copy_of(g, "E"))
+    change(data["links_by_hand"][0])
+    assert refused(g, editing.paste, json.dumps(data)) == "The copy is damaged and cannot be pasted"
+    data["links_by_hand"] = 3
+    assert refused(g, editing.paste, json.dumps(data)) == "The copy is damaged and cannot be pasted"
 
 
 def test_an_open_input_is_linked_in_the_copy():

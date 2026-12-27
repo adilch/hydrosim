@@ -15,6 +15,7 @@ import hydrosim
 from hydrosim.gui import icons
 from hydrosim.model import editing
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
+from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
     LEFT, assert_in_step, click_command, element, in_dialog, item, log_text, no_dialog, open_example, place, press,
     run_state, state, text_field,
@@ -213,6 +214,43 @@ def test_a_paste_that_is_refused_says_why(window, boxes):
     copy(window, "Loss")
     paste()
     assert element(window, "Loss_2").formula == formula
+
+
+@pytest.fixture
+def linked_by_hand(window):
+    """`rain` in the formula of Total reads Other, which it does not name."""
+    show(window, Constant("Rain", 1.0), Constant("Other", 100.0), Expression("Total", "Rain + rain"))
+    graph, total = window._graph, element(window, "Total")
+    link, = (link for link in graph.get_connections_to(total.id) if link.to_port_name == "rain")
+    editing.delete(graph, [], [link.id])
+    editing.link(graph, element(window, "Other").id, "value", total.id, "rain")
+    window._after_edit()
+    return window
+
+
+def test_a_link_that_a_copy_cannot_keep_is_told(linked_by_hand, qtbot, boxes):
+    window = linked_by_hand
+    copy(window, "Rain", "Other", "Total")
+    before = state(window)
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    paste()
+    (title, text), = boxes.shown
+    assert title == "Links not kept" and "Other_2.value → Total_2" in text.splitlines()
+    assert not words_of_a_programmer(text.replace("Other_2.value → Total_2", ""))
+    assert "Links not kept" in log_text(window) and element(window, "Total_2").formula == "Rain_2 + Rain_2"
+    assert selected(window) == ({"Rain_2", "Other_2", "Total_2"}, 0)
+    assert_in_step(window)
+    undo(window, qtbot)
+    assert state(window) == before
+
+
+def test_nothing_is_told_if_every_link_is_kept(linked_by_hand, boxes):
+    window = linked_by_hand
+    copy(window, "Total")
+    paste()
+    new = element(window, "Total_2")
+    assert boxes.shown == [] and {link.from_element_id for link in window._graph.get_connections_to(new.id)} == {
+        element(window, "Rain").id, element(window, "Other").id}
 
 
 def test_the_clipboard_is_left_alone(window, monkeypatch):
