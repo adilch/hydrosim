@@ -403,7 +403,8 @@ def change_method(rng, graph, river):
 def change_reading(rng, graph, table):
     """
     Only a linked value needs the input: its link goes with it and is named, and no other
-    one does. Refused if the table has no points, or some that are none of a year.
+    one does. Refused if the table has no points any more, or some that are none of a year.
+    One that had none before is no worse, and can get its other values.
     """
     links = all_links(graph)
     values = {"read_with": rng.choice(["input", "input", "month", "day_of_year", "elapsed"])}
@@ -411,7 +412,8 @@ def change_reading(rng, graph, table):
         values["points"] = rng.choice(POINTS)
     points  = values.get("points", table.points)
     last    = {"month": 12, "day_of_year": 366}.get(values["read_with"])
-    is_good = bool(points) and (last is None or all(1 <= at <= last for at, _ in points))
+    is_good = (bool(points) or not table.points) and (
+        last is None or all(1 <= at <= last for at, _ in points))
     lost    = {} if values["read_with"] == "input" else {
         link: ends for link, ends in links.items() if ends[2] == table.id}
     try:

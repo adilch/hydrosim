@@ -5,10 +5,10 @@ import math
 import pytest
 
 from hydrosim.engine.runner import SimulationRunner
-from hydrosim.model import editing
+from hydrosim.model import editing, snapshot
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
+    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
 from tests.helpers import run_settings, series_of, words_of_a_programmer
@@ -313,6 +313,87 @@ def test_what_a_dialog_refuses_is_refused(type_name, values, reason):
     with pytest.raises(editing.EditError):
         editing.set_parameters(graph, element.id, values)
     assert repr(element.to_dict()) == before
+
+
+@pytest.mark.parametrize("type_name, values", [
+    ("TimeSeries", {"units": "mm"}),
+    ("TimeSeries", {"interpolation": "linear"}),
+    ("Expression", {"output_units": "mm"}),
+    ("Splitter", {"units": "mm"}),
+    ("Allocator", {"units": "mm"}),
+    ("LookupTable", {"units": "mm"}),
+])
+def test_what_is_wrong_already_is_no_reason(type_name, values):
+    """Values are set one at a time, and these are wrong when they are new."""
+    element = ELEMENT_TYPES[type_name]("Elm")
+    graph, wrong = model(element), [error.message for error in element.validate()]
+    assert wrong != []
+    assert editing.set_parameters(graph, element.id, values) == []
+    assert element.parameters().items() >= values.items()
+    assert [error.message for error in element.validate()] == wrong     # the list of problems still has it
+
+    series = TimeSeries("Rain", data=[[0, 1], [0, 2]])      # from a file
+    graph  = model(series)
+    assert editing.set_parameters(graph, series.id, {"units": "mm"}) == []
+    assert series.output_ports["value"].units == "mm" and series.data == [[0, 1], [0, 2]]
+
+
+def test_a_new_reason_is_one():
+    series = TimeSeries("Rain", data=[[0, 1], [0, 2]])
+    store  = WaterStore("Tank", initial_storage=3.0, lower_bound=5.0, upper_bound=1.0)
+    graph  = model(series, store)
+    values = {"data": [[0, 1], [1, 2], [1, 3]]}
+    assert editing.parameters_problem(graph, series.id, values) == (
+        "Time values must be strictly increasing (row 3)")
+    with pytest.raises(editing.EditError):
+        editing.set_parameters(graph, series.id, values)
+    assert series.data == [[0, 1], [0, 2]]
+
+    assert editing.set_parameters(graph, store.id, {"initial_storage": 7.0}) == []
+    assert editing.parameters_problem(graph, store.id, {"upper_bound": 6.0}) == (
+        "Initial storage (7) must be from 5 to 6")
+    assert editing.set_parameters(graph, store.id, {"upper_bound": 9.0}) == []
+    assert store.validate() == [] and (store.initial_storage, store.upper_bound) == (7.0, 9.0)
+
+
+def test_a_volume_of_a_reservoir_below_zero_is_refused():
+    new = Reservoir("New")
+    graph = model(new)
+    for key, label in (("min_volume", "Minimum volume"), ("initial_volume", "Initial volume")):
+        lake = Reservoir("Lake", initial_volume=5.0, min_volume=-9.0)
+        assert editing.parameters_problem(model(lake), lake.id, {key: -1.0}) == f"{label} must be 0 or more"
+    assert editing.parameters_problem(graph, new.id, {"min_volume": -1.0}) == "Minimum volume must be 0 or more"
+    assert editing.parameters_problem(graph, new.id, {"max_volume": -1.0}) != ""
+
+    old = Reservoir("Old", initial_volume=-2.0, min_volume=-5.0, max_volume=-1.0)
+    graph = model(old)
+    assert old.validate() == []
+    assert editing.set_parameters(graph, old.id, old.parameters() | {"flow_units": "ML/day"}) == []
+    assert editing.set_parameters(graph, old.id, {"max_volume": 5.0}) == []
+    assert (old.initial_volume, old.min_volume, old.max_volume) == (-2.0, -5.0, 5.0)
+
+
+@pytest.mark.parametrize("rows, reason", [
+    ([["Town", -1, 5], ["Farm", 1, ""]], "Demands, row 2: Demand needs a number"),
+    ([["Town", -1, 5], ["Town", 1, 5]],
+     "Demands, row 2 (Town): Name is already used in row 1, even if capital letters differ"),
+])
+def test_an_old_reason_hides_none_that_would_break_the_file(rows, reason):
+    """The check stops at the first thing that is wrong in a table, here in row 1 from the start."""
+    share = Allocator("Share", demands=[["Town", -1, 5], ["Farm", 1, 5]])
+    one, two = Constant("One"), Constant("Two")
+    graph = model(share, one, two)
+    editing.link(graph, one.id, "value", share.id, "Town_demand")
+    editing.link(graph, two.id, "value", share.id, "Farm_demand")
+    before = snapshot.take(graph, run_settings(2))
+    assert editing.parameters_problem(graph, share.id, {"demands": rows}) == reason
+    with pytest.raises(editing.EditError):
+        editing.set_parameters(graph, share.id, {"demands": rows}, [0, 1])
+    assert snapshot.take(graph, run_settings(2)) == before
+
+    # A value that can be in a file is another matter
+    assert editing.set_parameters(graph, share.id, {"demands": [["Town", -1, 5], ["Farm", 1, 8]]}) == []
+    snapshot.restore(snapshot.take(graph, run_settings(2)))
 
 
 def test_units_of_a_file_that_are_not_in_the_list_can_stay():

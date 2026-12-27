@@ -53,9 +53,9 @@ class Reservoir(PlainElement):
               options=tuple((units, units) for units in VOLUME_UNITS)),
         Field("flow_units", "Flow units", "choice", "m3/day",
               options=tuple((units, units) for units in FLOW_UNITS)),
-        Field("initial_volume", "Initial volume", "number", 0.0),
-        Field("min_volume", "Minimum volume", "number", 0.0),
-        Field("max_volume", "Maximum volume", "number", None, optional=True),
+        Field("initial_volume", "Initial volume", "number", 0.0, low=0),
+        Field("min_volume", "Minimum volume", "number", 0.0, low=0),
+        Field("max_volume", "Maximum volume", "number", None, low=0, optional=True),
         Field("bathymetry", "Bathymetry", "table", (), columns=(
             Field("elevation", "Elevation", "number", 0.0),
             Field("volume", "Volume", "number", 0.0),

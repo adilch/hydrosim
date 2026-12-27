@@ -18,6 +18,7 @@ from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase, ModelFile
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 
@@ -372,8 +373,10 @@ def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> s
     named with its place: "Cases, row 2, If: …". One that would make a loop is no reason if
     the element has it already, in any place: it came from a file, or before what it names.
 
-    For the older elements see _problem_of_plain(). The formula of an Expression has no place
-    in the reason, and must not name what does not exist.
+    What the check of the element says already as it is, in the same words, is no reason: values
+    are set one at a time, and a new Time Series gets its units before its table.
+
+    The formula of an Expression has no place in the reason, and must not name what does not exist.
     """
     return _problem_after(
         graph, graph.get_element(element_id), _with_parameters(graph, element_id, values))
@@ -690,7 +693,7 @@ def _problem_after(
     """Why an element cannot become like its changed copy, see parameters_problem()."""
     if isinstance(element, PlainElement):
         return _problem_of_plain(graph, element, changed)
-    problem = _first_error(changed)
+    problem = _new_error(element, changed) or _hidden_problem(element, changed)
     if problem:
         return problem
     present = element.formulas()
@@ -706,29 +709,46 @@ def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainEl
     """
     The same for an older element. Its validate() can only check values of the right kind, and
     lets some pass that no file may be refused for now, such as an elevation without a volume.
-    So the new values are looked at before and after it. Those that stay are no reason here.
-
-    A formula that is left alone is none either, so that the units can be set before it.
+    So the new values are looked at before and after it.
     """
+    def problem(field: Field, value: object) -> str:
+        if field.kind == "formula":
+            return formula_problem(graph, element.id, value) or unknown_names(graph, value)
+        return field.problem(value)
+
     new = changed.new_values(element)
-    problem = _first(field.wrong_kind(value) for field, value in new)
-    if problem:
+    return (_first(field.wrong_kind(value) for field, value in new)
+            or _new_error(element, changed)
+            or _first(problem(field, value) for field, value in new))
+
+
+def _new_error(element: ElementBase, changed: ElementBase) -> str:
+    """
+    The first reason that validate() gives for the changed copy and not for the element as it
+    is, without the name, or "". What is wrong already is no reason to refuse other values.
+    """
+    present = {error.message for error in element.validate()}
+    return _first(error.message.removeprefix(f"'{element.name}': ")
+                  for error in changed.validate() if error.message not in present)
+
+
+def _hidden_problem(element: FieldElement, changed: FieldElement) -> str:
+    """
+    What validate() does not tell of the new values where something was wrong before, since it
+    stops at the first thing in a table, and with which the model could not be opened again: a
+    value of the wrong kind, and names of outlets that cannot be told apart.
+    """
+    before, after = element.parameters(), changed.parameters()
+    problem = _first(field.wrong_kind(after[field.key])
+                     for field in filter(changed.applies, changed.present_fields())
+                     if repr(after[field.key]) != repr(before[field.key]))
+    if problem or changed.outlet_names() == element.outlet_names():
         return problem
-    if isinstance(changed, Expression):
-        formula = changed.formula
-        return "" if formula == element.formula else (
-            formula_problem(graph, element.id, formula) or unknown_names(graph, formula))
-    return _first_error(changed) or _first(field.problem(value) for field, value in new)
+    return _first(changed.outlet_problems())
 
 
 def _first(problems: Iterable[str]) -> str:
     return next(filter(None, problems), "")
-
-
-def _first_error(element: ElementBase) -> str:
-    """The first reason that validate() gives, without the name of the element, or ""."""
-    errors = element.validate()
-    return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
 
 
 def _outlet_table(element: FieldElement | PlainElement) -> list:

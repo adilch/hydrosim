@@ -586,10 +586,13 @@ def open_cell(qtbot, table, row, column):
 
 
 def test_a_cell_counts_while_it_is_typed(dialog_of, qtbot):
-    """Or OK would stay off after the only bad cell was corrected."""
+    """
+    Or OK would stay off after the only bad cell was corrected. What was wrong before the
+    dialog opened is no reason to refuse anything.
+    """
     sample = Sample("S", users=[["Town", 1, -1]])
     dialog = dialog_of(sample)
-    assert reason(dialog) == "Users, row 1: Demand must be 0 or more"
+    assert reason(dialog) == "" and dialog._ok_btn.isEnabled()
     editor = open_cell(qtbot, dialog.findChild(QTableWidget), 0, 2)
     type_into(qtbot, editor, "24")
     editor.setCursorPosition(1)
@@ -772,9 +775,12 @@ def test_wrong_values_in_fields_that_do_not_apply(dialog_of, qtbot, value):
 
 
 def test_wrong_values_can_be_put_right(dialog_of, qtbot):
-    reach = Reach("R", method="table", shares="x", count=2.5, weight=None, note=5,
-                  steady=1, rule="", side="up")
-    form = dialog_of(reach)._form
+    """They are named once their fields apply. If these did before, the values are no new reason."""
+    wrong = dict(shares="x", count=2.5, weight=None, note=5, steady=1, rule="", side="up")
+    assert dialog_of(Reach("R", method="table", **wrong))._form.problem() == ""
+
+    form = dialog_of(Reach("R", method="delay", **wrong))._form
+    form._editors["method"].setCurrentText("Table")
     table = form._editors["shares"]
     for key in ("count", "weight", "note", "rule"):
         assert form._editors[key].text() == ""
