@@ -77,38 +77,30 @@ def formula_tooltip(text: str) -> str:
     return f"<p style='white-space: pre-wrap'>{html.escape(text[:MOST_CHARACTERS])}</p>"
 
 
-# ── A line to type in ─────────────────────────────────────────────────────────
+# ── The list of names ─────────────────────────────────────────────────────────
 
-class FormulaLine(QLineEdit):
+class OffersNames:
     """
-    One line with a formula in its colours. While a name is typed, a list offers those that
-    begin like it. Down and Up choose one, and Enter, Tab or a click put it in. As long as
-    nothing is chosen, Enter and Tab do the same as without the list. Escape closes it.
+    For a field with a formula: while a name is typed, a list offers those that begin like it. Down
+    and Up choose one, and Enter, Tab or a click put it in. As long as nothing is chosen, Enter and
+    Tab do the same as without the list. Escape closes it. The field says where its cursor is, and
+    puts a name in.
     """
 
     _WORD = re.compile(r"(?<![\w.])[A-Za-z_]\w*(\.\w*)?$")
+    _offer: QCompleter | None = None
 
-    def __init__(self, words: FormulaWords, text: str = "", parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setFont(theme.font(13, mono=True))
-        self._words = words
-        self._offer = QCompleter(words.references, self)
-        self._offer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        # Not setCompleter(), which would replace the whole formula
-        self._offer.setWidget(self)
-        self._offer.activated[str].connect(self._put_in)
-        self._offer.popup().installEventFilter(self)
-        self.textChanged.connect(self._on_text)
-        self.textEdited.connect(self._offer_names)
-        self.setText(text)
-        self._on_text(text)
-
-    def set_words(self, words: FormulaWords) -> None:
-        """Take the names and colours of the model as it is now."""
-        if words.references != self._words.references:
+    def offer_names_of(self, words: FormulaWords) -> None:
+        """Offer these names from now on."""
+        if self._offer is None:
+            self._offer = QCompleter(words.references, self)
+            self._offer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            # Not setCompleter() of a line, which would replace the whole formula
+            self._offer.setWidget(self)
+            self._offer.activated[str].connect(self._put_in)
+            self._offer.popup().installEventFilter(self)
+        elif words.references != self._offer.model().stringList():
             self._offer.model().setStringList(words.references)
-        self._words = words
-        self._on_text(self.text())
 
     def eventFilter(self, popup: QObject, event: QEvent) -> bool:
         """The keys while the list is open, which gets them all."""
@@ -136,24 +128,74 @@ class FormulaLine(QLineEdit):
             if chosen.isValid():
                 self._put_in(chosen.data())
 
-    def _word(self) -> str:
-        """The part of a name on the left of the cursor, unless the cursor is within a word."""
-        before, after = self.text()[:self.cursorPosition()], self.text()[self.cursorPosition():]
-        word = self._WORD.search(before)
-        return word[0] if word and not re.match(r"[\w.]", after) else ""
+    def is_list_open(self) -> bool:
+        return self._offer.popup().isVisible()
 
-    def _offer_names(self) -> None:
+    def hide_list(self) -> None:
+        self._offer.popup().hide()
+
+    def offer_names(self, *_, is_asked: bool = False) -> None:
+        """
+        Offer the names that begin like the word at the cursor. If the user has asked for them, that is
+        all as long as there is no word, and the first is chosen.
+        """
         word, offer = self._word(), self._offer
         offer.setCompletionPrefix(word)
-        count = offer.completionCount() if word else 0
-        if not count or (count == 1 and offer.currentCompletion().lower() == word.lower()):
+        count = offer.completionCount() if word or is_asked else 0
+        is_there = count == 1 and offer.currentCompletion().lower() == word.lower()
+        if not count or (is_there and not is_asked):
             offer.popup().hide()
             return
         popup = offer.popup()
-        popup.setCurrentIndex(offer.completionModel().index(-1, 0))      # nothing is chosen
-        below = self.cursorRect()
+        popup.setCurrentIndex(offer.completionModel().index(0 if is_asked else -1, 0))      # -1 chooses nothing
+        below = self._place_of_cursor()
         below.setWidth(popup.sizeHintForColumn(0) + popup.verticalScrollBar().sizeHint().width() + 8)
         offer.complete(below)
+
+    def _word(self) -> str:
+        """The part of a name on the left of the cursor, unless the cursor is within a word."""
+        before, after = self._around_cursor()
+        word = self._WORD.search(before)
+        return word[0] if word and not re.match(r"[\w.]", after) else ""
+
+    def _around_cursor(self) -> tuple[str, str]:
+        """The text before the cursor and the text after it."""
+        raise NotImplementedError
+
+    def _place_of_cursor(self) -> QRect:
+        raise NotImplementedError
+
+    def _put_in(self, name: str) -> None:
+        """Put a name in, in place of the word at the cursor."""
+        raise NotImplementedError
+
+
+# ── A line to type in ─────────────────────────────────────────────────────────
+
+class FormulaLine(OffersNames, QLineEdit):
+    """One line with a formula in its colours, which offers names."""
+
+    def __init__(self, words: FormulaWords, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFont(theme.font(13, mono=True))
+        self._words = words
+        self.offer_names_of(words)
+        self.textChanged.connect(self._on_text)
+        self.textEdited.connect(self.offer_names)
+        self.setText(text)
+        self._on_text(text)
+
+    def set_words(self, words: FormulaWords) -> None:
+        """Take the names and colours of the model as it is now."""
+        self.offer_names_of(words)
+        self._words = words
+        self._on_text(self.text())
+
+    def _around_cursor(self) -> tuple[str, str]:
+        return self.text()[:self.cursorPosition()], self.text()[self.cursorPosition():]
+
+    def _place_of_cursor(self) -> QRect:
+        return self.cursorRect()
 
     def _put_in(self, name: str) -> None:
         length = len(self._word())

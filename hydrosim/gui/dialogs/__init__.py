@@ -3,16 +3,18 @@ Base dialog class shared by all element property dialogs.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QTextLayout, QTextOption
+import re
+
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QAction, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QDialog, QDoubleSpinBox, QHBoxLayout, QLabel,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget, QSizePolicy,
+    QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget, QSizePolicy,
 )
 
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, DIALOG_ICON_BG, ERR_RED, ON_ACCENT,
+    BORDER_SUBTLE, DIALOG_ICON_BG, ERR_DARK, ERR_RED, ON_ACCENT,
     PANEL_BG, SEL_BLUE, SEL_BLUE_HOVER, SEL_BLUE_OFF, SEL_TINT, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
@@ -120,6 +122,40 @@ def ok_and_cancel() -> tuple[QPushButton, QPushButton]:
         f"QPushButton:disabled {{ background: {SEL_TINT}; border-color: {SEL_TINT}; color: {SEL_BLUE_OFF}; }}"
     )
     return ok, cancel
+
+
+class PanelButton(QToolButton):
+    """
+    A command as a button of the details panel. A click leaves the keyboard where it is, and the Tab
+    key gives it.
+    """
+
+    def __init__(self, command: QAction):
+        super().__init__()
+        self.setFont(theme.font(13))
+        self.setIconSize(QSize(16, 16))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setDefaultAction(command)
+
+
+class RedReason(QLabel):
+    """Why a value cannot be set, in as many lines as that needs."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFont(theme.font(12))
+        self.setStyleSheet(f"color: {ERR_DARK};")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def show_reason(self, reason: str) -> None:
+        self.setText(self.breakable(reason))
+
+    @staticmethod
+    def breakable(text: str) -> str:
+        """For a label, which breaks a line only between words. A name can be longer than a line."""
+        return re.sub(r"(\S{16})(?=\S)", "\\1\u200b", text)
 
 
 class BaseElementDialog(QDialog):

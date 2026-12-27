@@ -1254,10 +1254,10 @@ class MainWindow(QMainWindow):
         """Add a new element and select it alone. `show` moves the view if it cannot be seen."""
         editing.add(self._graph, element)
         self._after_edit()
-        self._select_new([element.id], show)
+        self._select_alone([element.id], show)
 
-    def _select_new(self, element_ids: list[str], show: bool) -> None:
-        """Select these elements alone, after they were added. `show` as in _add_element()."""
+    def _select_alone(self, element_ids: list[str], show: bool) -> None:
+        """Select these elements alone, such as new ones. `show` as in _add_element()."""
         cards = [self._scene.element_items[element_id] for element_id in element_ids]
         self._scene.clearSelection()
         for card in cards:
@@ -1274,10 +1274,10 @@ class MainWindow(QMainWindow):
         base = "Result" if type_name == "TimeHistoryResult" else type_name
         return klass(name=editing.free_name(self._graph, base), position=position)
 
-    def _open_property_dialog(self, element: "ElementBase", **begin_with) -> None:  # type: ignore
-        """Open the appropriate property dialog for an element. It gets `begin_with`, such as a name to insert."""
+    def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
+        """Open the appropriate property dialog for an element."""
         klass = catalogue.entry(type(element).__name__).dialog
-        dlg = klass(element, self._graph, parent=self, **begin_with)
+        dlg = klass(element, self._graph, parent=self)
         old_name = element.name
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
@@ -1335,6 +1335,7 @@ class MainWindow(QMainWindow):
         """User dragged from the dot of one element onto another, and let go at this place of the screen."""
         if not {from_id, to_id} <= self._graph.elements.keys():
             return
+        self._set_what_is_typed()
         choices = editing.link_choices(self._graph, from_id, to_id)
         if not choices:
             self._pointer_message.show_at(place, sentences(editing.no_link_reason(self._graph, from_id, to_id)))
@@ -1344,8 +1345,31 @@ class MainWindow(QMainWindow):
             return
         if choice.to_port:
             self._link(from_id, choice.from_port, to_id, choice.to_port)
-        else:       # the link comes with a formula that names the element
-            self._open_property_dialog(self._graph.get_element(to_id), insert=choice.names)
+        else:
+            self._write_into_formula(to_id, choice.names)
+
+    def _write_into_formula(self, element_id: str, names: str) -> None:
+        """
+        An element was dropped on an Expression that does not name it yet, and the link comes with the
+        name. Alone it is a formula at once. Beside other text it is put into the box of the details
+        panel, and the user completes the formula there.
+        """
+        typed = self._details.unset_formula(element_id)
+        text  = self._graph.get_element(element_id).formula if typed is None else typed
+        if not text.strip():
+            try:
+                removed_links = editing.set_parameters(self._graph, element_id, {"formula": names})
+            except editing.EditError as exc:        # the name comes from a file that was changed by hand
+                self._warn("Cannot Connect", str(exc))
+            else:
+                self._on_element_edited(removed_links, "")
+            return
+        card = self._scene.element_items[element_id]
+        if self._scene.selectedItems() != [card]:       # else what is typed there would be dropped
+            self._select_alone([element_id], show=False)
+        if not self._act_details.isChecked():
+            self._act_details.trigger()
+        self._details.insert_into_formula(names)
 
     def _ask_which_link(self, choices: list[editing.LinkChoice], place: QPoint) -> editing.LinkChoice | None:
         """A menu with the links that a drop can mean. None if the user closes it without choosing one."""
@@ -1390,7 +1414,7 @@ class MainWindow(QMainWindow):
             return
         self._pastes += 1
         self._after_edit()
-        self._select_new(element_ids, show=True)
+        self._select_alone(element_ids, show=True)
         if not_kept:
             self._warn("Links not kept", "\n".join((
                 "These links of the originals could not be kept in the copies:",

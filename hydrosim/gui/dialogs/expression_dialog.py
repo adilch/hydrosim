@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QSyntaxHighlighter, QTextCursor, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs.formula_box import FormulaHighlighter as _FormulaHighlighter, tested
 from hydrosim.gui.dialogs.formula_text import FormulaWords
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
@@ -17,52 +17,20 @@ from hydrosim.gui.styles.theme import (
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
-from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser
 
 _RESULT_SHAPE = "border-radius: 12px; padding: 4px 12px; "
-
-# ── Syntax highlighter ────────────────────────────────────────────────────────
-
-class _FormulaHighlighter(QSyntaxHighlighter):
-    """The colours of a formula of any number of lines. One that is too long has none."""
-
-    def __init__(self, doc: QTextDocument, words: FormulaWords):
-        super().__init__(doc)
-        self._words = words
-        self._has_colours = not self._is_too_long()
-        doc.contentsChanged.connect(self._follow_length)
-
-    def _is_too_long(self) -> bool:
-        return self.document().characterCount() - 1 > MOST_CHARACTERS   # it counts the end too
-
-    def _follow_length(self) -> None:
-        """At the limit all lines get or lose their colours, and not only the one that was edited."""
-        if self._has_colours == self._is_too_long():
-            self._has_colours = not self._has_colours
-            self.rehighlight()
-
-    def highlightBlock(self, text: str) -> None:
-        if self._is_too_long():
-            return
-        for start, length, look in self._words.coloured_parts(text):
-            self.setFormat(start, length, look)
 
 
 # ── Expression Dialog ─────────────────────────────────────────────────────────
 
 class ExpressionDialog(BaseElementDialog):
-    """`insert` is a name to begin with at the end of the formula, as if the user had just chosen it."""
-
-    def __init__(self, element: Expression, graph, parent=None, insert: str = ""):
+    def __init__(self, element: Expression, graph, parent=None):
         self._name_field  = None
         self._name_err    = None
         self._formula_edit = None
         self._words = FormulaWords(graph, element)
         super().__init__(element, graph, parent, min_width=580)
         self.resize(580, 520)
-        if insert:
-            self._formula_edit.moveCursor(QTextCursor.MoveOperation.End)
-            self._insert_ref(f" {insert}" if self._formula() else insert)
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()
@@ -191,15 +159,9 @@ class ExpressionDialog(BaseElementDialog):
         formula = self._formula()
         if not formula:
             return
-        try:
-            # Simple evaluation with 0 for all inputs
-            inputs = {ref: 0.0 for ref in ExpressionParser.extract_references(formula)}
-            parser = ExpressionParser(formula, {k.lower(): k for k in inputs})
-            val = parser.evaluate(inputs, t=0.0, dt=1.0)
-            self._show_result(f"= {val:.6g}  {self._units_field.text()}",
-                              f"background: {OK_TINT}; color: {OK_DARK}; font-weight: 600;")
-        except Exception as exc:
-            self._show_result(f"Error: {exc}", f"background: {ERR_TINT}; color: {ERR_RED};")
+        said, is_value = tested(formula, self._units_field.text())
+        self._show_result(said, f"background: {OK_TINT}; color: {OK_DARK}; font-weight: 600;" if is_value
+                          else f"background: {ERR_TINT}; color: {ERR_RED};")
 
     def _show_result(self, text: str, look: str) -> None:
         """In one line if there is room for it, and else in as many as it needs."""

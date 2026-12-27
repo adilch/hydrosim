@@ -18,6 +18,15 @@ def is_undo_of_window(event: QEvent, typed_in: QLineEdit | QTextDocument) -> boo
             or event.matches(QKeySequence.StandardKey.Redo) and not typed_in.isRedoAvailable())
 
 
+def ends_typing(event: QEvent) -> bool:
+    """Whether the user presses Enter in a box, or leaves it for another part of the window."""
+    if event.type() == QEvent.Type.KeyPress:
+        return event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+    # Another program or the menu of the box itself gives the keyboard back
+    return event.type() == QEvent.Type.FocusOut and event.reason() not in (
+        Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason)
+
+
 def is_key_of_field(event: QEvent, field: QWidget, words: QWidget) -> bool:
     """
     To ask for every event of a list of words that is open below a field. The list gets all keys, and

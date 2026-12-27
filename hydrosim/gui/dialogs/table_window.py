@@ -12,8 +12,8 @@ from PyQt6.QtWidgets import (
     QDialog, QHBoxLayout, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import ok_and_cancel
-from hydrosim.gui.dialogs.field_dialog import CellDelegate, FieldTable, RedReason, TableEditor
+from hydrosim.gui.dialogs import RedReason, ok_and_cancel
+from hydrosim.gui.dialogs.field_dialog import CellDelegate, FieldTable, TableEditor
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
 from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.styles.theme import (

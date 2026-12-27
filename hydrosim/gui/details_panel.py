@@ -8,20 +8,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from itertools import pairwise
-from math import ceil
 
 from PyQt6.QtCore import QEvent, QLocale, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QFontMetricsF, QTextLayout, QTextOption
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
 from hydrosim.gui.details_links import ElementLinks
-from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox, PanelButton, ends_typing
+from hydrosim.gui.dialogs import PanelButton
+from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox
+from hydrosim.gui.dialogs.formula_box import FormulaWindow
+from hydrosim.gui.dialogs.growing_box import GrowingBox
 from hydrosim.gui.dialogs.table_window import TableWindow
-from hydrosim.gui.keyboard import LeavesKeyboard, is_undo_of_window
+from hydrosim.gui.keyboard import LeavesKeyboard, ends_typing, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.base import ElementBase, SimulationSettings
@@ -54,7 +56,7 @@ def selection_text(elements: int, links: int) -> str:
     return f"{' and '.join(counts)} selected"
 
 
-class DescriptionBox(QPlainTextEdit):
+class DescriptionBox(GrowingBox):
     """
     The description of the model or of an element, in a box that is as high as its text needs, within limits. It is
     `described` when the user presses Enter or leaves the box, if the text is another one then.
@@ -63,15 +65,11 @@ class DescriptionBox(QPlainTextEdit):
     described = pyqtSignal(str)
 
     def __init__(self):
-        super().__init__()
+        super().__init__(rows=(1, theme.DETAILS_TEXT_ROWS))
         self._given = ""        # what the model has
         self._shown = ""        # the same as the box writes it, which knows only one kind of line end
         self.setFont(theme.font(13))
         self.setAccessibleName("Description")
-        self.setTabChangesFocus(True)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.textChanged.connect(self._fit)
 
     def show_text(self, text: str, drop_typed: bool = False) -> None:
         """
@@ -95,12 +93,6 @@ class DescriptionBox(QPlainTextEdit):
             self._given = self._shown = text
             self.described.emit(text)
 
-    def event(self, event: QEvent) -> bool:
-        if is_undo_of_window(event, self.document()):
-            event.ignore()
-            return False
-        return super().event(event)
-
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.set_typed()
@@ -109,52 +101,8 @@ class DescriptionBox(QPlainTextEdit):
 
     def focusOutEvent(self, event) -> None:
         super().focusOutEvent(event)
-        # Another program or the menu of the box itself gives the keyboard back
-        if event.reason() not in (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason):
+        if ends_typing(event):
             self.set_typed()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._fit()
-
-    def _fit(self) -> None:
-        # Qt would keep a bar that is there only because it makes the lines shorter itself
-        fits = self._lines(self.width()) <= theme.DETAILS_TEXT_ROWS
-        self.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff if fits else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.updateGeometry()
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        """As high as the text in this width, up to so many lines. A longer one scrolls."""
-        lines = min(self._lines(width), theme.DETAILS_TEXT_ROWS)
-        return ceil(lines * QFontMetricsF(self.font()).lineSpacing() + self._around()) + 1      # with less, it scrolls
-
-    def _around(self) -> float:
-        """What the frame and the margins take, on both sides together."""
-        self.ensurePolished()       # the style sheet gives the frame its width
-        return 2 * (self.frameWidth() + self.document().documentMargin())
-
-    def _lines(self, width: int) -> int:
-        """How many lines the text needs in this width. Those of a long text are not all counted."""
-        lines, block = 0, self.document().firstBlock()
-        while block.isValid() and lines <= theme.DETAILS_TEXT_ROWS:
-            lines += self._lines_of(block.text(), width - self._around())
-            block = block.next()
-        return lines
-
-    def _lines_of(self, text: str, width: float) -> int:
-        """How many lines a paragraph needs, as far as that counts."""
-        layout, option = QTextLayout(text, self.font()), QTextOption()
-        option.setWrapMode(self.wordWrapMode())
-        layout.setTextOption(option)
-        layout.beginLayout()
-        while layout.lineCount() <= theme.DETAILS_TEXT_ROWS and (line := layout.createLine()).isValid():
-            line.setLineWidth(width)
-        layout.endLayout()
-        return max(1, layout.lineCount())
 
 
 class ElementValues(QWidget):
@@ -163,8 +111,9 @@ class ElementValues(QWidget):
     has finished it, and `edited` says so. One that is not allowed stays in its box, in red.
     """
 
-    edited          = pyqtSignal(list, str)     # as in DetailsPanel
-    table_requested = pyqtSignal(str)           # as in FieldForm
+    edited           = pyqtSignal(list, str)    # as in DetailsPanel
+    table_requested  = pyqtSignal(str)          # as in FieldForm
+    larger_requested = pyqtSignal(str)          # as in FieldForm
 
     def __init__(self, graph: ModelGraph, element: ElementBase):
         super().__init__()
@@ -181,6 +130,7 @@ class ElementValues(QWidget):
         self.form = FieldForm(element, graph, in_panel=True)
         self.form.committed.connect(self._set_value)
         self.form.table_requested.connect(self.table_requested)
+        self.form.larger_requested.connect(self.larger_requested)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -188,6 +138,9 @@ class ElementValues(QWidget):
         for part in (self.name_row, LabelledBox("Description", self.description_box, bold=False), self.form):
             layout.addWidget(part)
         self.description_box.textChanged.connect(layout.activate)
+
+    def is_for(self, element_id: str) -> bool:
+        return self._element.id == element_id
 
     def is_of(self, element: ElementBase) -> bool:
         """Whether it has the boxes for this element. An undo makes another object of the same one."""
@@ -225,6 +178,25 @@ class ElementValues(QWidget):
             self.edited.emit(window.removed_links, "")
         self.form.button_of(tables[0].key).setFocus()
         window.deleteLater()
+
+    def edit_formula(self, key: str) -> None:
+        """Open the window of a formula, with what is typed in its box. Cancel leaves that there."""
+        if not self._is_there():
+            return
+        box    = self.form.formula_box()
+        window = FormulaWindow(self._element, self._graph, self.window(), typed=box.text())
+        is_ok  = bool(window.exec())
+        if is_ok and window.is_changed:
+            self.edited.emit(window.removed_links, "")
+        elif is_ok:
+            self.form.put_back(key)
+        box.setFocus()
+        window.deleteLater()
+
+    def unset_formula(self) -> str | None:
+        """What is typed in the box of a formula and not set, or None."""
+        box = self.form.formula_box()
+        return box.text() if box and self.form.is_new(self.form.key_of(box)) else None
 
     def set_typed(self, box: QWidget) -> None:
         """Set what is typed in this box, as if the user left it."""
@@ -496,6 +468,7 @@ class DetailsPanel(LeavesKeyboard):
             self._values = ElementValues(graph, element)
             self._values.edited.connect(self.edited)
             self._values.table_requested.connect(self._open_table)
+            self._values.larger_requested.connect(self._open_formula)
             in_page = self._element_page.layout()
             in_page.insertWidget(in_page.indexOf(self._links), self._values)
             self._scroll.verticalScrollBar().setValue(0)
@@ -513,7 +486,7 @@ class DetailsPanel(LeavesKeyboard):
         for part in passed_over:
             part.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-    # ── Tables ────────────────────────────────────────────────────────────────
+    # ── Tables and formulas ───────────────────────────────────────────────────
 
     def open_table(self) -> None:
         """
@@ -526,6 +499,26 @@ class DetailsPanel(LeavesKeyboard):
         self.apply_pending()        # it is a command
         if self._values:
             self._values.edit_table(key)
+
+    def _open_formula(self, key: str) -> None:
+        holder = self._field_with_keyboard()
+        if holder is None or not self._values.form.formula_box().isAncestorOf(holder):
+            self.apply_pending()        # what is typed in the formula itself goes into the window
+        self._values.edit_formula(key)
+
+    def unset_formula(self, element_id: str) -> str | None:
+        """What is typed as the formula of this element and not set. None if there is nothing, or if it is not shown."""
+        return self._values.unset_formula() if self._values and self._values.is_for(element_id) else None
+
+    def insert_into_formula(self, names: str) -> None:
+        """
+        Put a name into the formula of the element that is shown, where the cursor was last. The user
+        goes on there, and nothing is set before that is finished.
+        """
+        box = self._values.form.formula_box()
+        box.insert(names)
+        box.setFocus()
+        self._scroll.ensureWidgetVisible(box)
 
     # ── What is typed ─────────────────────────────────────────────────────────
 

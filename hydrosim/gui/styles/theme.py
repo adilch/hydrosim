@@ -203,6 +203,8 @@ FORM_FIELD_GAP   = 10   # between two fields
 FORM_LABEL_GAP   = 3    # between a value and its label or help
 FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
+FORMULA_ROWS     = (2, 6)       # of the box of a formula, at least and at most. A longer one scrolls
+FORMULA_WINDOW   = (640, 360)   # the window with the same box
 
 # ── Storage indicator (WaterStore dialog) ──────────────────────────────────────
 STORAGE_FILL_TOP     = "#4AA3DA"   # the light end of the fill, which goes on to CAT_STOCK

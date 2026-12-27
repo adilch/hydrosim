@@ -564,7 +564,7 @@ def no_link_reason(graph: ModelGraph, from_id: str, to_id: str) -> str:
             return (f"The formulas of '{target.name}' use '{source.name}', "
                     "but another element is linked there already")
         return (f"The formulas of '{target.name}' do not use '{source.name}', "
-                f"so open '{target.name}' and write the name there")
+                f"so select '{target.name}' and write the name there")
     if not target.output_ports:
         return (f"'{target.name}' shows {len(target.growing_inputs())} series already, "
                 "and a chart can show no more")

@@ -1688,7 +1688,7 @@ def test_a_drop_on_a_selector():
     unlink(g, pick, "Rain")
     assert dropped(g, "Rain", "Pick") == [("value", "Rain", "")]
     assert why_not(g, "Snow", "Pick") == (
-        "The formulas of 'Pick' do not use 'Snow', so open 'Pick' and write the name there")
+        "The formulas of 'Pick' do not use 'Snow', so select 'Pick' and write the name there")
 
 
 def test_a_drop_that_would_make_a_loop():

@@ -175,8 +175,9 @@ QComboBox QAbstractItemView::item:hover {
 }
 
 /* ── A value that cannot be set ──────────────────────────────────────────── */
-QLineEdit[wrong="true"], QDoubleSpinBox[wrong="true"], QComboBox[wrong="true"],
-QLineEdit[wrong="true"]:focus, QDoubleSpinBox[wrong="true"]:focus, QComboBox[wrong="true"]:focus {
+QLineEdit[wrong="true"], QPlainTextEdit[wrong="true"], QDoubleSpinBox[wrong="true"], QComboBox[wrong="true"],
+QLineEdit[wrong="true"]:focus, QPlainTextEdit[wrong="true"]:focus, QDoubleSpinBox[wrong="true"]:focus,
+QComboBox[wrong="true"]:focus {
     background: @ERR_TINT@;
     border-color: @ERR_RED@;
 }
@@ -807,7 +808,7 @@ DetailsPanel {
     border-left: 1px solid @BORDER_SUBTLE@;
 }
 DetailsPanel QScrollArea, QWidget#details_pages { background: transparent; }
-DescriptionBox { padding: 2px; }        /* the same on all sides, or its height is wrong */
+GrowingBox { padding: 2px; }        /* the same on all sides, or its height is wrong */
 PanelButton {
     background: @PANEL_BG@;
     border: 1px solid @BORDER_STRONG@;

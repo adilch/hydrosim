@@ -43,7 +43,7 @@ class Expression(PlainElement):
     """
 
     FIELDS = (
-        Field("formula", "Formula", "formula", ""),
+        Field("formula", "Formula", "formula", "", box=True),
         Field("output_units", "Output units", "text", "-"),
     )
 

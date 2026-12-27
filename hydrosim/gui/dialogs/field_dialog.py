@@ -6,7 +6,6 @@ same form.
 from __future__ import annotations
 
 import copy
-import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -14,22 +13,24 @@ from dataclasses import replace
 from functools import partial
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.commands import Command
-from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
+from hydrosim.gui.dialogs import (
+    COMMON_UNITS, BaseElementDialog, NumberBox, PanelButton, RedReason, number_text,
+)
+from hydrosim.gui.dialogs.formula_box import FormulaBox
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
+from hydrosim.gui.dialogs.growing_box import make_room
 from hydrosim.gui.dialogs.number_table import import_csv
-from hydrosim.gui.keyboard import is_key_of_field, is_undo_of_window
+from hydrosim.gui.keyboard import ends_typing, is_key_of_field, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    ERR_DARK, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
-    TEXT_SECONDARY,
+    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
@@ -57,12 +58,14 @@ class FieldForm(QWidget):
 
     In the details panel each value is set in the model by itself. There show_element() shows
     what the model has then, which fields apply follows the element and not what is typed, and
-    a table is a line with its number of rows and a button, which asks for a window to change it in.
+    a table is a line with its number of rows and a button, which asks for a window to change it in,
+    and the formula of an Expression has a FormulaBox.
     """
 
-    changed         = pyqtSignal()
-    committed       = pyqtSignal(str)   # the key of a value: after Enter, on leaving a box to type in, else at once
-    table_requested = pyqtSignal(str)   # the key of a table: its button was clicked
+    changed          = pyqtSignal()
+    committed        = pyqtSignal(str)  # the key of a value: after Enter, on leaving a box to type in, else at once
+    table_requested  = pyqtSignal(str)  # the key of a table: its button was clicked
+    larger_requested = pyqtSignal(str)  # the key of a formula: its button "Larger" was clicked
 
     def __init__(self, element: FieldElement | PlainElement, graph: ModelGraph | None = None,
                  parent: QWidget | None = None, in_panel: bool = False):
@@ -108,6 +111,10 @@ class FieldForm(QWidget):
         """The button that opens a table, in the panel."""
         return self._editors[key].button
 
+    def formula_box(self) -> FormulaBox | None:
+        """The box for the formula of an Expression, in the panel."""
+        return next((editor for editor in self._editors.values() if isinstance(editor, FormulaBox)), None)
+
     def is_new(self, key: str) -> bool:
         """
         Whether the user has made another value of the one that the element has. A text that is
@@ -131,8 +138,10 @@ class FieldForm(QWidget):
         self._words = FormulaWords(graph, element)
         for field in element.FIELDS:
             editor = self._editors[field.key]
-            if isinstance(editor, FormulaLine):
+            if isinstance(editor, (FormulaLine, FormulaBox)):
                 editor.set_words(self._words)
+            if isinstance(editor, FormulaBox):
+                editor.set_units(_units_of(element))
             # (To count the rows of a table takes no time, and to compare them a long one)
             if drop_typed or field.kind == "table" or repr(self._given[field.key]) != repr(before[field.key]):
                 self.put_back(field.key)
@@ -236,6 +245,13 @@ class FieldForm(QWidget):
             editor.button.clicked.connect(lambda: self.table_requested.emit(field.key))
             self._show[field.key] = editor.show_value
             return editor
+        if field.box and self._in_panel:
+            editor = FormulaBox(_text_of(value), self._words, _units_of(self._element))
+            editor.changed.connect(lambda: store(editor.text()))
+            editor.committed.connect(lambda: self.committed.emit(field.key))
+            editor.larger_requested.connect(lambda: self.larger_requested.emit(field.key))
+            self._show[field.key] = lambda shown: editor.show_text(_text_of(shown))
+            return editor
         if field.kind == "yes_no":
             box = QCheckBox(field.label)
             box.setChecked(value is True)
@@ -305,19 +321,20 @@ class FieldForm(QWidget):
         return is_check_box and not self.is_new(key)
 
 
-def ends_typing(event: QEvent) -> bool:
-    """Whether the user presses Enter in a box, or leaves it for another part of the window."""
-    if event.type() == QEvent.Type.KeyPress:
-        return event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-    # Another program or the menu of the box itself gives the keyboard back
-    return event.type() == QEvent.Type.FocusOut and event.reason() not in (
-        Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason)
-
-
 def _typed_texts(editor: QWidget) -> list[str]:
     """What stands in the boxes to type in."""
-    lines = [editor] if isinstance(editor, QLineEdit) else editor.findChildren(QLineEdit)
+    lines = [editor] if isinstance(editor, (QLineEdit, FormulaBox)) else editor.findChildren(QLineEdit)
     return [line.text() for line in lines]
+
+
+def _text_of(value: object) -> str:
+    """A text of the element, or "" for a value that a damaged file has instead."""
+    return value if isinstance(value, str) else ""
+
+
+def _units_of(element: FieldElement | PlainElement) -> str:
+    """The units of what a formula with a box gives."""
+    return _text_of(getattr(element, "output_units", ""))
 
 
 def _is_same(first: object, second: object) -> bool:
@@ -591,21 +608,6 @@ class _WithNoValue(QWidget):
         self._box.show_value(value)
 
 
-class PanelButton(QToolButton):
-    """
-    A command as a button of the details panel. A click leaves the keyboard where it is, and the Tab
-    key gives it.
-    """
-
-    def __init__(self, command: QAction):
-        super().__init__()
-        self.setFont(theme.font(13))
-        self.setIconSize(QSize(16, 16))
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setDefaultAction(command)
-
-
 class _TableLine(QWidget):
     """A table in one line: "365 rows" and the button that opens it."""
 
@@ -639,7 +641,7 @@ def _line(text: str, on_change: Callable[[str], None], line: QLineEdit | None = 
 
 
 def _text_line(field: Field, value: object, store: Store, words: FormulaWords) -> QLineEdit:
-    text = value if isinstance(value, str) else ""
+    text = _text_of(value)
     if field.kind == "formula":
         return _line(text, store, FormulaLine(words))
     if field.key == "units" or field.key.endswith("_units"):
@@ -650,7 +652,7 @@ def _text_line(field: Field, value: object, store: Store, words: FormulaWords) -
 def _show_text(line: QLineEdit, value: object) -> None:
     """Show another text of the element. The cursor stays where it is, as far as that is possible."""
     at = line.cursorPosition() if line.hasFocus() else 0
-    line.setText(value if isinstance(value, str) else "")
+    line.setText(_text_of(value))
     line.setCursorPosition(at)
 
 
@@ -1016,21 +1018,6 @@ def _column(widget: QWidget, spacing: int) -> QVBoxLayout:
     return layout
 
 
-class RedReason(QLabel):
-    """Why a value cannot be set, in as many lines as that needs."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFont(theme.font(12))
-        self.setStyleSheet(f"color: {ERR_DARK};")
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setWordWrap(True)
-
-    def show_reason(self, reason: str) -> None:
-        # A label breaks a line only between words, and a name can be longer than a line
-        self.setText(re.sub(r"(\S{16})(?=\S)", "\\1\u200b", reason))
-
-
 class LabelledBox(QWidget):
     """A box with its label above, its help below, and between them why its value cannot be set."""
 
@@ -1051,6 +1038,7 @@ class LabelledBox(QWidget):
         """In red, as is the edge of the box then. "" takes both away."""
         self._reason.show_reason(reason)
         self._reason.setVisible(bool(reason))
+        make_room(self)
         box = self._box.findChild(QWidget, "box") or self._box
         if bool(box.property("wrong")) != bool(reason):
             box.setProperty("wrong", bool(reason))      # for the style sheet

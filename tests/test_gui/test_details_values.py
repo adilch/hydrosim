@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QLineEdi
 from hydrosim.gui.canvas.element_item import second_line
 from hydrosim.gui.dialogs import COMMON_UNITS, NumberBox
 from hydrosim.gui.dialogs.field_dialog import FieldForm
-from hydrosim.gui.dialogs.formula_text import FormulaLine
+from hydrosim.gui.dialogs.formula_box import FormulaBox
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.elements import (
@@ -386,8 +386,8 @@ def test_a_new_element_with_an_error_takes_its_other_values(window):
 def test_a_formula(window):
     show(window, Constant("Rain"), Expression("Runoff", "1"), Selector("Choice"))
     select(window, ("Runoff",))
-    formula = editor(window, "formula")
-    assert isinstance(formula, FormulaLine)
+    formula = box(window, "formula")
+    assert isinstance(editor(window, "formula"), FormulaBox)
     fill(formula, "Rain * ")
     assert element(window, "Runoff").formula == "1"
     assert reason(window, "formula") == editing.parameters_problem(
@@ -398,7 +398,7 @@ def test_a_formula(window):
 
     editing.rename(window._graph, element(window, "Rain").id, "Storm")
     window._after_edit()
-    assert formula.text() == "Storm * 2"
+    assert editor(window, "formula").text() == "Storm * 2"
     fill(formula, "Sto", leave_with=None)       # the names are those of now
     assert formula._offer.currentCompletion() == "Storm"
 

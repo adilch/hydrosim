@@ -78,7 +78,7 @@ The new element is selected. It has a name such as `Reservoir_1`. Double-click i
 - If only one link is possible, it is made.
 - If several are, a menu lists them, such as *overflow → inflow*. Choose one, or press Escape to make none. An input that has its link already is not in the menu.
 - On a [Time History](#time-history), the link becomes the next line of the chart, up to 8.
-- On an [Expression](#expression) that does not use the element yet, the settings of the Expression open, with the name put at the end of the formula. If the element has several outputs, a menu asks first which one you mean. Complete the formula and press *OK*, and the link is there. In a [Selector](#selector), type the name yourself.
+- On an [Expression](#expression) that does not use the element yet, the name goes into its formula. An empty formula is the name then, and the link is there at once. Otherwise the Expression is selected and the name is put into the box *Formula* of the details panel at the right, where the cursor was last, or else at the end. Complete the formula and press Enter, and the link is there. If the element has several outputs, a menu asks first which one you mean. In a [Selector](#selector), type the name yourself.
 - If nothing fits, a short message at the pointer says why.
 
 What can be linked to what is in [Links and names in formulas](#links-and-names-in-formulas).
@@ -1035,7 +1035,9 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 
 - If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the list of problems says in how many steps. See [Division by 0](#division-by-0) for what to do.
 - Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the list of problems says in how many steps, and why it was not possible the first time.
-- *Test at t=0* puts in 0 for every element. It shows if the formula can be read, not what the model gives.
+- In the details panel the formula has a box that grows with it. While you type a name, a list offers those that begin like it. Enter sets the formula. A formula that is not allowed stays in the box in red, with the reason below it.
+- *Insert name* opens a list of all names at the cursor. Type to narrow it, then press Enter or click a name. *Larger* opens the box in a window with more room.
+- *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. In the window that a double click opens, it is *Test at t=0*.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
 **Example.** Runoff in ML/day from a catchment of 45 km2. The first 10 mm of a day soak in, and 60% of the rest runs off.

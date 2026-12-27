@@ -44,6 +44,7 @@ class Field:
     when: tuple[str, tuple] | None = None          # applies only when that field has one of these values
     help: str = ""
     empty: str = "No limit"         # what None is called in a form
+    box: bool = False               # formula: a form has a box of several lines for it, with buttons that help
     counts_on: bool = False         # column of numbers: a new row has the number of the last row + 1
 
     def stored(self, value: object) -> object:

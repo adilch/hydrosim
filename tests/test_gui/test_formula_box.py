@@ -1,0 +1,688 @@
+"""The formula of an Expression: its box in the details panel, its window, and a drop that puts a name into it."""
+import time
+
+import pytest
+from PyQt6.QtCore import QMimeData, QPoint, Qt
+from PyQt6.QtGui import QGuiApplication, QTextCursor
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QWidget
+
+from hydrosim.gui.dialogs.field_dialog import FieldForm, PanelButton
+from hydrosim.gui.dialogs.formula_box import FormulaBox, FormulaWindow
+from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
+from hydrosim.gui.styles import theme
+from hydrosim.model import editing
+from hydrosim.model.elements import (
+    ELEMENT_TYPES, Constant, Expression, Selector, TimeHistoryResult, WaterStore,
+)
+from hydrosim.model.graph import ModelGraph
+from tests.helpers import words_of_a_programmer
+from tests.test_gui.conftest import (
+    LEFT, assert_in_step, choose_link, contrast, drop_on, element, in_dialog, item, no_dialog,
+    press, state,
+)
+from tests.test_gui.test_adding import key
+from tests.test_gui.test_cards import message, show
+from tests.test_gui.test_copy_paste import inner_clipboard  # noqa: F401 (a fixture)
+from tests.test_gui.test_details_panel import drag_edge, pages, select, small  # noqa: F401 (a fixture)
+from tests.test_gui.test_details_typing import steps
+from tests.test_gui.test_details_values import box, edits, editor, fill, reason, values  # noqa: F401 (a fixture)
+from tests.test_gui.test_formula_fields import offered
+
+ENTER, TAB, ESCAPE = Qt.Key.Key_Return, Qt.Key.Key_Tab, Qt.Key.Key_Escape
+DOWN = Qt.Key.Key_Down
+CTRL, SHIFT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
+LONG = " + ".join(f"max(0, Rain - {n}) * 0.6" for n in range(20))[:400]
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def runoff(window, formula="", *others) -> QPlainTextEdit:
+    """A model with Rain, Lake and the Expression Runoff, which is selected. Returns the box to type in."""
+    show(window, Constant("Rain", 2.0), WaterStore("Lake", 10.0, 5.0, 100.0), Expression("Runoff", formula, "mm"),
+         *others)
+    select(window, ("Runoff",))
+    return box(window, "formula")
+
+
+def help_of(where: QWidget, word: str) -> PanelButton:
+    return next(one for one in where.findChildren(PanelButton) if one.text() == word)
+
+
+def has_keyboard(text_box) -> bool:
+    """Also while a list is open below it. (After one, only Windows gives the keyboard back by itself.)"""
+    if QApplication.activePopupWidget() is None:
+        text_box.window().activateWindow()
+        QApplication.processEvents()
+    return text_box.window().focusWidget() is text_box
+
+
+def click(where: QWidget, word: str) -> None:
+    where.window().activateWindow()
+    QApplication.processEvents()        # it gets its place
+    button = help_of(where, word)
+    assert button.isVisible() and button.isEnabled(), button.toolTip()
+    QTest.mouseClick(button, LEFT)
+
+
+def answer(where: QWidget) -> str:
+    """What Test has said, or ""."""
+    label = where.findChild(QLabel, "answer")
+    return label.text().replace("\u200b", "") if label.isVisible() else ""
+
+
+def press_key(which, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+    """Where the keyboard is: in the list of names, if one is open."""
+    popup = QApplication.activePopupWidget()
+    if popup is None:
+        key(which, modifiers)
+    else:
+        QTest.keyClick(popup, which, modifiers)
+
+
+def write(text) -> None:
+    """Type letters where the keyboard is."""
+    for letter in text:
+        QTest.keyClicks(QApplication.activePopupWidget() or QApplication.focusWidget(), letter)
+
+
+def put_cursor(text_box, at, to=None) -> None:
+    cursor = text_box.textCursor()
+    cursor.setPosition(at)
+    if to is not None:
+        cursor.setPosition(to, QTextCursor.MoveMode.KeepAnchor)
+    text_box.setTextCursor(cursor)
+
+
+def colours(text_box) -> dict[str, str]:
+    """The parts with a colour, each with its colour."""
+    found, block = {}, text_box.document().firstBlock()
+    while block.isValid():
+        for part in block.layout().formats():
+            found[block.text()[part.start:part.start + part.length]] = part.format.foreground().color().name()
+        block = block.next()
+    return found
+
+
+def rows_seen(text_box) -> int:
+    """How many lines the text takes in the box."""
+    return round(text_box.document().size().height())
+
+
+def in_larger(window, act) -> None:
+    """Click "Larger", and call act(its window, the box to type in there)."""
+    def in_window(dialog):
+        assert isinstance(dialog, FormulaWindow)
+        act(dialog, dialog.findChild(QPlainTextEdit))
+
+    in_dialog(lambda: click(editor(window, "formula"), "Larger"), in_window)
+
+
+def ok_of(dialog) -> QPushButton:
+    return next(one for one in dialog.findChildren(QPushButton) if one.text() == "OK")
+
+
+def why_not(dialog) -> str:
+    """The reason in red beside OK, which is off exactly as long as there is one."""
+    (label,) = [one for one in dialog.findChildren(QLabel)
+                if theme.ERR_DARK in one.styleSheet() and one.objectName() != "answer"]
+    assert ok_of(dialog).isEnabled() == (not label.text())
+    return label.text().replace("\u200b", "")
+
+
+# ── How it looks ──────────────────────────────────────────────────────────────
+
+def test_only_the_formula_of_an_expression_has_a_box(qtbot):
+    with_a_box = [(name, field.key) for name, of in ELEMENT_TYPES.items() for field in of.FIELDS if field.box]
+    assert with_a_box == [("Expression", "formula")]
+    form = FieldForm(Selector("Choice"), in_panel=True)
+    qtbot.addWidget(form)
+    assert isinstance(form._editors["otherwise"], FormulaLine)
+
+
+def test_the_formula_of_an_expression_is_a_box(small):  # noqa: F811
+    window = small
+    text_box = runoff(window, "2 * Rain")
+    drag_edge(window, 0)
+    assert window._details.width() == 260
+    formula = editor(window, "formula")
+    assert isinstance(formula, FormulaBox) and formula.text() == "2 * Rain"
+    assert colours(text_box) == {
+        "2": theme.SYNTAX_NUM.lower(), "*": theme.SYNTAX_OP.lower(), "Rain": theme.SYNTAX_ELEM.lower()}
+
+    heights = {}
+    for name, typed in (("short", "2 * Rain"), ("three", LONG[:75]), ("long", LONG), ("one word", "R" + "a" * 59)):
+        fill(text_box, typed)
+        assert has_keyboard(text_box) and offered() is None
+        heights[name] = text_box.height()
+        assert text_box.horizontalScrollBar().maximum() == 0
+        assert (text_box.verticalScrollBar().maximum() > 0) == (rows_seen(text_box) > 6)
+        assert not text_box.horizontalScrollBar().isVisible()
+        room = window._details._scroll.viewport()
+        assert window._details._scroll.horizontalScrollBar().maximum() == 0
+        for part in formula.findChildren(QWidget):
+            if part.isVisible():
+                left = part.mapTo(room, QPoint()).x()
+                assert 0 <= left and left + part.width() <= room.width()
+        for button in formula.findChildren(PanelButton):
+            assert button.size().width() >= button.sizeHint().width() and not button.icon().isNull()
+            assert formula.rect().contains(button.geometry())
+    line = text_box.fontMetrics().lineSpacing()
+    assert heights["short"] >= 2 * line and heights["short"] < heights["three"] < heights["long"]
+    assert 6 * line <= heights["long"] <= 7 * line + 6
+    assert [one.text() for one in formula.findChildren(PanelButton)] == ["Insert name", "Test", "Larger"]
+
+
+def test_the_colours_follow_the_names_of_the_model(window):
+    text_box = runoff(window, "2 * Rain + Chart", TimeHistoryResult("Chart"))
+    assert "Chart" in colours(text_box)
+    editing.rename(window._graph, element(window, "Chart").id, "Plot")
+    window._after_edit()
+    assert text_box.toPlainText() == "2 * Rain + Plot" and "Plot" in colours(text_box)
+    editing.delete(window._graph, [element(window, "Rain").id])
+    window._after_edit()
+    assert "Rain" not in colours(text_box)
+
+
+def test_the_words_of_the_helps_are_plain(window, qtbot):
+    runoff(window, "1")
+    for button in editor(window, "formula").findChildren(PanelButton):
+        assert button.toolTip().startswith(button.text()) and "\n" in button.toolTip()
+        assert words_of_a_programmer(button.toolTip()) == []
+
+
+# ── Setting it ────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("modifiers", [Qt.KeyboardModifier.NoModifier, SHIFT, CTRL])
+def test_enter_sets_the_formula_and_links_it(window, edits, modifiers):  # noqa: F811
+    text_box, count = runoff(window, "1"), steps(window)
+    fill(text_box, "2 * Rain", leave_with=None)
+    assert element(window, "Runoff").formula == "1" and edits == []
+    QApplication.activePopupWidget() and QApplication.activePopupWidget().hide()
+    key(ENTER, modifiers)
+    assert element(window, "Runoff").formula == text_box.toPlainText() == "2 * Rain"
+    assert len(window._graph.connections) == 1 and steps(window) == count + 1 and has_keyboard(text_box)
+    assert_in_step(window)
+    key(ENTER)
+    assert steps(window) == count + 1 and len(edits) == 1
+    key(Qt.Key.Key_Z, CTRL)     # what was typed is a step of the model now
+    assert element(window, "Runoff").formula == text_box.toPlainText() == "1"
+
+
+def test_a_formula_that_is_not_allowed(window, edits):  # noqa: F811
+    text_box = runoff(window, "1")
+    for typed, said in (("Nope * 2", "Unknown element(s): Nope"), ("Runoff + 1", "'Runoff' cannot use its own value"),
+                        ("", "Formula is empty")):
+        fill(text_box, typed)
+        assert reason(window, "formula") == said and text_box.toPlainText() == typed
+    fill(text_box, "Storm * 2")
+    assert element(window, "Runoff").formula == "1" and edits == []
+    editing.rename(window._graph, element(window, "Rain").id, "Storm")
+    window._after_edit()
+    assert reason(window, "formula") == "" and text_box.toPlainText() == "Storm * 2"    # it is asked again
+    key(ENTER)
+    assert element(window, "Runoff").formula == "Storm * 2"
+
+
+@pytest.mark.parametrize("given", ["max(Rain,\n    2)", "max(Rain,\r\n    2)"])
+def test_a_formula_with_a_line_break_stays(window, edits, given):  # noqa: F811
+    text_box, count = runoff(window, given), steps(window)
+    before = state(window)
+    assert text_box.toPlainText() == "max(Rain,\n    2)" and editor(window, "formula").text() == given
+    text_box.setFocus()
+    for leave in (ENTER, TAB):
+        key(leave)
+    text_box.setFocus()
+    key(Qt.Key.Key_X)
+    key(Qt.Key.Key_Backspace)
+    key(ENTER)
+    in_larger(window, lambda dialog, typed: QTest.mouseClick(ok_of(dialog), LEFT))
+    assert state(window) == before and edits == [] and steps(window) == count
+    assert element(window, "Runoff").formula == given
+
+    text_box.moveCursor(QTextCursor.MoveOperation.End)
+    write(" + 1")
+    key(ENTER)
+    assert element(window, "Runoff").formula == "max(Rain,     2) + 1" == text_box.toPlainText()
+    window._act_undo.trigger()
+    assert element(window, "Runoff").formula == given and state(window) == before
+
+
+def test_pasted_text_has_no_line_breaks(window, inner_clipboard):  # noqa: F811
+    text_box = runoff(window, "1")
+    fill(text_box, "", leave_with=None)
+    pasted = QMimeData()
+    pasted.setText("max(Rain,\r\n2)\n+\t1\n")
+    QGuiApplication.clipboard().setMimeData(pasted)
+    key(Qt.Key.Key_V, CTRL)
+    assert text_box.toPlainText() == "max(Rain, 2) + 1"
+    key(Qt.Key.Key_Z, CTRL)
+    assert text_box.toPlainText() == ""
+
+
+def test_tab_and_escape(window, edits):  # noqa: F811
+    text_box = runoff(window, "1")
+    fill(text_box, "2", leave_with=TAB)
+    assert element(window, "Runoff").formula == text_box.toPlainText() == "2"
+    order = [help_of(window, word) for word in ("Insert name", "Test", "Larger")]
+    for part in [*order, box(window, "output_units")]:
+        assert window.focusWidget() is part
+        key(TAB)
+    fill(text_box, "3", leave_with=ESCAPE)
+    assert text_box.toPlainText() == "2" and has_keyboard(window._canvas) and len(edits) == 1
+
+
+# ── The names ─────────────────────────────────────────────────────────────────
+
+def among_200(window) -> QPlainTextEdit:
+    for n in range(199):
+        window._graph.add_element(Constant(f"Gauge_{n:03}", position=(150.0 * (n % 20), 60.0 * (n // 20))))
+    window._graph.add_element(Expression("Runoff", "2 *  + 1"))
+    window._after_edit()
+    select(window, ("Runoff",))
+    return box(window, "formula")
+
+
+def test_names_are_offered_and_inserted_at_the_cursor(window):
+    text_box = among_200(window)
+    text_box.setFocus()
+    put_cursor(text_box, 4)
+    write("gauge_01")
+    assert offered() == [f"Gauge_01{n}" for n in range(10)]
+    for _ in range(2):
+        press_key(DOWN)
+    press_key(ENTER)
+    assert text_box.toPlainText() == "2 * Gauge_011 + 1" and offered() is None
+    assert element(window, "Runoff").formula == "2 *  + 1"
+    key(ENTER)
+    assert element(window, "Runoff").formula == "2 * Gauge_011 + 1"
+
+    # The button gives all names, and typing narrows them
+    text_box.moveCursor(QTextCursor.MoveOperation.End)
+    window._canvas.setFocus()
+    click(editor(window, "formula"), "Insert name")
+    assert has_keyboard(text_box) and offered() == [f"Gauge_{n:03}" for n in range(199)]
+    write("GAUGE_19")
+    assert offered() == [f"Gauge_19{n}" for n in range(9)]
+    press_key(Qt.Key.Key_Backspace)
+    assert offered() == [f"Gauge_{n}" for n in range(100, 199)]
+    write("98")
+    press_key(ENTER)
+    assert text_box.toPlainText() == "2 * Gauge_011 + 1 Gauge_198" and has_keyboard(text_box)
+    assert element(window, "Runoff").formula == "2 * Gauge_011 + 1"
+
+
+def test_a_click_on_a_name_puts_it_in(window):
+    text_box = runoff(window, "2 *")
+    click(editor(window, "formula"), "Insert name")
+    assert offered() == ["Rain", "Lake.storage", "Lake.overflow", "Lake.deficit"]
+    popup = QApplication.activePopupWidget()
+    row = popup.model().index(2, 0)
+    QTest.mouseClick(popup.viewport(), LEFT, pos=popup.visualRect(row).center())
+    assert text_box.toPlainText() == "2 * Lake.overflow" and has_keyboard(text_box)
+    write(" + ")
+    put_cursor(text_box, 0, 1)       # what is selected gives way to the name
+    click(editor(window, "formula"), "Insert name")
+    write("ra")
+    press_key(TAB)
+    assert text_box.toPlainText() == "Rain * Lake.overflow + "
+
+
+def test_all_names_come_back_when_the_letters_are_deleted(window):
+    runoff(window, "2 *")
+    click(editor(window, "formula"), "Insert name")
+    write("R")
+    assert offered() == ["Rain"]
+    press_key(Qt.Key.Key_Backspace)
+    assert len(offered()) == 4
+    press_key(Qt.Key.Key_Backspace)
+    assert offered() is None
+
+
+def test_escape_closes_the_list_alone(held_run, window):
+    text_box = runoff(window, "2")
+    window._act_run.trigger()
+    fill(text_box, "Ra", leave_with=None)
+    assert offered() == ["Rain"]
+    press_key(ESCAPE)
+    assert offered() is None and text_box.toPlainText() == "Ra" and has_keyboard(text_box)
+    click(editor(window, "formula"), "Insert name")
+    press_key(ESCAPE)
+    assert offered() is None and text_box.toPlainText() == "Ra" and has_keyboard(text_box)
+    write("i")          # the list of the button is over: this is the word that is typed
+    press_key(DOWN)
+    press_key(ENTER)
+    assert text_box.toPlainText() == "Rain" and has_keyboard(text_box)
+    key(ESCAPE)
+    assert text_box.toPlainText() == "2" and has_keyboard(window._canvas)
+    assert not window._sim_thread._stop_requested
+
+
+def test_a_list_goes_when_the_cursor_does(window):
+    text_box = runoff(window, "2")
+    fill(text_box, "Ra", leave_with=None)
+    assert offered() == ["Rain"]
+    press_key(Qt.Key.Key_Left)
+    assert offered() is None and text_box.toPlainText() == "Ra"
+
+
+@pytest.mark.parametrize("others", [(), (TimeHistoryResult("Chart"),)])
+def test_without_another_element_there_is_no_name_to_insert(window, others):
+    show(window, Expression("Runoff", "1"), *others)
+    select(window, ("Runoff",))
+    button = help_of(window, "Insert name")
+    assert not button.isEnabled() and button.toolTip() == "Insert name\nAdd another element that gives a value first"
+    editing.add(window._graph, Constant("Rain"))
+    window._after_edit()
+    assert button.isEnabled() and "first" not in button.toolTip()
+
+
+# ── Test ──────────────────────────────────────────────────────────────────────
+
+def test_the_test_says_the_value_or_the_error(window, edits):  # noqa: F811
+    text_box, before = runoff(window, "Rain + 3"), state(window)
+    formula = editor(window, "formula")
+    assert answer(formula) == ""
+    click(formula, "Test")
+    assert answer(formula) == "= 3  mm"
+    text_box.setFocus()
+    write("1")
+    assert answer(formula) == ""        # it was about another text
+    for typed, said in (("t + dt / 4", "= 0.25  mm"), ("Rain +", "Error: "), ("", "Error: "), ("2 *", "Error: ")):
+        fill(text_box, typed, leave_with=None)
+        click(formula, "Test")
+        assert answer(formula).startswith(said) and has_keyboard(text_box)
+        label = formula.findChild(QLabel, "answer")
+        assert (theme.ERR_DARK in label.styleSheet()) == (said == "Error: ")
+        assert label.height() >= label.heightForWidth(label.width()) and label.y() > help_of(formula, "Test").y()
+        assert words_of_a_programmer(answer(formula)) == []
+    assert state(window) == before and edits == [] and reason(window, "output_units") == ""
+    assert contrast(theme.OK_DARK, theme.PANEL_BG) >= 4.5
+
+
+def test_an_answer_with_other_units_goes(window):
+    runoff(window, "Rain + 3")
+    click(editor(window, "formula"), "Test")
+    fill(box(window, "output_units"), "ML")
+    assert answer(editor(window, "formula")) == ""
+    click(editor(window, "formula"), "Test")
+    assert answer(editor(window, "formula")) == "= 3  ML"
+
+
+# ── The larger window ─────────────────────────────────────────────────────────
+
+def test_the_larger_window_sets_it_in_one_step(window, edits):  # noqa: F811
+    text_box, count = runoff(window, "1"), steps(window)
+    fill(text_box, "2 +", leave_with=None)
+
+    def write_it(dialog, typed):
+        assert typed.toPlainText() == "2 +" and has_keyboard(typed) and dialog.windowTitle() == "Runoff — Formula"
+        assert element(window, "Runoff").formula == "1" and edits == []
+        assert why_not(dialog).startswith("The formula is not finished")
+        press_key(ENTER)
+        assert dialog.isVisible()
+        write(" Nope")
+        assert why_not(dialog) == "Unknown element(s): Nope"
+        typed.selectAll()
+        write("3 * ")
+        click(dialog, "Insert name")
+        press_key(ENTER)
+        assert typed.toPlainText() == "3 * Rain" and why_not(dialog) == ""
+        click(dialog, "Test")
+        assert answer(dialog) == "= 0  mm"
+        QTest.mouseClick(ok_of(dialog), LEFT)
+        assert not dialog.isVisible()
+
+    in_larger(window, write_it)
+    assert element(window, "Runoff").formula == text_box.toPlainText() == "3 * Rain"
+    assert steps(window) == count + 1 and edits == [([], "")] and has_keyboard(text_box)
+    assert_in_step(window)
+    key(Qt.Key.Key_Z, CTRL)
+    assert element(window, "Runoff").formula == text_box.toPlainText() == "1"
+
+    # Cancel changes nothing, and what was typed in the panel is still there
+    fill(text_box, "5", leave_with=None)
+    before = state(window)
+    in_larger(window, lambda dialog, typed: (write("7"), press_key(ESCAPE)))
+    assert state(window) == before and text_box.toPlainText() == "5" and has_keyboard(text_box)
+    key(ENTER)
+    assert element(window, "Runoff").formula == "5"
+
+
+@pytest.mark.parametrize("ends_with", ["Enter", "Ctrl+Enter", "Ctrl+Enter in a list", "Ctrl+Enter on Test"])
+def test_the_keys_of_ok(window, ends_with):
+    text_box = runoff(window, "1")
+
+    def act(dialog, typed):
+        assert ok_of(dialog).toolTip() == "OK (Ctrl+Enter)\nSet the formula and close the window"
+        typed.selectAll()
+        write("Ra" if "list" in ends_with else "4")
+        if "list" in ends_with:
+            press_key(DOWN)
+        if "Test" in ends_with:
+            key(TAB)
+            key(TAB)
+            assert dialog.focusWidget() is help_of(dialog, "Test")
+        press_key(ENTER, CTRL if "Ctrl" in ends_with else Qt.KeyboardModifier.NoModifier)
+        assert not dialog.isVisible()
+
+    in_larger(window, act)
+    assert element(window, "Runoff").formula == text_box.toPlainText() == ("Rain" if "list" in ends_with else "4")
+
+
+def test_ok_without_a_change_is_no_step(window, edits):  # noqa: F811
+    text_box, count = runoff(window, "1"), steps(window)
+    fill(text_box, "2", leave_with=None)
+
+    def back_to_the_old_one(dialog, typed):
+        typed.selectAll()
+        write("1")
+        key(ENTER)
+
+    in_larger(window, back_to_the_old_one)
+    assert steps(window) == count and edits == [] and text_box.toPlainText() == "1"
+
+
+def test_larger_sets_what_is_typed_elsewhere(window):
+    text_box = runoff(window, "1")
+    fill(box(window, "output_units"), "ML", leave_with=None)
+    in_larger(window, lambda dialog, typed: None)
+    assert element(window, "Runoff").output_units == "ML" and has_keyboard(text_box)
+
+
+def test_the_larger_window_fits_the_smallest_screen(real_font, qtbot):
+    graph, of = ModelGraph(), Expression("Runoff", LONG)
+    for one in (Constant("Rain"), of):
+        editing.add(graph, one)
+    dialog = FormulaWindow(of, graph)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    QApplication.processEvents()
+    typed = dialog.findChild(QPlainTextEdit)
+    assert dialog.width() <= 1000 and dialog.height() <= 660 and typed.verticalScrollBar().maximum() == 0
+    assert [one.text() for one in dialog.findChildren(PanelButton)] == ["Insert name", "Test"]
+    size = typed.size()
+    dialog.resize(dialog.width() + 100, dialog.height() + 100)
+    QApplication.processEvents()
+    assert (typed.width(), typed.height()) == (size.width() + 100, size.height() + 100)
+
+
+# ── A drop ────────────────────────────────────────────────────────────────────
+
+def test_a_drop_on_an_empty_formula_links_at_once(window, qtbot):
+    runoff(window)
+    select(window, ("Rain",))
+    before, count = state(window), steps(window)
+    with no_dialog():
+        drop_on(window, qtbot, "Rain", "Runoff")
+    assert element(window, "Runoff").formula == "Rain" and steps(window) == count + 1
+    (link,) = window._graph.connections.values()
+    assert (link.from_port_name, link.to_port_name) == ("value", "Rain")
+    assert values(window).name_box.text() == "Rain"       # what is selected stays
+    assert_in_step(window)
+    window._act_undo.trigger()
+    assert state(window) == before
+
+
+@pytest.mark.parametrize("formula, typed, after, said", [
+    ("7", "2 * ", "2 * Rain", ""), ("2", None, "2 Rain", 'The formula cannot be read from "Rain" on')])
+def test_a_drop_on_a_formula_puts_the_name_at_the_cursor(window, qtbot, formula, typed, after, said):
+    text_box = runoff(window, formula)
+    if typed:
+        fill(text_box, typed, leave_with=None)
+    before, count = state(window), steps(window)
+    with no_dialog():
+        drop_on(window, qtbot, "Rain", "Runoff")
+    text_box = box(window, "formula")
+    assert text_box.toPlainText() == after and has_keyboard(text_box) and state(window) == before
+    assert element(window, "Runoff").formula == formula and steps(window) == count and message(window) is None
+    key(ENTER)
+    assert reason(window, "formula") == said
+    assert element(window, "Runoff").formula == (formula if said else after)
+    assert steps(window) == count + (not said) and len(window._graph.connections) == (not said)
+    assert_in_step(window)
+
+
+@pytest.mark.parametrize("text, at, after, cursor", [
+    ("", 0, "Rain", 4),
+    ("2*", 2, "2* Rain", 7),
+    ("2 * ", 4, "2 * Rain", 8),
+    ("max(, 2)", 4, "max(Rain , 2)", 8),
+    ("(2 + )", 5, "(2 + Rain)", 9),
+    ("(2 +)", 4, "(2 + Rain)", 9),
+    ("1 +  + 2", 4, "1 + Rain + 2", 8),
+    ("* 2", 0, "Rain * 2", 4),
+    ("2+3", 2, "2+ Rain 3", 7),
+    ("max(1,\n2)", 7, "max(1,\nRain 2)", 11),
+])
+def test_the_spaces_around_a_name(qtbot, text, at, after, cursor):
+    formula = FormulaBox(text, FormulaWords(None, Expression("X")))
+    qtbot.addWidget(formula)
+    with qtbot.waitActive(formula):
+        formula.show()
+        formula.activateWindow()
+    text_box = formula.findChild(QPlainTextEdit)
+    text_box.setFocus()
+    put_cursor(text_box, at)
+    formula.insert("Rain")
+    assert text_box.toPlainText() == after and text_box.textCursor().position() == cursor
+    text_box.undo()
+    assert text_box.toPlainText() == text
+
+
+def test_the_name_goes_where_the_cursor_was_last(window, qtbot):
+    text_box = runoff(window, "1 + 2")
+    text_box.setFocus()
+    put_cursor(text_box, 0, 1)
+    drop_on(window, qtbot, "Rain", "Runoff")
+    assert box(window, "formula") is text_box and text_box.toPlainText() == "Rain + 2"
+    with choose_link("overflow → formula"):     # and the next one after it
+        drop_on(window, qtbot, "Lake", "Runoff")
+    assert text_box.toPlainText() == "Rain Lake.overflow + 2" and element(window, "Runoff").formula == "Rain + 2"
+
+    select(window, ("Rain",))       # it is shown anew, and was not entered since
+    select(window, ("Runoff",))
+    assert box(window, "formula").toPlainText() == "Rain + 2"
+    with choose_link("deficit → formula"):
+        drop_on(window, qtbot, "Lake", "Runoff")
+    assert box(window, "formula").toPlainText() == "Rain + 2 Lake.deficit"
+
+
+def test_a_drop_shows_the_panel_and_selects_the_expression(window, qtbot):
+    runoff(window, "2 *")
+    select(window, ("Rain", "Lake"))
+    window._canvas.setFocus()
+    press(window, qtbot, Qt.Key.Key_F4)
+    assert not window._details.isVisible()
+    drop_on(window, qtbot, "Rain", "Runoff")
+    assert window._details.isVisible() and window._act_details.isChecked() and pages(window) == ["element"]
+    assert window._selected_elements() == [element(window, "Runoff").id]
+    text_box = box(window, "formula")
+    assert text_box.toPlainText() == "2 * Rain" and has_keyboard(text_box)
+    scroll = window._details._scroll.viewport()
+    assert scroll.rect().contains(text_box.mapTo(scroll, text_box.rect().center()))
+
+
+def test_what_is_typed_elsewhere_is_set_before_a_drop(window, qtbot):
+    runoff(window, "2 *")
+    select(window, ("Lake",))
+    fill(box(window, "initial_storage"), "42", leave_with=None)
+    drop_on(window, qtbot, "Rain", "Runoff")
+    assert element(window, "Lake").initial_storage == 42 and box(window, "formula").toPlainText() == "2 * Rain"
+    key(ESCAPE)
+    select(window, ("Rain",))
+    fill(values(window).name_box, "Storm", leave_with=None)
+    window._scene.link_dropped.emit(element(window, "Rain").id, element(window, "Runoff").id, QPoint())
+    assert box(window, "formula").toPlainText() == "2 * Storm"
+
+
+def test_a_formula_that_is_typed_and_not_set_is_not_lost_by_a_drop(window, qtbot):
+    """Though the model has no formula, so that the name alone could be one."""
+    text_box = runoff(window)
+    fill(text_box, "2 * ", leave_with=None)
+    drop_on(window, qtbot, "Rain", "Runoff")
+    assert text_box.toPlainText() == "2 * Rain" and element(window, "Runoff").formula == ""
+
+
+def test_a_drop_during_a_run(held_run, window, qtbot):
+    text_box = runoff(window, "2")
+    window._act_run.trigger()
+    fill(text_box, "2 *", leave_with=None)
+    drop_on(window, qtbot, "Rain", "Runoff")
+    key(ENTER)
+    assert element(window, "Runoff").formula == "2 * Rain" and window._sim_thread is not None
+    assert not window._sim_thread._stop_requested
+
+
+def test_a_name_that_cannot_be_written_is_refused(window, qtbot, boxes):
+    """A damaged file can bring one."""
+    runoff(window)
+    rain = element(window, "Rain")
+    rain.name = "No name"
+    boxes.replies = [None]
+    before = state(window)
+    window._scene.link_dropped.emit(rain.id, element(window, "Runoff").id, QPoint())
+    assert boxes.shown[0][0] == "Cannot Connect" and state(window) == before
+
+
+def test_a_drop_on_a_selector_says_select(window, qtbot):
+    show(window, Constant("Rain"), Selector("Choice", otherwise="1"))
+    before = state(window)
+    drop_on(window, qtbot, "Rain", "Choice")
+    assert message(window) == (
+        "The formulas of 'Choice' do not use 'Rain', so select 'Choice' and write the name there.")
+    assert state(window) == before
+
+
+# ── How fast ──────────────────────────────────────────────────────────────────
+
+def test_it_is_fast_among_200_elements(real_font, window):
+    text_box = among_200(window)
+    card = item(window, "Runoff")
+    editing.set_parameters(window._graph, card.element.id, {"formula": "+".join(f"Gauge_{n:03}" for n in range(12))})
+    window._after_edit()
+    taken = {"selecting": [], "a letter": [], "the list": []}
+
+    def measure(what, act):
+        start = time.perf_counter()
+        act()
+        QApplication.processEvents()
+        taken[what].append(time.perf_counter() - start)
+
+    for _ in range(5):
+        select(window, ("Gauge_001",))
+        QApplication.processEvents()
+        measure("selecting", lambda: (select(window, ("Runoff",))))
+        text_box = box(window, "formula")
+        text_box.setFocus()
+        text_box.moveCursor(QTextCursor.MoveOperation.End)
+        write(" + ")
+        for letter in "Gauge":
+            measure("a letter", lambda: write(letter))
+        press_key(ESCAPE)
+        measure("the list", lambda: click(editor(window, "formula"), "Insert name"))
+        press_key(ESCAPE)
+        key(ESCAPE)
+    best = {what: sorted(times)[len(times) // 2] for what, times in taken.items()}
+    print({what: f"{1000 * time_:.1f} ms" for what, time_ in best.items()})
+    assert best["selecting"] < 0.05 and best["a letter"] < 0.05 and best["the list"] < 0.1, best
