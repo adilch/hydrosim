@@ -5,87 +5,18 @@ import math
 
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog,
-    QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.number_table import import_csv, read_table
+from hydrosim.gui.dialogs.table_window import CurvePreviewDialog
 from hydrosim.gui.styles.theme import (
-    APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CHART_FRAME, PANEL_BG, SURFACE_ACTIVE, SURFACE_QUIET,
-    TEXT_PRIMARY,
+    APP_BG, BORDER_SUBTLE, PANEL_BG, SURFACE_ACTIVE, SURFACE_QUIET, TEXT_PRIMARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir, VOLUME_UNITS, FLOW_UNITS
-
-
-class _CurvePreviewDialog(QDialog):
-    """Non-modal Matplotlib preview of the E-V (and E-A) bathymetry curves."""
-
-    def __init__(self, bathymetry: list[list], volume_units: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Bathymetry Curve Preview")
-        self.setMinimumSize(620, 380)
-        self.setStyleSheet(f"QDialog {{ background: {PANEL_BG}; }}")
-
-        from matplotlib.figure import Figure
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-
-        # Parse data
-        ev_rows = sorted(
-            [(float(r[0]), float(r[1])) for r in bathymetry
-             if len(r) >= 2 and r[0] is not None and r[1] is not None],
-            key=lambda x: x[0]
-        )
-        ea_rows = sorted(
-            [(float(r[0]), float(r[2])) for r in bathymetry
-             if len(r) >= 3 and r[2] is not None and r[0] is not None],
-            key=lambda x: x[0]
-        )
-
-        has_area = len(ea_rows) >= 2
-        ncols    = 2 if has_area else 1
-
-        fig = Figure(facecolor=PANEL_BG, figsize=(ncols * 4, 3.5), tight_layout=True)
-        import matplotlib as mpl
-        mpl.rcParams.update({"axes.edgecolor": CHART_FRAME, "axes.labelsize": 10})
-
-        if ev_rows:
-            vols  = [r[1] for r in ev_rows]
-            elevs = [r[0] for r in ev_rows]
-            ax1   = fig.add_subplot(1, ncols, 1)
-            ax1.plot(vols, elevs, "o-", color=CAT_STOCK, linewidth=1.8, markersize=5)
-            ax1.set_xlabel(f"Volume ({volume_units})")
-            ax1.set_ylabel("Elevation (m)")
-            ax1.set_title("E-V Curve")
-            ax1.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
-            ax1.set_axisbelow(True)
-
-        if has_area:
-            a_elevs = [r[0] for r in ea_rows]
-            areas   = [r[1] for r in ea_rows]
-            ax2     = fig.add_subplot(1, 2, 2)
-            ax2.plot(areas, a_elevs, "o-", color=CAT_INPUT, linewidth=1.8, markersize=5)
-            ax2.set_xlabel("Area (m²)")
-            ax2.set_ylabel("Elevation (m)")
-            ax2.set_title("E-A Curve")
-            ax2.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
-            ax2.set_axisbelow(True)
-
-        canvas = FigureCanvasQTAgg(fig)
-        root.addWidget(canvas)
-
-        close_btn = QPushButton("Close")
-        close_btn.setFixedWidth(80)
-        close_btn.clicked.connect(self.accept)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_row.addWidget(close_btn)
-        root.addLayout(btn_row)
 
 
 class ReservoirDialog(BaseElementDialog):
@@ -310,7 +241,7 @@ class ReservoirDialog(BaseElementDialog):
             )
             return
         vol_units = self._vol_units.currentText()
-        dlg = _CurvePreviewDialog(data, vol_units, parent=self)
+        dlg = CurvePreviewDialog(data, vol_units, parent=self)
         dlg.exec()
 
     def _get_bathymetry(self) -> tuple[list[list], str]:

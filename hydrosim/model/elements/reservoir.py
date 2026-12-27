@@ -133,15 +133,18 @@ class Reservoir(PlainElement):
 
     # ── Data helpers ──────────────────────────────────────────────────────────
 
-    def _rows(self) -> list[list]:
+    @staticmethod
+    def _rows(table: object) -> list[list]:
         """The rows of the table, which can be anything while it is being changed."""
-        table = self.bathymetry if isinstance(self.bathymetry, (list, tuple)) else []
-        return [row for row in table if isinstance(row, (list, tuple))]
+        return [row for row in (table if isinstance(table, (list, tuple)) else []) if isinstance(row, (list, tuple))]
 
     def _valid_ev_rows(self) -> list[tuple[float, float]]:
+        return self._ev_rows(self.bathymetry)
+
+    def _ev_rows(self, table: object) -> list[tuple[float, float]]:
         """Return [(elevation, volume)] from non-empty rows, sorted by elevation."""
         rows = []
-        for r in self._rows():
+        for r in self._rows(table):
             if len(r) >= 2 and r[0] is not None and r[1] is not None:
                 try:
                     rows.append((float(r[0]), float(r[1])))
@@ -152,7 +155,7 @@ class Reservoir(PlainElement):
     def _valid_ea_rows(self) -> list[tuple[float, float]]:
         """Return [(elevation, area)] from rows that have a non-None area value."""
         rows = []
-        for r in self._rows():
+        for r in self._rows(self.bathymetry):
             if len(r) >= 3 and r[0] is not None and r[2] is not None:
                 try:
                     rows.append((float(r[0]), float(r[2])))
@@ -291,14 +294,21 @@ class Reservoir(PlainElement):
         else:
             errors = [wrong("Initial volume must be a number")]
 
+        return errors + [wrong(problem) for problem in self._curve_problems(self.bathymetry)]
+
+    def table_problem(self, key: str, rows: list) -> str:
+        return next(iter(self._curve_problems(rows)), "")
+
+    def _curve_problems(self, table: object) -> list[str]:
         # The rows are sorted by elevation, so only two that have the same one can be wrong
-        rows  = self._valid_ev_rows()
-        pairs = list(zip(rows, rows[1:]))
+        rows     = self._ev_rows(table)
+        pairs    = list(zip(rows, rows[1:]))
+        problems = []
         if any(elevation <= before for (before, _), (elevation, _) in pairs):
-            errors.append(wrong("Elevations must be strictly increasing"))
+            problems.append("Elevations must be strictly increasing")
         if any(volume < before for (_, before), (_, volume) in pairs):
-            errors.append(wrong("Volumes must be non-decreasing with elevation"))
-        return errors
+            problems.append("Volumes must be non-decreasing with elevation")
+        return problems
 
     # ── Serialisation ─────────────────────────────────────────────────────────
 

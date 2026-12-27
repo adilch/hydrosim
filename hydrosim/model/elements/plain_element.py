@@ -6,7 +6,9 @@ from collections.abc import Mapping
 from enum import Enum
 
 from hydrosim.model.base import ElementBase
-from hydrosim.model.fields import Field, is_finite
+from hydrosim.model.fields import Field, is_finite, is_same
+
+_FLOATS = frozenset({float})
 
 
 class PlainElement(ElementBase):
@@ -45,8 +47,7 @@ class PlainElement(ElementBase):
                 raise TypeError(f"{type(self).__name__} has no parameter {key!r}")
         present = self.parameters()
         for key, value in values.items():
-            # Compared as text, or True would pass for 1
-            if repr(self._given(fields[key], value)) != repr(present[key]):
+            if not is_same(self._given(fields[key], value), present[key]):
                 setattr(self, key, self._kept(fields[key], value))
         self._forget_run()
         self._rebuild_ports()
@@ -54,7 +55,7 @@ class PlainElement(ElementBase):
     def new_values(self, before: PlainElement) -> list[tuple[Field, object]]:
         """The fields whose value is not the one of the same element before, each with its value."""
         return [(f, self._given(f, getattr(self, f.key))) for f in self.FIELDS
-                if repr(getattr(self, f.key)) != repr(getattr(before, f.key))]
+                if not is_same(getattr(self, f.key), getattr(before, f.key))]
 
     def applies(self, field: Field) -> bool:
         """Every value has a meaning with any values of the others."""
@@ -72,6 +73,13 @@ class PlainElement(ElementBase):
     def _forget_run(self) -> None:
         """Forget what was prepared for a run with the values before."""
 
+    def table_problem(self, key: str, rows: list) -> str:
+        """
+        What is wrong with these rows as the table of the field `key`, whatever the other values
+        are, or "". It is asked only for rows in which every cell is of the kind of its column.
+        """
+        return ""
+
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _given(self, field: Field, value: object) -> object:
@@ -79,7 +87,10 @@ class PlainElement(ElementBase):
         value = value.value if isinstance(value, Enum) else field.stored(value)
         if field.kind != "table" or not isinstance(value, list):
             return value
-        return [_with_optional_cells(field, row) for row in value]
+        # A long table is gone through many times for one change, so rows that are right stay as they are
+        count = len(field.columns)
+        return [row if isinstance(row, list) and len(row) >= count else _with_optional_cells(field, row)
+                for row in value]
 
     def _kept(self, field: Field, value: object) -> object:
         """
@@ -93,7 +104,9 @@ class PlainElement(ElementBase):
                 return value
         value = field.stored(value)
         if field.kind == "table" and isinstance(value, list):
-            return [_kept_row(field, row) for row in value]
+            is_whole = not field.columns[-1].optional
+            return [row if is_whole and isinstance(row, list) and _FLOATS.issuperset(map(type, row))
+                    else _kept_row(field, row) for row in value]
         return value
 
 
@@ -123,13 +136,13 @@ def _kept_row(field: Field, row: object) -> object:
 
 def _whole_rows(field: Field, value: object) -> object:
     """
-    A table with a cell for every column. A file can have rows with more or fewer, and nan for
-    an optional number that was missing.
+    A table that _given() has made, with a cell for every column. A file can have rows with more or
+    fewer, and nan for an optional number that was missing.
     """
     if field.kind != "table" or not isinstance(value, list):
         return value
     count = len(field.columns)
-    rows  = [[*row, *[None] * count][:count] if isinstance(row, list) else row for row in value]
+    rows  = [[*row, *[None] * count][:count] if isinstance(row, list) and len(row) != count else row for row in value]
     for c in (c for c, column in enumerate(field.columns) if column.optional):
         for row in rows:
             if isinstance(row, list) and isinstance(row[c], float) and math.isnan(row[c]):

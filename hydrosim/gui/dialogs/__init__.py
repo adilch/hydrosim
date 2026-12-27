@@ -107,6 +107,21 @@ class _Reason(QLabel):
         self.setToolTip(self._message if second != rest else "")
 
 
+def ok_and_cancel() -> tuple[QPushButton, QPushButton]:
+    """The two buttons at the bottom of a dialog."""
+    cancel = QPushButton("Cancel")
+    cancel.setFixedSize(80, 34)
+    ok = QPushButton("OK")
+    ok.setFixedSize(80, 34)
+    ok.setStyleSheet(
+        f"QPushButton {{ background: {SEL_BLUE}; border: 1px solid {SEL_BLUE}; "
+        f"border-radius: 6px; color: {ON_ACCENT}; font-weight: 600; font-size: 13px; }}"
+        f"QPushButton:hover {{ background: {SEL_BLUE_HOVER}; border-color: {SEL_BLUE_HOVER}; }}"
+        f"QPushButton:disabled {{ background: {SEL_TINT}; border-color: {SEL_TINT}; color: {SEL_BLUE_OFF}; }}"
+    )
+    return ok, cancel
+
+
 class BaseElementDialog(QDialog):
     """
     Modal property dialog for any element type.
@@ -244,19 +259,9 @@ class BaseElementDialog(QDialog):
         self._reason = _Reason()
         lay.addWidget(self._reason, stretch=1)
 
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.setFixedSize(80, 34)
+        ok_btn, cancel_btn = ok_and_cancel()
         cancel_btn.clicked.connect(self.reject)
         lay.addWidget(cancel_btn)
-
-        ok_btn = QPushButton("OK")
-        ok_btn.setFixedSize(80, 34)
-        ok_btn.setStyleSheet(
-            f"QPushButton {{ background: {SEL_BLUE}; border: 1px solid {SEL_BLUE}; "
-            f"border-radius: 6px; color: {ON_ACCENT}; font-weight: 600; font-size: 13px; }}"
-            f"QPushButton:hover {{ background: {SEL_BLUE_HOVER}; border-color: {SEL_BLUE_HOVER}; }}"
-            f"QPushButton:disabled {{ background: {SEL_TINT}; border-color: {SEL_TINT}; color: {SEL_BLUE_OFF}; }}"
-        )
         ok_btn.clicked.connect(self._on_ok)
         lay.addWidget(ok_btn)
         return w, ok_btn

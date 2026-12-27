@@ -77,15 +77,16 @@ class TimeSeries(PlainElement):
         self._interpolator = None
 
     def validate(self) -> list[ValidationError]:
-        code, problem = ERR_INVALID_PARAMETER, self._row_problem()
-        if not self.data:
-            code, problem = ERR_EMPTY_TIMESERIES, "Time series must have at least one row"
+        code    = ERR_INVALID_PARAMETER if self.data else ERR_EMPTY_TIMESERIES
+        problem = self.table_problem("data", self.data)
         return [ValidationError(code, self.id, f"'{self.name}': {problem}")] if problem else []
 
-    def _row_problem(self) -> str:
+    def table_problem(self, key: str, rows: list) -> str:
         """The first row that cannot be used, or "". The rows are looked at one by one only if there is one."""
-        times  = [row[0] for row in self.data]
-        values = [row[1] for row in self.data]
+        if not rows:
+            return "Time series must have at least one row"
+        times  = [row[0] for row in rows]
+        values = [row[1] for row in rows]
         try:
             are_numbers = all(map(math.isfinite, times)) and all(map(math.isfinite, values))
         except OverflowError:       # see is_finite()

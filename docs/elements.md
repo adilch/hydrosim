@@ -237,7 +237,7 @@ In GoldSim: Data.
 
 ### Time Series
 
-Numbers that change with time and that you have: a rain gauge, a river gauge, a measured demand. You type them in or bring them in with *Import CSV…*.
+Numbers that change with time and that you have: a rain gauge, a river gauge, a measured demand. *Edit table* opens a window to type them in, or to bring them in with *Import CSV*.
 
 In GoldSim: Time Series.
 
@@ -249,7 +249,7 @@ In GoldSim: Time Series.
 
 **What to know.** *Interpolation* says what holds between two rows. With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table of *Data* is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
-**A CSV file.** *Import CSV…* takes the rows from a file, in place of those in the table. The file has the columns of the table in the same order, here the time and the value:
+**A CSV file.** *Import CSV* takes the rows from a file, in place of those in the table. The file has the columns of the table in the same order, here the time and the value:
 
 ```
 Time (days),Value
@@ -591,7 +591,7 @@ In GoldSim: Reservoir, with Lookup Tables for the level and the area.
 | out | `level` | m | the water level. It is there if the table has two rows or more |
 | out | `area` | m2 | the surface area. It is there if two rows or more have an area |
 
-**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial volume*, *Minimum volume* and *Maximum volume*. With *No limit* there is no maximum. The level is read from the table *Bathymetry*, which has elevations in m, volumes, and areas in m2, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table. *Import CSV* takes it from a file, as at [Time Series](#time-series): the elevation, the volume and, if you have it, the area.
+**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial volume*, *Minimum volume* and *Maximum volume*. With *No limit* there is no maximum. The level is read from the table *Bathymetry*, which has elevations in m, volumes, and areas in m2, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Edit table* opens it in a window. There *Preview* draws its curves, and *Import CSV* takes it from a file, as at [Time Series](#time-series): the elevation, the volume and, if you have it, the area.
 
 **What to know.** *Volume units* and *Flow units* are chosen from lists, but they are labels as well. HydroSim adds flow × days to the volume, whatever you choose. Only pairs such as m3 with m3/day or ML with ML/day are right. With m3/s, ML/s or cfs the volume is wrong.
 

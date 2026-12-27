@@ -14,12 +14,14 @@ from dataclasses import replace
 from functools import partial
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
+from hydrosim.gui.commands import Command
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
 from hydrosim.gui.dialogs.number_table import import_csv
@@ -55,11 +57,12 @@ class FieldForm(QWidget):
 
     In the details panel each value is set in the model by itself. There show_element() shows
     what the model has then, which fields apply follows the element and not what is typed, and
-    a table is a line with its number of rows.
+    a table is a line with its number of rows and a button, which asks for a window to change it in.
     """
 
-    changed   = pyqtSignal()
-    committed = pyqtSignal(str)     # the key of a value: after Enter, on leaving a box to type in, else at once
+    changed         = pyqtSignal()
+    committed       = pyqtSignal(str)   # the key of a value: after Enter, on leaving a box to type in, else at once
+    table_requested = pyqtSignal(str)   # the key of a table: its button was clicked
 
     def __init__(self, element: FieldElement | PlainElement, graph: ModelGraph | None = None,
                  parent: QWidget | None = None, in_panel: bool = False):
@@ -100,6 +103,10 @@ class FieldForm(QWidget):
     def key_of(self, box: QWidget) -> str:
         """The key of the value that this box or check box is for."""
         return next(key for key, editor in self._editors.items() if editor is box or editor.isAncestorOf(box))
+
+    def button_of(self, key: str) -> PanelButton:
+        """The button that opens a table, in the panel."""
+        return self._editors[key].button
 
     def is_new(self, key: str) -> bool:
         """
@@ -181,7 +188,7 @@ class FieldForm(QWidget):
         None for an element without outlets, and in the panel, where the table is not changed.
         """
         outlets = self._editors.get(self._element.OUTLETS)
-        return outlets.old_rows() if isinstance(outlets, _TableEditor) else None
+        return outlets.old_rows() if isinstance(outlets, TableEditor) else None
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -224,8 +231,9 @@ class FieldForm(QWidget):
         store = partial(self._store, field)
         if field.kind == "table":
             if not self._in_panel:
-                return _TableEditor(field, value, store, self._words)
-            editor = _RowCount(value)
+                return TableEditor(field, value, store, self._words)
+            editor = _TableLine(value)
+            editor.button.clicked.connect(lambda: self.table_requested.emit(field.key))
             self._show[field.key] = editor.show_value
             return editor
         if field.kind == "yes_no":
@@ -583,17 +591,41 @@ class _WithNoValue(QWidget):
         self._box.show_value(value)
 
 
-class _RowCount(QLabel):
-    """A table in one line: "365 rows"."""
+class PanelButton(QToolButton):
+    """
+    A command as a button of the details panel. A click leaves the keyboard where it is, and the Tab
+    key gives it.
+    """
+
+    def __init__(self, command: QAction):
+        super().__init__()
+        self.setFont(theme.font(13))
+        self.setIconSize(QSize(16, 16))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setDefaultAction(command)
+
+
+class _TableLine(QWidget):
+    """A table in one line: "365 rows" and the button that opens it."""
 
     def __init__(self, table: object):
         super().__init__()
-        self.setFont(theme.font(13))
+        self._count = QLabel()
+        self._count.setFont(theme.font(13))
+        self.button = PanelButton(Command(self, "Edit table", "table", "Open the table in a window, to change its rows"))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._count, stretch=1)
+        layout.addWidget(self.button)
         self.show_value(table)
+
+    def text(self) -> str:
+        return self._count.text()
 
     def show_value(self, table: object) -> None:
         count = len(table) if isinstance(table, list) else 0
-        self.setText(f"{count_text(count)} row{'' if count == 1 else 's'}")
+        self._count.setText(f"{count_text(count)} row{'' if count == 1 else 's'}")
 
 
 def _line(text: str, on_change: Callable[[str], None], line: QLineEdit | None = None) -> QLineEdit:
@@ -702,13 +734,16 @@ def _from_text(field: Field, text: str) -> object:
 
 # ── Tables ────────────────────────────────────────────────────────────────────
 
-class _TableEditor(QWidget):
+class TableEditor(QWidget):
     """
     A table of a field, with buttons to add and remove rows unless they are fixed. A
     table of numbers can also come from a CSV file.
     Every row counts, also an empty one, so that messages have the row numbers that
     the user sees, and no row is left out without a word.
     """
+
+    # The words on the buttons
+    ADD, REMOVE, IMPORT = "+ Add row", "− Remove row", "Import"
 
     def __init__(self, field: Field, value: object, store: Store, words: FormulaWords):
         super().__init__()
@@ -722,8 +757,8 @@ class _TableEditor(QWidget):
         # Row, column and old value of the cell that is being typed in
         self._before: tuple[int, int, object] | None = None
 
-        table = self._table = _Table(field.columns)
-        delegate = _CellDelegate(field.columns, words, table)
+        table = self._table = self._make_table(field.columns)
+        delegate = self._make_delegate(field.columns, words, table)
         delegate.typed.connect(self._on_cell_typed)
         delegate.closed.connect(self._on_cell_closed)
         table.setItemDelegate(delegate)
@@ -735,23 +770,16 @@ class _TableEditor(QWidget):
         if not field.row_labels:
             buttons = QHBoxLayout()
             buttons.setSpacing(6)
-            add = QPushButton("+ Add row")
-            add.clicked.connect(self._add_row)
-            self._remove_button = QPushButton("− Remove row")
-            self._remove_button.clicked.connect(self._remove_row)
-            in_a_row = [add, self._remove_button]
-            if all(column.kind in ("number", "integer") for column in field.columns):
-                load = QPushButton("Import")
-                load.setToolTip("Take the rows from a CSV file, in place of those in the table")
-                load.clicked.connect(self._import_csv)
-                in_a_row.append(load)
-            for button in in_a_row:
-                button.setProperty("compact", True)
+            for button in self._make_buttons():
                 buttons.addWidget(button)
             buttons.addStretch()
             layout.addLayout(buttons)
-            table.currentCellChanged.connect(self._enable_remove)
+            table.currentCellChanged.connect(self._enable_buttons)
         self._show_rows()
+
+    def rows(self) -> list[list]:
+        """The rows as they stand, which are not to be changed."""
+        return self._rows
 
     def show_headings(self, columns: tuple[Field, ...]) -> None:
         """Put the labels of these columns above the present ones."""
@@ -760,6 +788,27 @@ class _TableEditor(QWidget):
     def old_rows(self) -> list[int | None]:
         """For each row the number that it had at first, or None if it was added."""
         return list(self._old_rows)
+
+    def _make_table(self, columns: tuple[Field, ...]) -> FieldTable:
+        return FieldTable(columns)
+
+    def _make_delegate(self, columns: tuple[Field, ...], words: FormulaWords, table: FieldTable) -> CellDelegate:
+        return CellDelegate(columns, words, table)
+
+    def _make_buttons(self) -> list[QPushButton]:
+        self._remove_button = self._button(self.REMOVE, self._remove_row)
+        buttons = [self._button(self.ADD, self._add_row), self._remove_button]
+        if all(column.kind in ("number", "integer") for column in self._field.columns):
+            buttons.append(self._button(
+                self.IMPORT, self._import_csv, "Take the rows from a CSV file, in place of those in the table"))
+        return buttons
+
+    def _button(self, word: str, on_click: Callable[[], None], tip: str = "") -> QPushButton:
+        button = QPushButton(word)
+        button.setToolTip(tip)
+        button.setProperty("compact", True)
+        button.clicked.connect(lambda: on_click())
+        return button
 
     def _whole(self, row: object) -> list:
         """A row with a value for every column, None where it has none."""
@@ -783,9 +832,9 @@ class _TableEditor(QWidget):
             self._table.doItemsLayout()     # or it could not scroll to a row that is new
             self._table.setCurrentCell(current, 0)
             self._table.scrollToItem(self._table.item(current, 0))
-        self._enable_remove()
+        self._enable_buttons()
 
-    def _enable_remove(self, *_) -> None:
+    def _enable_buttons(self, *_) -> None:
         if self._remove_button is not None:
             self._remove_button.setEnabled(self._table.currentRow() >= 0)
 
@@ -825,16 +874,17 @@ class _TableEditor(QWidget):
 
     def _import_csv(self) -> None:
         headings = [column.label for column in self._field.columns]
-        import_csv(self, f"Import {self._field.label} CSV", headings, len(headings), self._replace_rows)
+        required = [column for column in self._field.columns if not column.optional]     # which come first
+        import_csv(self, f"Import {self._field.label} CSV", headings, len(required), self._replace_rows)
 
     def _replace_rows(self, rows: list[list[float]]) -> None:
-        self._rows     = rows
+        self._rows     = [self._whole(row) for row in rows]
         self._old_rows = [None] * len(rows)
         self._show_rows()
         self._store(self._rows)
 
 
-class _Table(QTableWidget):
+class FieldTable(QTableWidget):
     """As high as its rows and headings. More than FORM_TABLE_ROWS rows scroll, and long headings wrap."""
 
     HEADING = int(Qt.AlignmentFlag.AlignLeft.value | Qt.AlignmentFlag.AlignVCenter.value
@@ -908,7 +958,7 @@ class _FormulaItem(QTableWidgetItem):
         return formula_tooltip(self.text()) if role == Qt.ItemDataRole.ToolTipRole else super().data(role)
 
 
-class _CellDelegate(QStyledItemDelegate):
+class CellDelegate(QStyledItemDelegate):
     """
     Edits a cell in all of its room, and with a list if its column has choices. A formula
     has its colours, also while it is not edited.
@@ -966,17 +1016,28 @@ def _column(widget: QWidget, spacing: int) -> QVBoxLayout:
     return layout
 
 
+class RedReason(QLabel):
+    """Why a value cannot be set, in as many lines as that needs."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFont(theme.font(12))
+        self.setStyleSheet(f"color: {ERR_DARK};")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def show_reason(self, reason: str) -> None:
+        # A label breaks a line only between words, and a name can be longer than a line
+        self.setText(re.sub(r"(\S{16})(?=\S)", "\\1\u200b", reason))
+
+
 class LabelledBox(QWidget):
     """A box with its label above, its help below, and between them why its value cannot be set."""
 
     def __init__(self, label: str, box: QWidget, help_text: str = "", bold: bool = True):
         super().__init__()
         self._box = box
-        self._reason = QLabel()
-        self._reason.setFont(theme.font(12))
-        self._reason.setStyleSheet(f"color: {ERR_DARK};")
-        self._reason.setTextFormat(Qt.TextFormat.PlainText)
-        self._reason.setWordWrap(True)
+        self._reason = RedReason()
         self._reason.hide()
         layout = _column(self, FORM_LABEL_GAP)
         if label:
@@ -988,8 +1049,7 @@ class LabelledBox(QWidget):
 
     def show_reason(self, reason: str) -> None:
         """In red, as is the edge of the box then. "" takes both away."""
-        # A label breaks a line only between words, and a name can be longer than a line
-        self._reason.setText(re.sub(r"(\S{16})(?=\S)", "\\1\u200b", reason))
+        self._reason.show_reason(reason)
         self._reason.setVisible(bool(reason))
         box = self._box.findChild(QWidget, "box") or self._box
         if bool(box.property("wrong")) != bool(reason):

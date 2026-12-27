@@ -8,9 +8,10 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, Routing, Selector, Splitter, TimeHistoryResult,
-    TimeSeries, WaterStore,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, Reservoir, Routing, Selector, Splitter,
+    TimeHistoryResult, TimeSeries, WaterStore,
 )
+from hydrosim.model.fields import is_same
 from hydrosim.model.graph import ModelGraph
 from tests.helpers import run_settings, series_of, words_of_a_programmer
 
@@ -383,6 +384,70 @@ def test_a_new_reason_is_one():
         "Initial storage (7) must be from 5 to 6")
     assert editing.set_parameters(graph, store.id, {"upper_bound": 9.0}) == []
     assert store.validate() == [] and (store.initial_storage, store.upper_bound) == (7.0, 9.0)
+
+
+@pytest.mark.parametrize("wrong, values, reason", [
+    (TimeSeries("Elm", data=[[0, 1], [0, 2]]), {"data": [[5, 1], [4, 2]]},
+     "Time values must be strictly increasing (row 2)"),
+    (TimeSeries("Elm", data=[[0, 1], [1, NAN]]), {"data": [[0, 7], [1, NAN]]},
+     "Row 2 must have a number for its time and for its value"),
+    (Reservoir("Elm", bathymetry=[[0, 0], [0, 1], [1, 5]]), {"bathymetry": [[0, 0], [1, 1], [1, 5]]},
+     "Elevations must be strictly increasing"),
+    (Reservoir("Elm", bathymetry=[[0, 5], [1, 4]]), {"bathymetry": [[0, 5], [1, 6], [2, 3]]},
+     "Volumes must be non-decreasing with elevation"),
+])
+def test_a_table_that_stays_wrong_is_not_taken(wrong, values, reason):
+    """Though it is so in the same words as before. Its units can still be set."""
+    element = copy.deepcopy(wrong)
+    graph, before = model(element), repr(element.to_dict())
+    assert editing.parameters_problem(graph, element.id, values) == reason
+    with pytest.raises(editing.EditError):
+        editing.set_parameters(graph, element.id, values)
+    assert repr(element.to_dict()) == before
+    units = {"units": "mm"} if isinstance(element, TimeSeries) else {"volume_units": "GL"}
+    assert editing.set_parameters(graph, element.id, units) == []
+    assert element.parameters().items() >= units.items()
+
+
+def test_what_is_wrong_with_a_table_by_itself():
+    """The check of the element says the same of the table that it has."""
+    empty, late = "Time series must have at least one row", "Time values must be strictly increasing (row 2)"
+    series, dam = TimeSeries("Rain", data=[[0, 1], [0, 2]]), Reservoir("Dam", bathymetry=[[2, 5], [2, 9], [3, 1]])
+    assert series.table_problem("data", series.data) == late and series.table_problem("data", [[0, 1]]) == ""
+    assert series.table_problem("data", []) == empty
+    assert [error.message for error in series.validate()] == [f"'Rain': {late}"]
+    both = ["Elevations must be strictly increasing", "Volumes must be non-decreasing with elevation"]
+    assert dam.table_problem("bathymetry", dam.bathymetry) == both[0]
+    assert dam.table_problem("bathymetry", [[1, 5], [2, 4]]) == both[1]
+    assert dam.table_problem("bathymetry", []) == dam.table_problem("bathymetry", [[3, 5], [2, 4, None]]) == ""
+    assert [error.message for error in dam.validate()] == [f"'Dam': {problem}" for problem in both]
+    assert Constant("Rain").table_problem("data", []) == ""
+
+
+@pytest.mark.parametrize("element, key, rows, reason", [
+    (TimeSeries("Elm"), "data", [], "Time series must have at least one row"),
+    (TimeSeries("Elm", data=[[0, 1], [0, 2]]), "data", [[0, 1], [0, 2]],
+     "Time values must be strictly increasing (row 2)"),
+    (Reservoir("Elm", bathymetry=[[None, 5]]), "bathymetry", [[None, 5, None]],
+     "Bathymetry, row 1: Elevation must be a number"),
+    (Splitter("Elm", outlets=[["A", 0.8], ["B", 0.4]]), "outlets", [["A", 0.7], ["B", 0.5]],
+     "Outlets: The shares add up to 1.2, and must not be more than 1"),
+    (LookupTable("Elm"), "points", [], "Points must have at least one row"),
+    (Pool("Elm", lower=5, initial=0), "outlets", [["Town", 1, 5]], ""),     # the other values are not looked at
+    (TimeSeries("Elm"), "data", [[0, 1]], ""),
+])
+def test_what_is_wrong_with_a_table_that_need_not_change(element, key, rows, reason):
+    """Unlike that of the other values, a reason counts also if the element has it already."""
+    element = copy.deepcopy(element)
+    assert editing.table_problem(model(element), element.id, key, rows) == reason
+
+
+def test_values_are_the_same_if_they_are_written_the_same():
+    for value in (2, 2.0, True, None, "a", [], [[1, 2.0], [None, "a"]], [[NAN]], NAN):
+        assert is_same(value, copy.deepcopy(value))
+    for first, second in ((True, 1), (2, 2.0), ([[1]], [[True]]), ([[1, 2]], [[1, 2.0]]), ([[1]], [[1], [2]]),
+                          ([[1], [2]], [[1], [3]]), ([], None)):
+        assert not is_same(first, second) and not is_same(second, first)
 
 
 def test_a_volume_of_a_reservoir_below_zero_is_refused():

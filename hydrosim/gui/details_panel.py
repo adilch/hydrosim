@@ -10,17 +10,17 @@ from datetime import datetime, time, timedelta
 from itertools import pairwise
 from math import ceil
 
-from PyQt6.QtCore import QEvent, QLocale, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QLocale, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QFontMetricsF, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
-    QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
 from hydrosim.gui.details_links import ElementLinks
-from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox, ends_typing
+from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox, PanelButton, ends_typing
+from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.keyboard import LeavesKeyboard, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -52,18 +52,6 @@ def selection_text(elements: int, links: int) -> str:
     counts = [f"{count:,} {word}{'' if count == 1 else 's'}"
               for count, word in ((elements, "element"), (links, "link")) if count]
     return f"{' and '.join(counts)} selected"
-
-
-class PanelButton(QToolButton):
-    """A command of the window as a button. A click leaves the keyboard where it is, and the Tab key gives it."""
-
-    def __init__(self, command: QAction):
-        super().__init__()
-        self.setFont(theme.font(13))
-        self.setIconSize(QSize(16, 16))
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setDefaultAction(command)
 
 
 class DescriptionBox(QPlainTextEdit):
@@ -175,7 +163,8 @@ class ElementValues(QWidget):
     has finished it, and `edited` says so. One that is not allowed stays in its box, in red.
     """
 
-    edited = pyqtSignal(list, str)      # as in DetailsPanel
+    edited          = pyqtSignal(list, str)     # as in DetailsPanel
+    table_requested = pyqtSignal(str)           # as in FieldForm
 
     def __init__(self, graph: ModelGraph, element: ElementBase):
         super().__init__()
@@ -191,6 +180,7 @@ class ElementValues(QWidget):
         self.description_box.described.connect(self._set_description)
         self.form = FieldForm(element, graph, in_panel=True)
         self.form.committed.connect(self._set_value)
+        self.form.table_requested.connect(self.table_requested)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -216,6 +206,25 @@ class ElementValues(QWidget):
             self.name_row.show_reason(self._name_problem())
         self.description_box.show_text(element.description, drop_typed=is_other)
         self.form.show_element(element, graph, drop_typed=is_other)
+
+    def has_field(self, widget: QWidget) -> bool:
+        """Whether the user can type or choose something there. The button of a table is a command."""
+        return self.isAncestorOf(widget) and not isinstance(widget, PanelButton)
+
+    def edit_table(self, key: str = "") -> None:
+        """Open the window of a table, or of the first one if there is no key. Nothing is done without any."""
+        if not self._is_there():
+            return
+        tables = [field for field in self._element.present_fields()
+                  if field.kind == "table" and self._element.applies(field) and key in ("", field.key)]
+        if not tables:
+            return
+        window = TableWindow(self._element, tables[0], self._graph, self.window())
+        is_ok  = bool(window.exec())
+        if is_ok and window.is_changed:
+            self.edited.emit(window.removed_links, "")
+        self.form.button_of(tables[0].key).setFocus()
+        window.deleteLater()
 
     def set_typed(self, box: QWidget) -> None:
         """Set what is typed in this box, as if the user left it."""
@@ -486,6 +495,7 @@ class DetailsPanel(LeavesKeyboard):
         if element:
             self._values = ElementValues(graph, element)
             self._values.edited.connect(self.edited)
+            self._values.table_requested.connect(self._open_table)
             in_page = self._element_page.layout()
             in_page.insertWidget(in_page.indexOf(self._links), self._values)
             self._scroll.verticalScrollBar().setValue(0)
@@ -502,6 +512,20 @@ class DetailsPanel(LeavesKeyboard):
             self.setTabOrder(before, part)
         for part in passed_over:
             part.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    # ── Tables ────────────────────────────────────────────────────────────────
+
+    def open_table(self) -> None:
+        """
+        Open the first table of the element that is shown in a window of its own. Nothing is done if it
+        has none, or if no single element is shown.
+        """
+        self._open_table()
+
+    def _open_table(self, key: str = "") -> None:
+        self.apply_pending()        # it is a command
+        if self._values:
+            self._values.edit_table(key)
 
     # ── What is typed ─────────────────────────────────────────────────────────
 
@@ -526,7 +550,7 @@ class DetailsPanel(LeavesKeyboard):
         """Also while a menu, a dialog or another program is in front, which gives the keyboard back."""
         holder = self.window().focusWidget()
         is_field = holder is self._description or (
-            holder is not None and self._values is not None and self._values.isAncestorOf(holder))
+            holder is not None and self._values is not None and self._values.has_field(holder))
         return holder if is_field else None
 
     def event(self, event: QEvent) -> bool:

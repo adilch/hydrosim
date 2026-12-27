@@ -18,7 +18,7 @@ from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase, ModelFile
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.elements.plain_element import PlainElement
-from hydrosim.model.fields import Field
+from hydrosim.model.fields import Field, is_same
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 
@@ -317,9 +317,9 @@ def set_parameters(
         rows = _rows_by_name(old_table, new_table)
     else:
         _check_rows(rows, old_table, new_table)
-    # Compared as text, or True would pass for 1
-    if (repr(changed.parameters()) == repr(element.parameters())
-            and list(rows) == list(range(len(old_table)))):
+    present = element.parameters()
+    if (list(rows) == list(range(len(old_table)))
+            and all(is_same(value, present[key]) for key, value in changed.parameters().items())):
         return []
 
     names   = _names_after(old_table, new_table, rows)
@@ -382,6 +382,24 @@ def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> s
     """
     return _problem_after(
         graph, graph.get_element(element_id), _with_parameters(graph, element_id, values))
+
+
+def table_problem(graph: ModelGraph, element_id: str, key: str, rows: list) -> str:
+    """
+    Why a table of an element cannot be used with these rows, or "" if it can. Unlike in
+    parameters_problem(), a reason counts also if the element has it already, or has these very
+    rows. A formula that is left alone is still none, as it can name what was deleted since.
+    """
+    element, changed = graph.get_element(element_id), _with_parameters(graph, element_id, {key: rows})
+    problem = _problem_after(graph, element, changed)
+    if problem:
+        return problem
+    field = next(field for field in changed.present_fields() if field.key == key)
+    if isinstance(changed, PlainElement):
+        return field.problem(rows) or changed.table_problem(key, rows)
+    # What it says about a table begins with the label of the table
+    reasons = (error.message.removeprefix(f"'{element.name}': ") for error in changed.validate())
+    return _first(reason for reason in reasons if reason.startswith(field.label))
 
 
 # ── Formulas and links ────────────────────────────────────────────────────────
@@ -684,7 +702,10 @@ def _with_parameters(
     graph: ModelGraph, element_id: str, values: Mapping
 ) -> FieldElement | PlainElement:
     """A copy of an element, which is not in the model, with these values."""
-    changed = deepcopy(graph.get_element(element_id))
+    element = graph.get_element(element_id)
+    # The present ones go, and a long table takes a while to copy
+    not_copied = [getattr(element, key, None) for key in values]
+    changed = deepcopy(element, {id(value): value for value in not_copied})
     changed.set_parameters(values)
     return changed
 
@@ -712,7 +733,8 @@ def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainEl
     """
     The same for an older element. Its validate() can only check values of the right kind, and
     lets some pass that no file may be refused for now, such as an elevation without a volume.
-    So the new values are looked at before and after it.
+    So the new values are looked at before and after it. A new table must also be right as a whole,
+    or one that is wrong in the same words as the old one would be taken.
     """
     def problem(field: Field, value: object) -> str:
         if field.kind == "formula":
@@ -722,6 +744,7 @@ def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainEl
     new = changed.new_values(element)
     return (_first(field.wrong_kind(value) for field, value in new)
             or _new_error(element, changed)
+            or _first(changed.table_problem(field.key, value) for field, value in new if field.kind == "table")
             or _first(problem(field, value) for field, value in new))
 
 
