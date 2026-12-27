@@ -164,7 +164,7 @@ Setting a value: the name by `editing.rename()`, the description by `editing.des
 ### Task 4: What is typed and not yet set
 
 **Files:**
-- Modify: `hydrosim/gui/details_panel.py`, `hydrosim/gui/main_window.py`
+- Modify: `hydrosim/gui/details_panel.py`, `hydrosim/gui/dialogs/field_dialog.py`, `hydrosim/gui/keyboard.py`, `hydrosim/gui/main_window.py`
 - Test: `tests/test_gui/test_details_typing.py` (new)
 
 **Interfaces:**
