@@ -24,8 +24,8 @@ class HydroView(QGraphicsView):
     The viewport on the infinite canvas.
 
     Zoom  — scroll wheel (toward cursor) or ±buttons
-    Pan   — Space+drag  OR  middle-mouse drag
-    Box   — a drag with the left button on empty canvas selects what it touches, and with Ctrl adds it
+    Pan   — Space+drag  OR  middle-mouse drag, until the button that began it is released
+    Box   — a drag with the left button on empty canvas selects the cards it touches, and with Ctrl adds them
     Drop  — takes an element from its button and emits element_dropped(type_name, scene_pos)
     """
 
@@ -36,7 +36,7 @@ class HydroView(QGraphicsView):
     def __init__(self, scene: HydroScene, parent=None):
         super().__init__(scene, parent)
         self._zoom: float = 1.0
-        self._panning     = False
+        self._pan_button: Qt.MouseButton | None = None      # the one that began the pan under way
         self._pan_start   = QPointF()
         self._space_held  = False
 
@@ -184,12 +184,17 @@ class HydroView(QGraphicsView):
         super().keyReleaseEvent(event)
 
     def mousePressEvent(self, event) -> None:
+        if self._pan_button is not None:
+            event.accept()
+            return
         if (event.button() == Qt.MouseButton.MiddleButton
                 or (event.button() == Qt.MouseButton.LeftButton and self._space_held)):
-            self._panning   = True
+            event.accept()
+            if event.buttons() & ~event.button() & Qt.MouseButton.LeftButton:
+                return          # a box, a card or a link is being dragged
+            self._pan_button = event.button()
             self._pan_start = event.position()
             self.setCursor(QCursor(Qt.CursorShape.ClosedHandCursor))
-            event.accept()
             return
         if event.buttons() == event.button():       # Qt would draw a box with any button
             left = event.button() == Qt.MouseButton.LeftButton
@@ -197,6 +202,9 @@ class HydroView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if self._pan_button is not None:
+            event.accept()
+            return
         place = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton and not self._space_held and not self.items(place):
             self.empty_double_clicked.emit(self.mapToScene(place))
@@ -205,7 +213,7 @@ class HydroView(QGraphicsView):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._panning:
+        if self._pan_button is not None:
             delta = event.position() - self._pan_start
             self._pan_start = event.position()
             self.horizontalScrollBar().setValue(
@@ -219,18 +227,23 @@ class HydroView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._panning:
-            self._panning = False
-            cursor = (QCursor(Qt.CursorShape.OpenHandCursor)
-                      if self._space_held
-                      else QCursor(Qt.CursorShape.ArrowCursor))
-            self.setCursor(cursor)
+        if event.button() == self._pan_button:
+            self._end_pan()
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.MiddleButton:       # its press did nothing
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
+    def _end_pan(self) -> None:
+        self._pan_button = None
+        self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor if self._space_held else Qt.CursorShape.ArrowCursor))
+
     def let_go(self) -> None:
-        """End what the mouse is dragging, a card or a selection box, as if the button was released far away."""
+        """End what the mouse is dragging, the view, a card or a selection box, as if it was released far away."""
+        if self._pan_button is not None:
+            self._end_pan()
         super().mouseReleaseEvent(QMouseEvent(
             QEvent.Type.MouseButtonRelease, QPointF(-1, -1), QPointF(-1, -1),
             Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,

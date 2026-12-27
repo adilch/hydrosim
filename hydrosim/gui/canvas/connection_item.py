@@ -152,6 +152,10 @@ class ConnectionItem(QGraphicsPathItem):
         around.setWidth(2 * CONN_CLICK_REACH)
         return around.createStroke(self.path())
 
+    def collidesWithPath(self, path: QPainterPath, mode=Qt.ItemSelectionMode.IntersectsItemShape) -> bool:
+        """A selection box takes cards only: Delete would remove a link that just passes through it."""
+        return not self.scene().box_is_drawn() and super().collidesWithPath(path, mode)
+
     def distance_to(self, place: QPointF) -> float:
         """How far a place of the scene is from the line."""
         finer = 8       # Qt makes straight pieces of the curve, which are shorter if it is enlarged

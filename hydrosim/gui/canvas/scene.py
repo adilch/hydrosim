@@ -251,6 +251,10 @@ class HydroScene(QGraphicsScene):
 
     # ── The link at the pointer ───────────────────────────────────────────────
 
+    def box_is_drawn(self) -> bool:
+        """Whether the user is drawing a selection box."""
+        return any(not view.rubberBandRect().isNull() for view in self.views())
+
     def nearest_link(self, place: QPointF) -> ConnectionItem | None:
         """
         Of the links that can be clicked at this place, the one whose line is nearest. Qt itself

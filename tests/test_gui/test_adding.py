@@ -6,7 +6,7 @@ import json
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -95,10 +95,21 @@ def draw_box(window, start, end, modifier=NONE):
 
 def move(window, to, modifier=NONE, buttons=LEFT):
     """Move the mouse with a button and a key held, which QTest cannot do."""
+    mouse(window, QEvent.Type.MouseMove, to, Qt.MouseButton.NoButton, buttons, modifier)
+
+
+def mouse(window, kind, at, button, buttons, modifier=NONE):
+    """What a real mouse sends. QTest never says that a second button is down."""
     viewport = window._canvas.viewport()
     QApplication.sendEvent(viewport, QMouseEvent(
-        QEvent.Type.MouseMove, QPointF(to), QPointF(viewport.mapToGlobal(to)), Qt.MouseButton.NoButton, buttons,
-        modifier))
+        kind, QPointF(at), QPointF(viewport.mapToGlobal(at)), button, buttons, modifier))
+
+
+def turn_wheel(widget, at, steps=-1):
+    """Turn the wheel over a place of a widget, by default towards the user."""
+    QApplication.sendEvent(widget, QWheelEvent(
+        QPointF(at), QPointF(widget.mapToGlobal(at)), QPoint(), QPoint(0, 120 * steps), Qt.MouseButton.NoButton, NONE,
+        Qt.ScrollPhase.NoScrollPhase, False))
 
 
 def drag_with(window, card, by, modifier):
@@ -313,6 +324,64 @@ def test_the_box_begins_anew_each_time(window):
     assert box._field.text() == "" and listed(window) == LABELS and box._list.currentRow() == 0
 
 
+def bottom_of_the_last_row(box):
+    rows = box._list
+    last = rows.visualItemRect(rows.item(rows.count() - 1))
+    return rows.viewport().mapTo(box, last.bottomLeft()).y() + 1
+
+
+def test_the_box_is_as_high_as_its_rows(window, real_font):
+    box = open_box(window)
+    corner = box.pos()
+    assert box.height() == theme.ADD_BOX_H
+    for text in ("res", "stores", "sum", "reservoir"):
+        box._field.clear()
+        QTest.keyClicks(box._field, text)
+        assert box.height() < theme.ADD_BOX_H and box.pos() == corner
+        assert box.height() == bottom_of_the_last_row(box) + theme.ADD_BOX_GAP
+        assert not box._list.verticalScrollBar().isVisible() and box._list.verticalScrollBar().maximum() == 0
+        assert box._field.height() == box._field.sizeHint().height()
+    box._field.clear()
+    assert box.height() == theme.ADD_BOX_H and box.pos() == corner
+    assert box._list.verticalScrollBar().isVisible()
+
+
+def test_a_sentence_says_that_nothing_is_left(window, real_font):
+    box = open_box(window)
+    corner, words = box.pos(), box._nothing
+    assert not words.isVisible()
+    QTest.keyClicks(box._field, "zzz")
+    assert words.isVisible() and words.text() == "No element matches 'zzz'."
+    assert not box._list.isVisible() and listed(window) == []
+    assert box.height() == words.geometry().bottom() + 1 + theme.ADD_BOX_GAP < theme.ADD_BOX_H
+    assert words.y() == box._field.geometry().bottom() + 1 + theme.ADD_BOX_GAP and box.pos() == corner
+    assert words.palette().color(words.foregroundRole()).name() == theme.TEXT_SECONDARY.lower()
+    assert text_contrast(words) >= 4.5
+    box._field.clear()
+    assert not words.isVisible() and listed(window) == LABELS
+    assert box.height() == theme.ADD_BOX_H and box.pos() == corner
+
+
+@pytest.mark.parametrize("typed", ["a wide lake with " * 6, "W" * 80, "<b>&z"])
+def test_the_sentence_fits_the_box_with_any_text(window, real_font, typed):
+    box = open_box(window)
+    box._field.setText(typed)
+    words = box._nothing
+    assert words.text().startswith("No element matches '" + typed[:3]) and words.text().endswith("'.")
+    assert words.sizeHint().width() <= words.width() and box.width() == theme.ADD_BOX_W
+    assert ("…" in words.text()) == (len(typed) > 5) and words.textFormat() == Qt.TextFormat.PlainText
+
+
+def test_the_box_stays_within_the_window_at_any_text(window):
+    canvas = window._canvas.viewport()
+    double_click(window, canvas.rect().bottomRight() - QPoint(2, 2))
+    box, corner = window._add_box, window._add_box.pos()
+    assert corner.y() == window.height() - theme.ADD_BOX_H
+    for text in ("", "res", "zzz", "stores", "W" * 80, "s", ""):
+        box._field.setText(text)
+        assert box.isVisible() and window.rect().contains(box.geometry()) and box.pos() == corner
+
+
 # ── The box: closing it, and its keys ─────────────────────────────────────────
 
 def test_escape_adds_nothing_and_gives_the_keyboard_back(window):
@@ -362,6 +431,39 @@ def test_a_click_in_the_box_leaves_it_open(window):
     QTest.mousePress(box._list.verticalScrollBar(), LEFT)
     QTest.mouseRelease(box._list.verticalScrollBar(), LEFT)
     assert box.isVisible() and QApplication.focusWidget() is box._field
+
+
+@pytest.mark.parametrize("over", ["canvas", "bottom line"])
+def test_the_wheel_outside_closes_the_box(window, over):
+    rain_and_tank(window)
+    before = state(window)
+    box  = open_box(window, 100, 200)
+    away = box.geometry().right() + 50
+    zoom = window._canvas._zoom
+    if over == "canvas":
+        canvas = window._canvas.viewport()
+        at = canvas.mapFrom(window, QPoint(away, box.y()))
+        turn_wheel(canvas, at)
+        assert window._canvas._zoom == pytest.approx(zoom / 1.12)       # it zooms as always
+    else:
+        turn_wheel(window._bottom_line, QPoint(5, 5))
+        assert window._canvas._zoom == zoom
+    assert not box.isVisible() and QApplication.focusWidget() is window._canvas and state(window) == before
+
+
+@pytest.mark.parametrize("over", ["list", "field"])
+def test_the_wheel_over_the_box_scrolls_its_list(window, over):
+    box, view = open_box(window), view_place(window)
+    widget, bar = {"list": box._list.viewport(), "field": box._field}[over], box._list.verticalScrollBar()
+    turn_wheel(widget, widget.rect().center())
+    assert 0 < bar.value() < bar.maximum()
+    for steps in (-30, -1, 30, 1):          # also when it is at its end
+        turn_wheel(widget, widget.rect().center(), steps)
+        assert bar.value() == (bar.maximum() if steps < 0 else 0)
+    turn_wheel(box, QPoint(1, 1))
+    QTest.keyClicks(box._field, "zzz")
+    turn_wheel(box._nothing, QPoint(5, 5))
+    assert box.isVisible() and QApplication.focusWidget() is box._field and view_place(window) == view
 
 
 def test_the_box_closes_when_it_loses_the_keyboard(window):
@@ -424,21 +526,68 @@ def test_the_box_can_be_read(window, real_font):
 
 # ── Selecting with a box ──────────────────────────────────────────────────────
 
-def test_a_drag_on_the_empty_canvas_selects_what_it_touches(window, real_font):
+def test_a_drag_on_the_empty_canvas_selects_the_cards_it_touches(window, real_font):
     rain_and_tank(window)
     before = state(window)
     tank = card_size(element(window, "Tank")).width()
     draw_box(window, (-60, -60), (10, 10))
     assert selected(window) == ({"Rain"}, 0)
     draw_box(window, (200, -60), (220, 60))
-    assert selected(window) == (set(), 1)                       # the link alone
+    assert selected(window) == (set(), 0)                       # only the link passes there
     draw_box(window, (300 + tank + 60, 100), (250, 20))         # to the left and up
-    assert selected(window) == ({"Tank"}, 1)
+    assert selected(window) == ({"Tank"}, 0)
     draw_box(window, (-60, -60), (500, 100))
-    assert selected(window) == ({"Rain", "Tank"}, 1)
+    assert selected(window) == ({"Rain", "Tank"}, 0)
     draw_box(window, (-60, -60), (-20, 60))
     assert selected(window) == (set(), 0)
     assert state(window) == before
+
+
+def test_a_box_over_the_charts_selects_no_link(window, real_font):
+    open_example(window, HAWKESBURY)
+    charts = {"SoilMoisture_Plot", "Groundwater_Plot"}
+    around = item(window, "SoilMoisture_Plot").sceneBoundingRect().united(
+        item(window, "Groundwater_Plot").sceneBoundingRect()).adjusted(-20, -20, 20, 20)
+    draw_box(window, (around.right(), around.top()), (around.left(), around.bottom()))
+    assert selected(window) == (charts, 0)
+
+
+def test_a_link_is_selected_by_a_click_and_kept_by_a_box_with_ctrl(window, real_font):
+    rain_and_tank(window)
+    link, = window._scene.connection_items.values()
+    middle = link.path().pointAtPercent(0.5)
+    for modifier, both in ((CTRL, ({"Rain"}, 1)), (NONE, ({"Rain"}, 0))):
+        window._scene.clearSelection()
+        QTest.mouseClick(window._canvas.viewport(), LEFT, pos=in_view(window, middle.x(), middle.y() + 3))
+        assert selected(window) == (set(), 1)
+        draw_box(window, (-60, -60), (10, 10), modifier)
+        assert selected(window) == both
+    QTest.mouseClick(window._canvas.viewport(), LEFT, CTRL, in_view(window, middle.x(), middle.y()))
+    assert selected(window) == ({"Rain"}, 1)
+
+
+def test_delete_after_a_box_removes_no_other_link(window, qtbot, real_font):
+    """The link from Rain to Tank passes behind the card of Loss."""
+    show(window, Constant("Rain", position=(0.0, 0.0)), Constant("Loss", position=(300.0, 0.0)),
+         WaterStore("Tank", position=(600.0, 0.0)), WaterStore("Pond", position=(600.0, 200.0)),
+         links=[("Rain", "value", "Tank", "inflow"), ("Loss", "value", "Pond", "inflow")])
+    draw_box(window, (280, -60), (440, 60))
+    assert selected(window) == ({"Loss"}, 0) and len(window._graph.connections) == 2
+    press(window, qtbot, Qt.Key.Key_Delete)
+    assert element(window, "Loss") is None and window._graph.element_count == 3
+    assert [link.to_element_id for link in window._graph.connections.values()] == [element(window, "Tank").id]
+
+
+def test_zooming_during_a_box_selects_no_link(window, real_font):
+    """Qt draws the box anew then, without a move of the mouse."""
+    rain_and_tank(window)
+    viewport, start, end = window._canvas.viewport(), in_view(window, 200, -60), in_view(window, 220, 60)
+    QTest.mousePress(viewport, LEFT, pos=start)
+    move(window, end)
+    turn_wheel(viewport, end)
+    move(window, end + QPoint(1, 1))
+    assert selected(window) == (set(), 0) and not window._canvas.rubberBandRect().isNull()
+    QTest.mouseRelease(viewport, LEFT, pos=end)
 
 
 def test_the_shadow_of_a_card_does_not_count(window, real_font):
@@ -454,9 +603,9 @@ def test_ctrl_adds_to_the_selection(window, real_font):
     rain_and_tank(window)
     item(window, "Rain").setSelected(True)
     draw_box(window, (280, -60), (320, 60), CTRL)
-    assert selected(window) == ({"Rain", "Tank"}, 1)
+    assert selected(window) == ({"Rain", "Tank"}, 0)
     draw_box(window, (280, 60), (320, 100), CTRL)
-    assert selected(window) == ({"Rain", "Tank"}, 1)
+    assert selected(window) == ({"Rain", "Tank"}, 0)
 
 
 def pan(window, button):
@@ -479,6 +628,102 @@ def test_the_middle_button_and_space_still_pan(window):
     assert pan(window, LEFT) == QPointF(80, 80)
     QTest.keyRelease(window._canvas, Qt.Key.Key_Space)
     assert selected(window) == ({"Tank"}, 0)
+    draw_box(window, (-60, -60), (10, 10))
+    assert selected(window) == ({"Rain"}, 0)
+
+
+PRESS, DOUBLE, RELEASE = (
+    QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease)
+RIGHT, NO_BUTTON = Qt.MouseButton.RightButton, Qt.MouseButton.NoButton
+
+
+@pytest.mark.parametrize("second", [PRESS, DOUBLE])
+@pytest.mark.parametrize("other", [LEFT, RIGHT])
+@pytest.mark.parametrize("first_up", ["the other", "the one that pans"])
+@pytest.mark.parametrize("on", ["empty canvas", "card"])
+def test_another_button_does_nothing_during_a_pan(window, on, first_up, other, second):
+    rain_and_tank(window)
+    before = state(window)
+    start = in_view(window, -60, -60) if on == "empty canvas" else place(window, item(window, "Rain"))
+    QTest.mouseClick(window._canvas.viewport(), LEFT, pos=in_view(window, 0, 200))
+    item(window, "Tank").setSelected(True)
+    corner, by, both = seen(window).topLeft(), QPoint(30, 40), MIDDLE | other
+
+    def assert_only_panned(steps):
+        assert window._canvas.rubberBandRect().isNull() and selected(window) == ({"Tank"}, 0)
+        assert corner - seen(window).topLeft() == QPointF(by * steps)
+
+    with no_dialog():
+        mouse(window, PRESS, start, MIDDLE, MIDDLE)
+        mouse(window, second, start, other, both)
+        assert_only_panned(0)
+        for n in (1, 2):
+            move(window, start + by * n, buttons=both)
+            assert_only_panned(n)
+        if first_up == "the other":
+            mouse(window, RELEASE, start + by * 2, other, MIDDLE)
+            move(window, start + by * 3, buttons=MIDDLE)
+            assert_only_panned(3)
+            mouse(window, RELEASE, start + by * 3, MIDDLE, NO_BUTTON)
+        else:
+            mouse(window, RELEASE, start + by * 2, MIDDLE, other)
+            move(window, start + by * 3, buttons=other)
+            assert_only_panned(2)
+            mouse(window, RELEASE, start + by * 3, other, NO_BUTTON)
+    steps = 3 if first_up == "the other" else 2
+    move(window, start + by * 5, buttons=NO_BUTTON)
+    assert_only_panned(steps)
+    assert state(window) == before and not window._add_box.isVisible()
+    draw_box(window, (-60, -60), (10, 10))
+    assert selected(window) == ({"Rain"}, 0)
+
+
+def test_the_middle_button_does_nothing_during_a_pan_with_space(window):
+    rain_and_tank(window)
+    item(window, "Tank").setSelected(True)
+    start, corner = in_view(window, -60, -60), seen(window).topLeft()
+    QTest.keyPress(window._canvas, Qt.Key.Key_Space)
+    mouse(window, PRESS, start, LEFT, LEFT)
+    move(window, start + QPoint(20, 20))
+    mouse(window, PRESS, start + QPoint(20, 20), MIDDLE, LEFT | MIDDLE)
+    mouse(window, RELEASE, start + QPoint(20, 20), MIDDLE, LEFT)
+    move(window, start + QPoint(70, 70))
+    assert corner - seen(window).topLeft() == QPointF(70, 70)
+    mouse(window, RELEASE, start + QPoint(70, 70), LEFT, NO_BUTTON)
+    move(window, start + QPoint(90, 90), buttons=NO_BUTTON)
+    assert corner - seen(window).topLeft() == QPointF(70, 70) and selected(window) == ({"Tank"}, 0)
+
+
+@pytest.mark.parametrize("dragged", ["box", "card"])
+def test_the_middle_button_does_nothing_during_a_drag(window, dragged):
+    """The drag goes on, and ends when the left button is released."""
+    rain_and_tank(window)
+    corner = seen(window).topLeft()
+    start = in_view(window, -60, -60) if dragged == "box" else place(window, item(window, "Rain"))
+    mouse(window, PRESS, start, LEFT, LEFT)
+    move(window, start + QPoint(20, 20))
+    mouse(window, PRESS, start + QPoint(20, 20), MIDDLE, LEFT | MIDDLE)
+    move(window, start + QPoint(30, 30), buttons=LEFT | MIDDLE)
+    mouse(window, RELEASE, start + QPoint(30, 30), MIDDLE, LEFT)
+    assert window._canvas.rubberBandRect().isNull() == (dragged == "card") and not window._modified
+    move(window, start + QPoint(80, 80))
+    mouse(window, RELEASE, start + QPoint(80, 80), LEFT, NO_BUTTON)
+    assert window._canvas.rubberBandRect().isNull() and selected(window) == ({"Rain"}, 0)
+    assert seen(window).topLeft() == corner
+    assert element(window, "Rain").position == ((0.0, 0.0) if dragged == "box" else (80.0, 80.0))
+    assert_in_step(window)
+
+
+def test_a_dialog_opened_during_a_pan_ends_it(window):
+    """The canvas never hears of the release."""
+    rain_and_tank(window)
+    start = in_view(window, -60, -60)
+    mouse(window, PRESS, start, MIDDLE, MIDDLE)
+    move(window, start + QPoint(20, 20), buttons=MIDDLE)
+    in_dialog(window._act_sim_settings.trigger, lambda dialog: dialog.reject())
+    corner = seen(window).topLeft()
+    move(window, start + QPoint(60, 60), buttons=NO_BUTTON)
+    assert seen(window).topLeft() == corner
     draw_box(window, (-60, -60), (10, 10))
     assert selected(window) == ({"Rain"}, 0)
 

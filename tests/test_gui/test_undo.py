@@ -18,8 +18,8 @@ from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
-    listed, log_text, no_dialog, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint, run_alone,
-    run_state, state, step_shown, text_field,
+    listed, log_text, no_dialog, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint,
+    run_alone, run_state, state, step_shown, text_field,
 )
 from tests.test_model.test_examples import EXAMPLES
 

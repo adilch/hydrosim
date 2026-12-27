@@ -1354,7 +1354,7 @@ class MainWindow(QMainWindow):
         # does not hear of the mouse until it is closed
         if event.type() == QEvent.Type.WindowBlocked:
             self._scene.end_drag()
-            self._canvas.let_go()       # of a selection box
+            self._canvas.let_go()       # of a selection box, or of the view itself
         return super().event(event)
 
     def showEvent(self, event) -> None:

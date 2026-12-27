@@ -801,6 +801,7 @@ AddBox {
     border-radius: 6px;
 }
 AddBox QListWidget { border: none; }
+AddBox QLabel { color: @TEXT_SECONDARY@; padding: 4px 8px; }
 
 /* ── Results window ──────────────────────────────────────────────────────── */
 OldResultsNote {

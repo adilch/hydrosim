@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.keyboard import LeavesKeyboard
 from hydrosim.gui.styles.theme import ADD_BOX_GAP, ADD_BOX_H, ADD_BOX_ICON, ADD_BOX_W
 
-_PRESSES = {QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick}
+_CLOSING = {QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel}     # outside the box
 
 
 def matching(text: str) -> list[catalogue.Entry]:
@@ -32,8 +32,8 @@ def matching(text: str) -> list[catalogue.Entry]:
 
 class AddBox(LeavesKeyboard):
     """
-    Lies over the window until an element is `chosen`, or until the user presses Escape, clicks
-    elsewhere or takes the keyboard away. The field has the keyboard all the time.
+    Lies over the window until an element is `chosen`, or until the user presses Escape, clicks or
+    turns the wheel elsewhere, or takes the keyboard away. The field has the keyboard all the time.
     """
 
     chosen = pyqtSignal(str)        # the type of the element, as the catalogue names it
@@ -55,23 +55,31 @@ class AddBox(LeavesKeyboard):
         self._list.setAccessibleName("Elements")
         self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._list.setIconSize(QSize(ADD_BOX_ICON, ADD_BOX_ICON))
+        self._list.setMinimumHeight(ADD_BOX_ICON)      # else a single row would press the field flat
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.itemClicked.connect(self._choose)
+
+        self._nothing = QLabel()        # in place of the list, when that is empty
+        self._nothing.setTextFormat(Qt.TextFormat.PlainText)
+        self._nothing.hide()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(ADD_BOX_GAP, ADD_BOX_GAP, ADD_BOX_GAP, ADD_BOX_GAP)
         layout.setSpacing(ADD_BOX_GAP)
         layout.addWidget(self._field)
         layout.addWidget(self._list, stretch=1)
+        layout.addWidget(self._nothing)
         self.hide()
 
     def open_at(self, place: QPoint) -> None:
-        """Open with the upper left corner at this place of the parent or, near its edges, as close as there is room."""
+        """
+        Open with the upper left corner at this place of the parent or, near its edges, as close as
+        there is room for the box at its full height.
+        """
         self._place = place
+        self.show()         # first, as the rows have their height only then
         self._field.clear()
         self._show_matching("")
-        self._fit()
-        self.show()
         self.raise_()
         self._field.setFocus()
         QApplication.instance().installEventFilter(self)
@@ -87,10 +95,15 @@ class AddBox(LeavesKeyboard):
             self.keyboard_left.emit()
 
     def _fit(self) -> None:
-        room = self.parentWidget().rect()
-        self.resize(min(ADD_BOX_W, room.width()), min(ADD_BOX_H, room.height()))
-        self.move(max(0, min(self._place.x(), room.width() - self.width())),
-                  max(0, min(self._place.y(), room.height() - self.height())))
+        """As high as the rows need. The corner is where the full height has room, so it stays while the user types."""
+        room  = self.parentWidget().size()
+        most  = QSize(ADD_BOX_W, ADD_BOX_H).boundedTo(room)
+        rows  = sum(self._list.sizeHintForRow(n) for n in range(self._list.count()))
+        below = rows + 2 * self._list.frameWidth() if rows else self._nothing.sizeHint().height()
+        needed = self._field.sizeHint().height() + below + 3 * ADD_BOX_GAP
+        self.setGeometry(max(0, min(self._place.x(), room.width() - most.width())),
+                         max(0, min(self._place.y(), room.height() - most.height())),
+                         most.width(), min(needed, most.height()))
 
     def _show_matching(self, text: str) -> None:
         self._list.clear()
@@ -98,6 +111,19 @@ class AddBox(LeavesKeyboard):
             row = QListWidgetItem(QIcon(entry.pixmap(ADD_BOX_ICON)), entry.label, self._list)
             row.setData(Qt.ItemDataRole.UserRole, entry.type_name)
         self._list.setCurrentRow(0)
+        found = self._list.count() > 0
+        self._list.setVisible(found)
+        self._nothing.setVisible(not found)
+        self._fit()
+        self._say_nothing_matches(text)
+
+    def _say_nothing_matches(self, text: str) -> None:
+        """The sentence with this text, or with as much of it as there is room for."""
+        sentence = "No element matches '{}'."
+        self._nothing.setText(sentence.format(""))
+        room = self.width() - 2 * ADD_BOX_GAP - self._nothing.sizeHint().width()
+        shown = self._nothing.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, room)
+        self._nothing.setText(sentence.format(shown))
 
     def _choose(self, row: QListWidgetItem | None) -> None:
         if row is None:
@@ -117,11 +143,14 @@ class AddBox(LeavesKeyboard):
                 return True
             if kind == QEvent.Type.KeyPress and self._take_key(event.key()):
                 return True
+            if kind == QEvent.Type.Wheel:
+                QApplication.sendEvent(self._list.viewport(), event)
+                return True
             if kind == QEvent.Type.FocusOut:
                 self.close_box()
         elif watched is self.parentWidget() and kind == QEvent.Type.Resize:
             self._fit()
-        if (kind in _PRESSES and isinstance(watched, QWidget)
+        if (kind in _CLOSING and isinstance(watched, QWidget)
                 and watched is not self and not self.isAncestorOf(watched)):
             self.close_box()
         return super().eventFilter(watched, event)
