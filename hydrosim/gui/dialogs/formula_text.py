@@ -16,6 +16,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QCompleter, QLineEdit, QStyleOptionViewItem, QWidget
 
 from hydrosim.engine.parser import MOST_CHARACTERS, SAFE_FUNCTIONS
+from hydrosim.gui.keyboard import is_key_of_field
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import SYNTAX_ELEM, SYNTAX_FN, SYNTAX_NUM, SYNTAX_OP
 from hydrosim.model.base import ElementBase
@@ -111,6 +112,8 @@ class FormulaLine(QLineEdit):
 
     def eventFilter(self, popup: QObject, event: QEvent) -> bool:
         """The keys while the list is open, which gets them all."""
+        if is_key_of_field(event, self, popup):
+            return True
         if event.type() != QEvent.Type.KeyPress or event.key() not in (
                 Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_Escape):
             return super().eventFilter(popup, event)

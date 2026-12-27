@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui.dialogs import COMMON_UNITS, BaseElementDialog, NumberBox, number_text
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
 from hydrosim.gui.dialogs.number_table import import_csv
+from hydrosim.gui.keyboard import is_key_of_field, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
     ERR_DARK, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
@@ -75,6 +76,7 @@ class FieldForm(QWidget):
         self._show:    dict[str, Callable[[object], None]] = {}     # puts a value into its box
         self._typed_in: dict[QWidget, str] = {}     # the boxes to type in, each with its key
         self._texts:   dict[str, list[str]] = {}    # what stood in them for the given values
+        self._refused: set[str] = set()     # what is typed there was not allowed, and may be by now
 
         layout = _column(self, FORM_FIELD_GAP)
         for field in element.FIELDS:
@@ -95,6 +97,10 @@ class FieldForm(QWidget):
         """The present value of one field."""
         return self._values[key]
 
+    def key_of(self, box: QWidget) -> str:
+        """The key of the value that this box or check box is for."""
+        return next(key for key, editor in self._editors.items() if editor is box or editor.isAncestorOf(box))
+
     def is_new(self, key: str) -> bool:
         """
         Whether the user has made another value of the one that the element has. A text that is
@@ -110,7 +116,8 @@ class FieldForm(QWidget):
     def show_element(self, element: FieldElement | PlainElement, graph: ModelGraph, drop_typed: bool = False) -> None:
         """
         Show the values that the element has now, in the same boxes. What is typed or refused
-        stays where the element has the same value as before, unless it is to be dropped.
+        stays where the element has the same value as before, unless it is to be dropped. Whether
+        what was refused still is not allowed, and why, can have changed with the model.
         """
         self._element, self._graph = element, graph
         before, self._given = self._given, self._values_of(element)
@@ -122,6 +129,8 @@ class FieldForm(QWidget):
             # (To count the rows of a table takes no time, and to compare them a long one)
             if drop_typed or field.kind == "table" or repr(self._given[field.key]) != repr(before[field.key]):
                 self.put_back(field.key)
+        for key in self._refused:
+            self._rows[key].show_reason(editing.parameters_problem(graph, element.id, {key: self._values[key]}))
         self._show_present_fields()
 
     def put_back(self, key: str) -> None:
@@ -134,9 +143,11 @@ class FieldForm(QWidget):
         self._values[key] = self._given[key]
         self._texts[key]  = _typed_texts(self._editors[key])
         self._rows[key].show_reason("")
+        self._refused.discard(key)
 
     def show_reason(self, key: str, reason: str) -> None:
-        """Why a value cannot be set, below its box."""
+        """Say below its box why a value cannot be set. It stays there as typed."""
+        self._refused.add(key)
         self._rows[key].show_reason(reason)
 
     def problem(self) -> str:
@@ -247,21 +258,43 @@ class FieldForm(QWidget):
         box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if not field.optional:
             return box
-        both = _WithNoValue(field, box, value, read, partial(store, is_finished=True))
+        both = _WithNoValue(field, box, value, read, store)
         self._show[field.key] = both.show_value
+        self._typed_in[both.none] = field.key       # it belongs to the number
+        both.none.installEventFilter(self)
         return both
 
     def eventFilter(self, box: QWidget, event: QEvent) -> bool:
         """
         The wheel scrolls the form, and changes a box only once it was clicked. Enter and
-        leaving a box finish what is typed in it.
+        leaving a box finish what is typed in it. Ctrl+Z is about that, as long as there is any.
         """
+        line = box.lineEdit() if isinstance(box, NumberBox) else box
+        if isinstance(line, QLineEdit) and is_undo_of_window(event, line):
+            event.ignore()
+            return True
         if event.type() == QEvent.Type.Wheel and not box.hasFocus():
             event.ignore()
             return True
-        if box in self._typed_in and ends_typing(event):
+        is_typed_in = box in self._typed_in and not self._is_showing     # a box that goes off loses the keyboard
+        if is_typed_in and ends_typing(event) and not self._still_waits(box, event):
             self.committed.emit(self._typed_in[box])
         return super().eventFilter(box, event)
+
+    def _still_waits(self, box: QWidget, event: QEvent) -> bool:
+        """
+        Whether a number is not finished though its box or its check box for no value is left. That
+        is so on the way between the two: the user can tick again what was unticked, as if nothing
+        was. But the Tab key finishes a number that was typed.
+        """
+        key = self._typed_in[box]
+        is_check_box = isinstance(box, QCheckBox)
+        goes_to = QApplication.focusWidget() if event.type() == QEvent.Type.FocusOut else None
+        if goes_to is not None and self._editors[key].isAncestorOf(goes_to):
+            is_typed = _typed_texts(self._editors[key]) != self._texts[key]
+            return is_check_box or self._given[key] is None and (
+                not is_typed or event.reason() == Qt.FocusReason.MouseFocusReason)
+        return is_check_box and not self.is_new(key)
 
 
 def ends_typing(event: QEvent) -> bool:
@@ -444,6 +477,11 @@ class _FieldNumberBox(NumberBox):
         if not is_number:
             self._is_empty = True
             self.clear()
+        # Qt leaves a text that is right already alone, and could take back later how it was typed
+        line = self.lineEdit()
+        at   = line.cursorPosition()
+        line.setText(line.text())
+        line.setCursorPosition(at)
 
     def number(self) -> object:
         """As in NumberBox, but "" for an empty box, so that the check refuses it."""
@@ -511,24 +549,36 @@ class _FieldChoiceBox(QComboBox):
 
 
 class _WithNoValue(QWidget):
-    """A box with a check box for having no value there. read() gives the value of the box."""
+    """
+    A box with a check box for having no value there. read() gives the value of the box. A tick is
+    finished at once. After it is taken away, a number waits to be typed, with the keyboard in its box.
+    """
 
-    def __init__(self, field: Field, box: QWidget, value: object, read: Callable[[], object], store: Store):
+    def __init__(self, field: Field, box: QWidget, value: object, read: Callable[[], object],
+                 store: Callable[..., None]):
         super().__init__()
         self._box = box
+        self._is_typed = isinstance(box, NumberBox)
         box.setObjectName("box")
-        self._none = QCheckBox(field.empty)
+        self.none = QCheckBox(field.empty)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addWidget(box, stretch=1)
-        layout.addWidget(self._none)
+        layout.addWidget(self.none)
         self.show_value(value)
-        self._none.toggled.connect(box.setDisabled)
-        self._none.toggled.connect(lambda is_none: store(None if is_none else read()))
+        self.none.toggled.connect(box.setDisabled)
+        self.none.toggled.connect(lambda is_none: store(
+            None if is_none else read(), is_finished=is_none or not self._is_typed))
+        self.none.clicked.connect(self._on_clicked)
+
+    def _on_clicked(self, is_none: bool) -> None:
+        if self._is_typed and not is_none:
+            self._box.setFocus()
+            self._box.selectAll()
 
     def show_value(self, value: object) -> None:
-        self._none.setChecked(value is None)
+        self.none.setChecked(value is None)
         self._box.setEnabled(value is not None)
         self._box.show_value(value)
 
@@ -592,6 +642,8 @@ class _UnitsLine(QLineEdit):
 
     def eventFilter(self, popup: QObject, event: QEvent) -> bool:
         """The keys while the list is open, which gets them all."""
+        if is_key_of_field(event, self, popup):
+            return True
         if event.type() != QEvent.Type.KeyPress or event.key() not in (
                 Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
             return super().eventFilter(popup, event)

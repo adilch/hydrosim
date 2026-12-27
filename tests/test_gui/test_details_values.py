@@ -183,8 +183,15 @@ def test_the_form_says_when_a_value_is_finished(qtbot):
     assert said == ["initial_storage"] and form.value("initial_storage") == 12
     units.setFocus()
     assert said == ["initial_storage"] * 2
-    form._editors["upper_bound"].findChild(QCheckBox).click()
-    assert said[2:] == ["upper_bound"]
+    no_limit = form._editors["upper_bound"].findChild(QCheckBox)
+    said.clear()
+    no_limit.click()
+    assert "upper_bound" not in said        # the number is to be typed first
+    QTest.keyClick(form._editors["upper_bound"].findChild(NumberBox), ENTER)
+    assert said[-1] == "upper_bound"
+    said.clear()
+    no_limit.click()
+    assert said == ["upper_bound"]
 
 
 def test_enter_sets_a_value_as_one_undo_step(window, edits):
@@ -250,7 +257,9 @@ def test_no_limit_is_set_at_once(window, edits):
     assert of.upper_bound is None and not box(window, "upper_bound").isEnabled() and len(edits) == 1
     editing.set_parameters(window._graph, of.id, {"lower_bound": -5.0})
     window._after_edit()
-    no_limit.click()        # it begins with a number, 0
+    no_limit.click()        # it begins with a number, 0, that is not set before the box is left
+    assert of.upper_bound is None and reason(window, "upper_bound") == ""
+    QTest.keyClick(box(window, "upper_bound"), ENTER)
     assert of.upper_bound is None and reason(window, "upper_bound") == "Initial storage (10) must be from -5 to 0"
     editing.set_parameters(window._graph, of.id, {"units": "ML"})
     window._after_edit()

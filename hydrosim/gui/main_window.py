@@ -276,6 +276,7 @@ class MainWindow(QMainWindow):
             entries = [entry for entry in catalogue.ENTRIES if entry.group == name]
             buttons = tuple(ElementButton(entry) for entry in entries)
             for button in buttons:
+                button.add_requested.connect(self._set_what_is_typed)
                 button.add_requested.connect(self._on_add_requested)
             groups.append(Group(name, buttons, entries[0].icon, entries[0].colour))
         return groups
@@ -313,9 +314,11 @@ class MainWindow(QMainWindow):
         self._act_save = self._command("Save", "save", "Save the model in its file", "Ctrl+S")
         self._act_save_as = self._command("Save as", "save_as", "Save the model in another file", "Ctrl+Shift+S")
 
-        self._act_undo = self._command("Undo", "undo", "Take back the last change of the model", "Ctrl+Z")
+        self._act_undo = self._command(
+            "Undo", "undo", "Take back the last change of the model", "Ctrl+Z", drops_typed=True)
         self._act_redo = self._command(
-            "Redo", "redo", "Make the change again that you took back last", "Ctrl+Y", "Ctrl+Shift+Z")
+            "Redo", "redo", "Make the change again that you took back last", "Ctrl+Y", "Ctrl+Shift+Z",
+            drops_typed=True)
         # The canvas handles the key: as a shortcut it would not reach the text fields
         self._act_delete = self._command("Delete", "delete", "Remove the selected elements and links", key="Del")
         self._act_copy = self._command(
@@ -392,8 +395,15 @@ class MainWindow(QMainWindow):
         levels.triggered.connect(self._on_debug_verbosity)
         self._act_debug.setMenu(verb_menu)
 
-    def _command(self, text: str, icon: str, tip: str, *shortcuts: str, key: str = "") -> Command:
+    def _command(self, text: str, icon: str, tip: str, *shortcuts: str, key: str = "",
+                 drops_typed: bool = False) -> Command:
+        """
+        Every command first sets what is typed in the details panel, so that it works with the model that
+        the user sees. Only Undo and Redo drop it instead.
+        """
         command = Command(self, text, icon, tip, shortcuts, key)
+        if not drops_typed:
+            command.triggered.connect(self._set_what_is_typed)      # before anything else hears of it
         self.addAction(command)     # its keys work wherever the keyboard is in the window
         return command
 
@@ -471,10 +481,10 @@ class MainWindow(QMainWindow):
         self._act_about.triggered.connect(self._on_about)
 
         self._bottom_line.problems_clicked.connect(self._on_problems_clicked)
-        self._bottom_line.run_clicked.connect(self._on_run)
-        self._bottom_line.zoom_in_clicked.connect(self._canvas.zoom_in)
-        self._bottom_line.zoom_out_clicked.connect(self._canvas.zoom_out)
-        self._bottom_line.zoom_reset_clicked.connect(self._canvas.zoom_reset)
+        self._bottom_line.run_clicked.connect(self._act_run.trigger)
+        self._bottom_line.zoom_in_clicked.connect(self._act_zoom_in.trigger)
+        self._bottom_line.zoom_out_clicked.connect(self._act_zoom_out.trigger)
+        self._bottom_line.zoom_reset_clicked.connect(self._act_zoom_reset.trigger)
         self._problem_list.element_clicked.connect(self._on_problem_clicked)
         self._problem_list.delete_pressed.connect(self._on_delete_in_the_list)
 
@@ -776,7 +786,7 @@ class MainWindow(QMainWindow):
         if self._problem_list.isVisible():
             self._problem_list.hide()
         else:
-            self._on_check()
+            self._act_check.trigger()
 
     def _on_problem_clicked(self, element_id: str) -> None:
         """Show the element. If it is gone, the list is older than the model."""
@@ -1177,6 +1187,10 @@ class MainWindow(QMainWindow):
             self._save_prefs({**self._load_prefs(), _DETAILS_WIDTH: self._details_width})
         return super().eventFilter(watched, event)
 
+    def _set_what_is_typed(self) -> None:
+        """To call before anything that works with the model, or that puts another one in its place."""
+        self._details.apply_pending()
+
     def _on_description_edited(self, description: str) -> None:
         self._description = description
         self._after_edit()
@@ -1199,6 +1213,7 @@ class MainWindow(QMainWindow):
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
         """User dropped an element on the canvas: add it there."""
+        self._set_what_is_typed()
         self._add_at(type_name, scene_pos)
 
     def _on_empty_double_clicked(self, scene_pos: QPointF) -> None:
@@ -1532,6 +1547,7 @@ class MainWindow(QMainWindow):
         Returns True if it's OK to proceed: nothing to save, saved now, or discarded.
         The autosave stays until the model is really given up, which can still fail.
         """
+        self._set_what_is_typed()
         if not self._modified:
             return True
         reply = QMessageBox.question(

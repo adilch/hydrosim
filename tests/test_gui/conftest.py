@@ -172,6 +172,7 @@ def _close_without_question(window: MainWindow) -> None:
     because its autosave timer would otherwise go on after the test, with the real
     home folder back.
     """
+    window._details.apply_pending()     # or closing would do it, and ask about that change
     window._saved_state = window._history.current
     window.close()
     window.deleteLater()

@@ -83,29 +83,37 @@ class DescriptionBox(QPlainTextEdit):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.textChanged.connect(self._fit)
 
-    def show_text(self, text: str) -> None:
-        """Show what the model has. What is being typed stays, unless the model has got another text."""
-        if text != self._given:
+    def show_text(self, text: str, drop_typed: bool = False) -> None:
+        """
+        Show what the model has. What is being typed stays, unless the model has got another text or
+        it is to be dropped.
+        """
+        if drop_typed or text != self._given:
             self._given = text
-            self.setPlainText(text)
-            self._shown = self.toPlainText()
+            self.put_back()
 
-    def _set_typed(self) -> None:
+    def put_back(self) -> None:
+        """Show what the model has, in place of what is typed."""
+        self.setPlainText(self._given)
+        self._shown = self.toPlainText()
+
+    def set_typed(self) -> None:
+        """Set what is typed, if it is another text than the model has."""
         text = self.toPlainText()
+        self.document().clearUndoRedoStacks()       # from now on it is a step of the model
         if text != self._shown:
             self._given = self._shown = text
-            self.document().clearUndoRedoStacks()       # from now on it is a step of the model
             self.described.emit(text)
 
     def event(self, event: QEvent) -> bool:
-        if is_undo_of_window(event, self.document().isUndoAvailable(), self.document().isRedoAvailable()):
+        if is_undo_of_window(event, self.document()):
             event.ignore()
             return False
         return super().event(event)
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._set_typed()
+            self.set_typed()
         else:
             super().keyPressEvent(event)
 
@@ -113,7 +121,7 @@ class DescriptionBox(QPlainTextEdit):
         super().focusOutEvent(event)
         # Another program or the menu of the box itself gives the keyboard back
         if event.reason() not in (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason):
-            self._set_typed()
+            self.set_typed()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -199,19 +207,34 @@ class ElementValues(QWidget):
         put in place of another one, as by an undo.
         """
         is_other = graph is not self._graph
+        self._graph, self._element = graph, element
         if is_other or element.name != self._shown_name:
             self._show_name(element.name)
-        self._graph, self._element = graph, element
-        if is_other:
-            self.description_box.setPlainText(element.description)
-        self.description_box.show_text(element.description)
+        elif self._name_is_refused:
+            self.name_row.show_reason(self._name_problem())
+        self.description_box.show_text(element.description, drop_typed=is_other)
         self.form.show_element(element, graph, drop_typed=is_other)
 
-    def is_in(self, graph: ModelGraph) -> bool:
-        return graph is self._graph
+    def set_typed(self, box: QWidget) -> None:
+        """Set what is typed in this box, as if the user left it."""
+        if box is self.name_box:
+            self._set_name()
+        elif box is self.description_box:
+            self.description_box.set_typed()
+        else:
+            self._set_value(self.form.key_of(box))
+
+    def put_back(self, box: QWidget) -> None:
+        """Show what the element has, in place of what is typed or refused in this box."""
+        if box is self.name_box:
+            self._show_name(self._element.name)
+        elif box is self.description_box:
+            self.description_box.put_back()
+        else:
+            self.form.put_back(self.form.key_of(box))
 
     def let_go(self) -> None:
-        """Set nothing more, as the model has gone."""
+        """Set nothing more, as something else is shown."""
         self._graph = None
 
     def in_tab_order(self) -> list[QWidget]:
@@ -225,6 +248,9 @@ class ElementValues(QWidget):
         return self._graph is not None and self._element.id in self._graph.elements
 
     def eventFilter(self, box: QWidget, event: QEvent) -> bool:
+        if is_undo_of_window(event, self.name_box):
+            event.ignore()
+            return True
         if ends_typing(event):
             self._set_name()
         return super().eventFilter(box, event)
@@ -234,6 +260,10 @@ class ElementValues(QWidget):
         self.name_box.setText(name)
         self.name_box.setCursorPosition(0)      # the start of a long one
         self.name_row.show_reason("")
+        self._name_is_refused = False           # as typed when it was finished last
+
+    def _name_problem(self) -> str:
+        return editing.name_problem(self._graph, self.name_box.text().strip(), self._element.id)
 
     def _set_name(self) -> None:
         if not self._is_there():
@@ -242,8 +272,9 @@ class ElementValues(QWidget):
         if new.strip() == old:
             self._show_name(old)
             return
-        problem = editing.name_problem(self._graph, new.strip(), self._element.id)
+        problem = self._name_problem()
         if problem:
+            self._name_is_refused = True
             self.name_row.show_reason(problem)
         else:
             self.edited.emit(editing.rename(self._graph, self._element.id, new.strip()), old)
@@ -272,6 +303,10 @@ class DetailsPanel(LeavesKeyboard):
     """
     What is selected, or the model if nothing is. Each has a page of its own, of which one is shown.
     What does not fit into the height scrolls.
+
+    What is typed belongs to what is shown. It is set before anything else is shown, and
+    apply_pending() sets it before the window does anything else. Only another model, or another
+    state of the same one after an undo, drops it.
     """
 
     edited                 = pyqtSignal(list, str)  # the links that went with a change, and the old name after a rename
@@ -284,6 +319,8 @@ class DetailsPanel(LeavesKeyboard):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setMinimumWidth(theme.DETAILS_W_MIN)
         self.setMaximumWidth(theme.DETAILS_W_MAX)
+        self._graph: ModelGraph | None = None       # of the model that is shown
+        self._is_setting = False                    # what is typed
 
         self._model_page     = self._build_model_page(run_settings)
         self._element_page   = self._build_element_page()
@@ -396,25 +433,35 @@ class DetailsPanel(LeavesKeyboard):
         Show the model as it is now, with these elements and links selected. To call after every
         change of any of them. `name` is that of the model.
         """
-        self._description.show_text(description)
         element = graph.get_element(element_ids[0]) if len(element_ids) == 1 and not link_ids else None
+        if element:
+            page = self._element_page
+        else:
+            page = self._selection_page if element_ids or link_ids else self._model_page
+        is_other_model = graph is not self._graph
+        if not is_other_model and not self._is_shown(page, element):
+            self.apply_pending()
+            if self._is_shown(page, element):
+                return      # the window has shown the change, and with it what is selected now
+        self._graph = graph
+        self._description.show_text(description, drop_typed=is_other_model)
         old = self._show_values(graph, element)
-        if not element_ids and not link_ids:
-            page = self._model_page
+        if page is self._model_page:
             self._name.show_text(name)
             self._period.setText(period_text(settings))
             self._step.setText(time_text(settings.dt, settings.n_steps, ModelValidator(graph).number_of_runs(settings)))
         elif element:
-            page = self._element_page
             self._show_head(element)
         else:
-            page = self._selection_page
             self._how_many.setText(selection_text(len(element_ids), len(link_ids)))
-        # Last: a box that goes away sets what is typed in it, and this is called again meanwhile
         self._turn_to(page)
         if old:
             old.hide()
             old.deleteLater()
+
+    def _is_shown(self, page: QWidget, element: ElementBase | None) -> bool:
+        """Whether the panel shows this page already, and on it this element."""
+        return not page.isHidden() and (element is None or self._values.is_of(element))
 
     def _show_values(self, graph: ModelGraph, element: ElementBase | None) -> ElementValues | None:
         """Show the values of an element, or none. Returns the boxes of the last one, if they have to go."""
@@ -422,7 +469,7 @@ class DetailsPanel(LeavesKeyboard):
         if old and element and old.is_of(element):
             old.show_element(graph, element)
             return None
-        if old and not old.is_in(graph):
+        if old:
             old.let_go()
         self._values = None
         if element:
@@ -435,6 +482,51 @@ class DetailsPanel(LeavesKeyboard):
                 before = box
             self._scroll.verticalScrollBar().setValue(0)
         return old
+
+    # ── What is typed ─────────────────────────────────────────────────────────
+
+    def apply_pending(self) -> None:
+        """
+        Set what is typed in the field that has the keyboard, as if the user left it. If it is not
+        allowed, the model stays as it is and the field gets red.
+        """
+        box = self._field_with_keyboard()
+        if box is None or self._is_setting:     # the window shows the change before that is over
+            return
+        self._is_setting = True
+        try:
+            if box is self._description:
+                box.set_typed()
+            else:
+                self._values.set_typed(box)
+        finally:
+            self._is_setting = False
+
+    def _field_with_keyboard(self) -> QWidget | None:
+        """Also while a menu, a dialog or another program is in front, which gives the keyboard back."""
+        holder = self.window().focusWidget()
+        is_field = holder is self._description or (
+            holder is not None and self._values is not None and self._values.isAncestorOf(holder))
+        return holder if is_field else None
+
+    def event(self, event: QEvent) -> bool:
+        # During a run Escape is the key of Stop. In a field it is about the field
+        if (event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape
+                and self._field_with_keyboard() is not None):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event) -> None:
+        box = self._field_with_keyboard() if event.key() == Qt.Key.Key_Escape else None
+        if box is None:
+            super().keyPressEvent(event)
+            return
+        if box is self._description:
+            box.put_back()
+        else:
+            self._values.put_back(box)
+        self.keyboard_left.emit()
 
     def _show_head(self, element: ElementBase) -> None:
         entry = catalogue.entry(type(element).__name__)
