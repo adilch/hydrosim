@@ -177,7 +177,7 @@ Double-clicking an element opens the panel at its first field. For a time series
 
 The bottom line shows the model name, problems, the state of the run, the time step with the number of steps, and the zoom.
 
-**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects its element and brings it into view. Lines of the last run only name the element. The list is a panel over the lower left corner of the canvas. It stays open while the user works, until its cross, Escape or a second click on the number closes it.
+**Problems.** The model is checked shortly after each change. "2 problems" opens a list in plain words; clicking one selects its element and brings it into view. A click on a line of the last run does the same with the element whose name is the first thing in single quotes in it. The list is a panel over the lower left corner of the canvas. It stays open while the user works, until its cross, Escape or a second click on the number closes it.
 
 - Red, stops the run: everything `validate_all` reports, and run settings that give no timestep.
 - Amber, does not stop it: units that do not match, a time series that is too short, a loop that delays a flow by one step, a name that two elements have or that a formula cannot use.
@@ -237,7 +237,7 @@ Small points that were left for the stages below. None gives a wrong result or l
 For the plans of the next stages. None gives a wrong result or loses work.
 
 - **Stage 3, canvas:** `card_size()` is meant to be the one source for the size of a card, but `element_item.py` uses `CARD_WIDTH` itself in over a dozen places. The signals `element_added` and `element_removed` of the scene are connected to nothing. "Phase 8" stands in the comments of two files.
-- **Stage 3, marks on the cards:** the lines of the last run only name their element. A click on one should show it, as with the problems of the model. For that the run has to tell the element with each line.
+- **Stage 3, marks on the cards:** a click on a line of the last run shows its element, as with the problems of the model. It is found by its name, the first thing in single quotes in the line, so the run tells no more than before.
 - **Stage 4, details panel:** after a run, a double-click on a Time History opens the results, and its settings can only be opened after *Clear results*. The panel has to end that. Decide who gets Escape, which is Stop for the whole window and closes the list of problems, and where the list stands beside the panel. The state of the run and the problems are kept in several fields of `MainWindow`; one small class for them belongs before the panel.
 - **Rows of buttons:** a button in "More" comes back only when the window is resized, and Enter works on the tabs but not on the buttons below them.
 - **Results window:** the legend of a chart can lie over a line in its first place, "Best (auto)".

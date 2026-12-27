@@ -45,7 +45,7 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date. A store that overflowed stands there as a note, because that is no mistake.
 
-A click on an error, a warning or a note shows the element that it is about on the canvas. A few are about no element, such as "No output is linked to a Time History", and the lines under *In the last run* only name theirs. The list stays open while you work. Its cross or a second click on the number closes it, and so does Escape after a click in the list.
+A click on an error, a warning or a note shows the element that it is about on the canvas. A few are about no element, such as "No output is linked to a Time History". A line under *In the last run* shows the element that it names first. The list stays open while you work. Its cross or a second click on the number closes it, and so does Escape after a click in the list.
 
 ![A model with an error, a warning and a note in the list of problems](guide_problems.png)
 

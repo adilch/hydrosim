@@ -35,7 +35,7 @@ from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
-from hydrosim.model.problems import Level, Problem, problems_of
+from hydrosim.model.problems import Level, Problem, element_named_in, problems_of
 from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, GRID_SPACING, PANEL_BG, TEXT_PRIMARY
@@ -674,21 +674,35 @@ class MainWindow(QMainWindow):
         Those of the last check, and what a run said. That counts if the model is the one that ran.
         If there is no such run, the last one stays in the list without being counted.
         """
+        def of_the_run(level: Level, line: str) -> Problem:
+            return Problem(level, line, element_id=element_named_in(self._graph, line))
+
         told = []       # what each run said, and its numbers. A failure is newer than the results
         if self._failure is not None:
             reason, numbers = self._failure
-            told.append(([Problem(Level.ERROR, f"The run failed: {reason}")], numbers))
+            told.append(([of_the_run(Level.ERROR, f"The run failed: {reason}")], numbers))
         if self._newest is not None:
             results, numbers = self._newest
-            told.append(([Problem(Level.WARNING, line) for line in results.warnings]
-                         + [Problem(Level.NOTE, line) for line in results.notes], numbers))
+            told.append(([of_the_run(Level.WARNING, line) for line in results.warnings]
+                         + [of_the_run(Level.NOTE, line) for line in results.notes], numbers))
         newest  = told[0][0] if told else []
         counted = next((lines for lines, numbers in told if numbers == self._numbers), None)
         shown   = newest if counted is None else counted
         if self._said is not None and self._said[0] is RunState.FAILED and shown is not newest:
             shown = newest + shown      # the bottom line says that the run failed, so the list says why
-        self._bottom_line.set_problems(self._problems + (counted or []))
+        present = self._problems + (counted or [])
+        self._bottom_line.set_problems(present)
+        self._mark_cards(present)
         self._problem_list.show_problems(self._problems, shown)
+
+    def _mark_cards(self, problems: list[Problem]) -> None:
+        """Mark the elements that these are about. A note gives no mark."""
+        marks: dict[str, tuple[Level, list[str]]] = {}
+        for problem in problems:
+            if problem.level > Level.NOTE and problem.element_id is not None:
+                worst, texts = marks.get(problem.element_id, (problem.level, []))
+                marks[problem.element_id] = max(worst, problem.level), [*texts, problem.text]
+        self._scene.mark_problems(marks)
 
     def _on_check(self) -> None:
         """Open the list, also if there is nothing wrong."""

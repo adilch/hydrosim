@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
@@ -21,16 +21,18 @@ from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, GRID_SPACING,
     CARD_BAR_H, CARD_BAR_W, CARD_BORDER_W, CARD_CORNER_R, CARD_HEIGHT, CARD_ICON,
     CARD_LINE_GAP, CARD_LINE_H, CARD_LINE_SIZE, CARD_LINE_Y,
+    CARD_MARK_INSET, CARD_MARK_R, CARD_MARK_RING_W,
     CARD_NAME_H, CARD_NAME_SIZE, CARD_NAME_Y, CARD_PADDING_H, CARD_RESULTS_R, CARD_SELECTED_W,
     CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS, CARD_TILE, CARD_TILE_R, CARD_WIDTHS,
-    CAT_STOCK, DIALOG_ICON_BG,
+    CAT_STOCK, DIALOG_ICON_BG, ERR_RED,
     OK_GREEN, PANEL_BG,
     PORT_DIAMETER,
-    SEL_BLUE, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY,
+    SEL_BLUE, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY, WARN_AMBER,
 )
 from hydrosim.model.base import ElementBase, Port, PortType
 from hydrosim.model.elements import Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore
 from hydrosim.model.fields import number_text
+from hydrosim.model.problems import Level
 
 # Around a card, for its shadow and for its dots, which are half outside
 CARD_MARGIN = PORT_DIAMETER
@@ -38,6 +40,8 @@ CARD_MARGIN = PORT_DIAMETER
 _TEXT_X = CARD_PADDING_H + CARD_TILE + CARD_PADDING_H
 # What the bar of a store takes from the second line
 _BESIDE_BAR = CARD_BAR_W + CARD_LINE_GAP
+# From the middle of the mark to the outside of its ring
+_MARK_REACH = CARD_MARK_R + CARD_MARK_RING_W
 
 # A line of the tooltip has so many letters, and one text in it so many lines
 _TIP_LETTERS = 90
@@ -117,10 +121,10 @@ def _fullness(element: ElementBase) -> float | None:
     return max(0.0, min(1.0, (start - lowest) / (highest - lowest)))
 
 
-def _tooltip(element: ElementBase, series: int) -> str:
+def _tooltip(element: ElementBase, series: int, wrong: Iterable[str]) -> str:
     """
-    All of the name, the kind, the second line, the description, the formulas, and the inputs and
-    outputs with their units.
+    All of the name, the kind, the second line, the description, the formulas, the inputs and
+    outputs with their units, and what is wrong with the element.
     """
     formulas = [formula for formula in element.formulas() if formula.strip()]
     texts = [
@@ -128,6 +132,7 @@ def _tooltip(element: ElementBase, series: int) -> str:
         _listed("Formula", "Formulas", formulas, "; "),
         _listed("Input", "Inputs", map(_with_units, element.input_ports.values()), ", "),
         _listed("Output", "Outputs", map(_with_units, element.output_ports.values()), ", "),
+        *wrong,
     ]
     lines = [element.name, _kind(element)]
     line = second_line(element, series)
@@ -207,6 +212,8 @@ class ElementItem(QGraphicsItem):
         self._size        = card_size(element)
         self._series      = 0
         self._has_results = False
+        self._mark: Level | None  = None    # of the worst problem of the element
+        self._wrong: tuple[str, ...] = ()   # the texts of those that give the mark
         self._dragged     = False       # since the mouse was pressed on this card
         self._snaps       = False       # while the mouse moves this card, alone or with others
 
@@ -233,7 +240,12 @@ class ElementItem(QGraphicsItem):
         path.addRect(self._card_rect())
         for dot in self._dots.values():
             path.addPath(dot.mapToParent(dot.shape()))
+        if self._mark is not None:
+            path.addEllipse(self._mark_middle(), _MARK_REACH, _MARK_REACH)
         return path
+
+    def _mark_middle(self) -> QPointF:
+        return QPointF(self._size.width() - CARD_MARK_INSET, CARD_MARK_INSET)
 
     def covers(self, scene_pos: QPointF) -> bool:
         """Whether this place is on the card itself, and not on the shadow around it."""
@@ -249,7 +261,7 @@ class ElementItem(QGraphicsItem):
         """How many links come in and go out. A dot with a link is filled, and a chart shows how many it has."""
         if inputs != self._series:
             self._series = inputs
-            self.setToolTip(_tooltip(self.element, inputs))
+            self._write_tooltip()
         for side, count in ((PortType.INPUT, inputs), (PortType.OUTPUT, outputs)):
             if side in self._dots:
                 self._dots[side].set_connected(count > 0)
@@ -288,6 +300,7 @@ class ElementItem(QGraphicsItem):
         self._paint_icon(painter)
         self._paint_name(painter)
         self._paint_second_line(painter)
+        self._paint_mark(painter)
 
     def _paint_shadow(self, painter: QPainter, r: QRectF) -> None:
         """
@@ -355,6 +368,16 @@ class ElementItem(QGraphicsItem):
         text = shortened(text, room.width(), width_of, in_words=_shows_formula(self.element))
         self._paint_text(painter, room, text, font, TEXT_SECONDARY)
 
+    def _paint_mark(self, painter: QPainter) -> None:
+        """Red if a problem of the element stops the run, else amber."""
+        if self._mark is None:
+            return
+        painter.setPen(Qt.PenStyle.NoPen)
+        for colour, radius in ((PANEL_BG, _MARK_REACH),
+                               (ERR_RED if self._mark is Level.ERROR else WARN_AMBER, CARD_MARK_R)):
+            painter.setBrush(QColor(colour))
+            painter.drawEllipse(self._mark_middle(), radius, radius)
+
     @staticmethod
     def _paint_bar(painter: QPainter, bar: QRectF, full: float) -> None:
         track, filled = QPainterPath(), QPainterPath()
@@ -389,6 +412,20 @@ class ElementItem(QGraphicsItem):
         self._has_results = v
         self.update()
 
+    def set_mark(self, level: Level | None, texts: Sequence[str] = ()) -> None:
+        """
+        Mark the card for problems of which this is the worst level, and put their texts at the end
+        of the tooltip. With None there is no mark.
+        """
+        if (level, tuple(texts)) == (self._mark, self._wrong):
+            return
+        self._mark, self._wrong = level, tuple(texts)
+        self._write_tooltip()
+        self.update()
+
+    def _write_tooltip(self) -> None:
+        self.setToolTip(_tooltip(self.element, self._series, self._wrong))
+
     def refresh(self) -> None:
         """
         Redraw after element data changes. The size is kept between calls: Qt must
@@ -397,7 +434,7 @@ class ElementItem(QGraphicsItem):
         self.prepareGeometryChange()
         self._size = card_size(self.element)
         self._place_dots()
-        self.setToolTip(_tooltip(self.element, self._series))
+        self._write_tooltip()
         self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────

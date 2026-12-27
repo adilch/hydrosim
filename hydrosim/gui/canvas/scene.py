@@ -5,7 +5,7 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import product
 from math import ceil, floor
 
@@ -21,6 +21,7 @@ from hydrosim.gui.styles.theme import (
 )
 from hydrosim.model.base import Connection, ElementBase, PortType
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.problems import Level
 
 
 def grid_step(zoom: float) -> int:
@@ -385,9 +386,14 @@ class HydroScene(QGraphicsScene):
                 return item
         return None
 
-    # ── Results highlighting ──────────────────────────────────────────────────
+    # ── Marks on the cards ────────────────────────────────────────────────────
 
     def mark_results_available(self, element_ids: list[str]) -> None:
         """Put the green dot on these cards, and on no others."""
         for eid, item in self.element_items.items():
             item.set_has_results(eid in element_ids)
+
+    def mark_problems(self, marks: Mapping[str, tuple[Level, Sequence[str]]]) -> None:
+        """Mark these cards, each with the worst level of its problems and their texts, and no others."""
+        for element_id, item in self.element_items.items():
+            item.set_mark(*marks.get(element_id, (None, ())))

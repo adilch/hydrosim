@@ -133,6 +133,9 @@ CARD_LINE_GAP      = 5    # between the second line and what stands beside it
 CARD_BAR_W         = 30   # how full a store is
 CARD_BAR_H         = 5
 CARD_RESULTS_R     = 4    # the green dot of a chart with results
+CARD_MARK_R        = 5    # the mark of an element with a problem
+CARD_MARK_INSET    = 2    # how far its middle is from the top and from the right edge
+CARD_MARK_RING_W   = 1.5  # around it, in the colour of the card
 # The soft shadow: rounded rectangles on top of each other, each this much larger
 # than the card on every side, in this colour with this opacity (of 255)
 CARD_SHADOW        = "#000000"
