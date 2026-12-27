@@ -491,33 +491,56 @@ def test_del_on_a_line_of_the_run(window, qtbot, renamed):
 
 # ── How a mark looks ──────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("level, colour", [(Level.ERROR, RED), (Level.WARNING, AMBER)])
+@pytest.mark.parametrize("level, colour, box, around", [
+    (Level.ERROR, RED, QRectF(-5, -5, 10, 10), [(-5.75, 0), (5.75, 0), (0, -5.75), (0, 5.75)]),
+    # A triangle with its point up, and with its corners on the same circle
+    (Level.WARNING, AMBER, QRectF(-4.33, -5, 8.66, 7.5), [(-2.8, -1.6), (2.8, -1.6), (0, -5.75), (0, 3.25)]),
+])
 @pytest.mark.parametrize("selected", [False, True])
-def test_where_a_mark_lies(window, level, colour, selected):
+def test_where_a_mark_lies(window, level, colour, box, around, selected):
     show(window)
     card = item(window, "Use")
     card.setSelected(selected)
     assert places_of(card, colour) is None
     window._scene.mark_problems({card.element.id: (level, ["Something is wrong"])})
     lies, middle = places_of(card, colour), corner(card)
-    assert (lies.center() - middle).manhattanLength() < 0.5
-    assert lies.width() == pytest.approx(10, abs=0.6) and lies.height() == pytest.approx(10, abs=0.6)
+    assert lies.translated(-middle).getRect() == pytest.approx(box.getRect(), abs=1)
     # A ring in the colour of the card around it, also where the shadow and the border are
-    for x, y in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-        assert colour_at(card, middle + QPointF(x, y) * 5.75) == theme.PANEL_BG.lower()
+    for x, y in around:
+        assert colour_at(card, middle + QPointF(x, y)) == theme.PANEL_BG.lower()
     assert card.boundingRect().contains(QRectF(middle.x() - 6.5, middle.y() - 6.5, 13, 13))
+
+
+def test_a_warning_and_an_error_differ_without_their_colours(window):
+    """The mark of an error is as wide above its middle as below it. That of a warning has its point up."""
+    show(window)
+    card = item(window, "Use")
+
+    def width_at(level, colour, y):
+        window._scene.mark_problems({card.element.id: (level, ["Something is wrong"])})
+        image, middle = drawn(card), corner(card) - card.boundingRect().topLeft()
+        row = round((middle.y() + y) * SCALE)
+        return sum(image.pixelColor(x, row).name() == colour.lower() for x in range(image.width())) / SCALE
+
+    assert width_at(Level.ERROR, RED, -3) == pytest.approx(8, abs=0.6)
+    assert width_at(Level.ERROR, RED, 1.5) == pytest.approx(9.5, abs=0.6)
+    assert width_at(Level.ERROR, RED, 3.5) == pytest.approx(7, abs=0.8)
+    assert width_at(Level.WARNING, AMBER, -3) == pytest.approx(2.3, abs=0.6)
+    assert width_at(Level.WARNING, AMBER, 1.5) == pytest.approx(7.5, abs=0.6)
+    assert width_at(Level.WARNING, AMBER, 3.5) == 0
 
 
 def test_the_measures_of_the_mark_are_in_the_theme():
     assert (theme.CARD_MARK_R, theme.CARD_MARK_INSET, theme.CARD_MARK_RING_W) == (5, 2, 1.5)
 
 
-def test_the_mark_belongs_to_the_card_for_the_pointer(window):
+@pytest.mark.parametrize("level", [Level.ERROR, Level.WARNING])
+def test_the_mark_belongs_to_the_card_for_the_pointer(window, level):
     show(window)
     card = item(window, "Use")
     plain, outside = card.shape(), QPointF(card_size(card.element).width() + 1.5, -1.5)
     assert not plain.contains(outside)
-    window._scene.mark_problems({card.element.id: (Level.ERROR, ["Something is wrong"])})
+    window._scene.mark_problems({card.element.id: (level, ["Something is wrong"])})
     assert card.shape().contains(outside) and card.shape().contains(corner(card))
     assert card in window._scene.items(card.mapToScene(outside))
     window._scene.mark_problems({})

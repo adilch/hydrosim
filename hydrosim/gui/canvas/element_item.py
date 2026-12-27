@@ -4,6 +4,7 @@ Subclass of QGraphicsItem; draws entirely via QPainter.
 """
 from __future__ import annotations
 
+import math
 import re
 import textwrap
 from collections.abc import Callable, Iterable, Sequence
@@ -11,7 +12,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
-from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QApplication, QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
@@ -44,6 +45,9 @@ _TEXT_X = CARD_PADDING_H + CARD_TILE + CARD_PADDING_H
 _BESIDE_BAR = CARD_BAR_W + CARD_LINE_GAP
 # From the middle of the mark to the outside of its ring
 _MARK_REACH = CARD_MARK_R + CARD_MARK_RING_W
+# The mark of a warning, around its middle: three equal sides
+_POINT_UP = QPolygonF([QPointF(CARD_MARK_R * math.cos(angle), CARD_MARK_R * math.sin(angle))
+                       for angle in map(math.radians, (-90, 30, 150, 270))])
 
 # A line of the tooltip has so many letters, and one text in it so many lines
 _TIP_LETTERS = 90
@@ -425,14 +429,17 @@ class ElementItem(QGraphicsItem):
         painter.drawText(texts.line_room, _IN_THE_MIDDLE, texts.line)
 
     def _paint_mark(self, painter: QPainter) -> None:
-        """Red if a problem of the element stops the run, else amber."""
+        """A red circle if a problem of the element stops the run, else an amber triangle."""
         if self._mark is None:
             return
-        painter.setPen(Qt.PenStyle.NoPen)
-        for colour, radius in ((PANEL_BG, _MARK_REACH),
-                               (ERR_RED if self._mark is Level.ERROR else WARN_AMBER, CARD_MARK_R)):
-            painter.setBrush(QColor(colour))
-            painter.drawEllipse(self._mark_middle(), radius, radius)
+        middle, mark = self._mark_middle(), QPainterPath()
+        if self._mark is Level.ERROR:
+            mark.addEllipse(middle, CARD_MARK_R, CARD_MARK_R)
+        else:
+            mark.addPolygon(_POINT_UP.translated(middle))
+        ring = QPen(QColor(PANEL_BG), 2 * CARD_MARK_RING_W, join=Qt.PenJoinStyle.RoundJoin)
+        painter.strokePath(mark, ring)
+        painter.fillPath(mark, QColor(ERR_RED if self._mark is Level.ERROR else WARN_AMBER))
 
     # ── State setters ─────────────────────────────────────────────────────────
 
