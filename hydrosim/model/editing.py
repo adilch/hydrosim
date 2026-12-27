@@ -191,8 +191,8 @@ def copy(graph: ModelGraph, element_ids: Iterable[str]) -> str:
 
 def paste(graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20.0)) -> list[str]:
     """
-    Add what copy() has written, each element with a free name and this far from where its
-    original was. Returns the new ids, in the order of the copy.
+    Add what copy() has written, each element this far from where its original was, and with its
+    name if that is free, else with the next one. Returns the new ids, in the order of the copy.
 
     A formula that names an element which was copied too names its copy then. All other names
     in it stay. An input without a link among the copies is linked by name, as in add().
@@ -564,9 +564,9 @@ def _copied_element(source: ModelGraph, name: str) -> ElementBase | None:
 
 def _names_of_copies(graph: ModelGraph, source: ModelGraph) -> dict[str, str]:
     """
-    A free name for the copy of each element, by the id of the original: Tank_2 for Tank, and
-    Tank_3 for Tank_2. Free as in free_name(), also of what the copied formulas mention and
-    is not copied. Raises EditError for a name that cannot be used.
+    The name of the copy of each element, by the id of the original: the same name if it is free,
+    else Tank_2 for Tank, and Tank_3 for Tank_2. Free as in free_name(), also of what the copied
+    formulas mention and is not copied. Raises EditError for a name that cannot be used.
     """
     taken = _taken_names(graph)
     for reader in _with_formulas(source):
@@ -577,11 +577,14 @@ def _names_of_copies(graph: ModelGraph, source: ModelGraph) -> dict[str, str]:
         problem = spelling_problem(el.name)
         if problem:
             raise EditError(f"'{el.name}' cannot be copied: {problem}")
-        # More digits are no number that anybody counts with, and Python cannot read thousands
-        numbered = re.fullmatch(r"(.+?)_([0-9]{1,9})", el.name)
-        base, number = (numbered[1], int(numbered[2])) if numbered else (el.name, 1)
-        names[el.id] = _first_free(base, number + 1, taken)
-        taken.add(names[el.id].lower())
+        name = el.name
+        if name.lower() in taken:
+            # More digits are no number that anybody counts with, and Python cannot read thousands
+            numbered = re.fullmatch(r"(.+?)_([0-9]{1,9})", name)
+            base, number = (numbered[1], int(numbered[2])) if numbered else (name, 1)
+            name = _first_free(base, number + 1, taken)
+        names[el.id] = name
+        taken.add(name.lower())
     return names
 
 

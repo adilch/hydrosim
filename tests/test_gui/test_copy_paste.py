@@ -162,7 +162,8 @@ def test_a_formula_that_is_copied_alone_works_at_once(window, qtbot):
         for rain in store.get_series(element(window, "Daily_Rainfall").id, "value")]
 
 
-def test_paste_in_another_model(window, boxes):
+def test_paste_in_another_model(window, qtbot, boxes):
+    """The copies keep the names of the originals where these are free."""
     open_example(window, HAWKESBURY)
     copy(window, "RunoffRate", "RunoffCoeff")
     there = position(window, "RunoffRate")
@@ -171,18 +172,21 @@ def test_paste_in_another_model(window, boxes):
     window._act_new.trigger()
     assert window._graph.element_count == 0 and why_off(window._act_paste) == ""
     paste()
-    x = element(window, "RunoffRate_2")
-    assert x.formula == "Daily_Rainfall * RunoffCoeff_2" and list(x.input_ports) == ["Daily_Rainfall", "RunoffCoeff_2"]
+    x = element(window, "RunoffRate")
+    assert x.formula == "Daily_Rainfall * RunoffCoeff" and list(x.input_ports) == ["Daily_Rainfall", "RunoffCoeff"]
     assert len(window._graph.connections) == 1
     assert x.position == tuple(at + 40 for at in there)     # the count goes on
     assert_in_step(window)
-    assert selected(window) == ({"RunoffRate_2", "RunoffCoeff_2"}, 0)
+    assert selected(window) == ({"RunoffRate", "RunoffCoeff"}, 0)
     window._saved_state = window._history.current
     open_example(window, BLUE_MOUNTAINS)
-    count = window._graph.element_count
+    before, count = state(window), window._graph.element_count
+    assert element(window, "RunoffRate") is None and element(window, "RunoffCoeff") is None
     paste()
-    assert window._graph.element_count == count + 2
+    assert window._graph.element_count == count + 2 and selected(window) == ({"RunoffRate", "RunoffCoeff"}, 0)
     assert_in_step(window)
+    undo(window, qtbot)
+    assert state(window) == before and not window._act_undo.isEnabled()
 
 
 def test_links_that_are_selected_too_are_only_copied_among_the_elements(window):
@@ -286,7 +290,7 @@ def test_copies_beyond_the_edge_of_the_canvas_come_into_view(window):
     copy(window, "Rain")
     window._act_new.trigger()
     paste()
-    assert seen(window).adjusted(-2, -2, 2, 2).contains(cards(window, "Rain_2"))
+    assert seen(window).adjusted(-2, -2, 2, 2).contains(cards(window, "Rain"))
 
 
 def test_of_copies_that_have_no_room_the_first_is_seen(window):
@@ -311,6 +315,102 @@ def test_copies_do_not_lie_behind_the_list_of_problems(window):
     assert window._canvas.mapFromScene(cards(window, "PET")).boundingRect().intersects(covered)
     window._act_paste.trigger()
     assert not window._canvas.mapFromScene(cards(window, "PET_2")).boundingRect().intersects(covered)
+
+
+def beside_the_list(window, places):
+    """
+    A model with a card at each of these places, at 100 % in the smallest window, with the list of
+    problems open and all cards selected. The place (0, 0) is at the upper left of the view.
+    """
+    window.resize(1024, 700)
+    QApplication.processEvents()
+    show(window, *[Constant(f"C{n}", position=place) for n, place in enumerate(places)])
+    window._act_check.trigger()
+    window._act_zoom_reset.trigger()
+    QApplication.processEvents()
+    corner = item(window, "C0").sceneBoundingRect().topLeft() - QPointF(*places[0])
+    size   = window._canvas.viewport().size()
+    window._canvas.centerOn(corner + QPointF(size.width() / 2, size.height() / 2))
+    names = [f"C{n}" for n in range(len(places))]
+    select(window, *names)
+    return names
+
+
+def block(columns, rows, x, y):
+    return [(x + 200.0 * column, y + 120.0 * row) for row in range(rows) for column in range(columns)]
+
+
+def hidden(window, names):
+    """Which of these cards are not wholly in the view, and which are behind the list of problems."""
+    canvas  = window._canvas
+    covered = QRect(canvas.viewport().mapFrom(window, window._problem_list.mapTo(window, QPoint())),
+                    window._problem_list.size())
+    places  = {name: canvas.mapFromScene(cards(window, name)).boundingRect() for name in names}
+    view    = canvas.viewport().rect().adjusted(-2, -2, 2, 2)
+    return ({name for name, place in places.items() if not view.contains(place)},
+            {name for name, place in places.items() if place.intersects(covered)})
+
+
+def copy_and_paste_all(window, names):
+    key(Qt.Key.Key_C, CTRL)
+    paste()
+    copies = [f"{name}_2" for name in names]
+    assert selected(window) == (set(copies), 0) and window._problem_list.isVisible()
+    return copies
+
+
+@pytest.mark.parametrize("columns, rows, x, y, behind", [
+    (4, 3, 140, 140, 2),        # has room above the list only
+    (3, 3, 240, 140, 1),        # above it and at its right
+    (2, 4, 40, 80, 4),          # at its right only
+    (4, 2, 200, 400, 4),
+    (1, 1, 100, 400, 1),
+])
+def test_copies_that_have_room_beside_the_list_are_all_seen(window, columns, rows, x, y, behind):
+    names = beside_the_list(window, block(columns, rows, x, y))
+    zoom  = window._canvas.transform()
+    if (columns, rows) == (4, 3):
+        assert len(hidden(window, names)[0]) == 0 and len(hidden(window, names)[1]) == behind
+    assert hidden(window, names)[1]
+    assert hidden(window, copy_and_paste_all(window, names)) == (set(), set())
+    assert window._canvas.transform() == zoom
+
+
+@pytest.mark.parametrize("columns, rows, x, y", [
+    (4, 4, 140, 80), (4, 4, 20, 20), (4, 4, 260, 100), (8, 4, 20, 60), (8, 1, 20, 400), (5, 5, -500, 300), (3, 9, 40, 420),
+])
+def test_of_copies_without_room_beside_the_list_the_first_is_seen(window, columns, rows, x, y):
+    """And no fewer of them than of the originals, none of which goes out of view."""
+    names = beside_the_list(window, block(columns, rows, x, y))
+    outside, behind = hidden(window, names)
+    copies = copy_and_paste_all(window, names)
+    outside_now, behind_now = hidden(window, copies)
+    assert copies[0] not in outside_now | behind_now
+    assert len(outside_now | behind_now) <= len(outside | behind)
+    if (columns, rows) == (4, 4):
+        assert not outside and not outside_now and len(behind_now) <= 1
+
+
+def test_the_first_of_the_copies_is_the_one_at_the_upper_left(window):
+    """And not the one that was added first."""
+    names = beside_the_list(window, list(reversed(block(8, 6, 20, 400))))
+    copies = copy_and_paste_all(window, names)
+    assert not {copies[-1]} & set.union(*hidden(window, copies))
+
+
+@pytest.mark.parametrize("places", [
+    [*block(4, 1, 40, 40), *block(1, 3, 640, 160)],     # above the list and at its right, not behind it
+    [(40.0, 40.0), (640.0, 440.0)],
+    block(2, 4, 480, 40),
+    block(4, 2, 40, 40),
+])
+def test_the_view_stays_if_no_card_is_behind_the_list(window, places):
+    """An empty corner of all of them together may be."""
+    names = beside_the_list(window, places)
+    assert hidden(window, names) == (set(), set())
+    view = view_place(window)
+    copies = copy_and_paste_all(window, names)
+    assert view_place(window) == view and hidden(window, copies) == (set(), set())
 
 
 # ── When they are off ─────────────────────────────────────────────────────────

@@ -125,22 +125,79 @@ class HydroView(QGraphicsView):
 
     def bring_into_view(self, cards: Sequence[ElementItem], covered: QRect = QRect()) -> None:
         """
-        Move the view if one of the cards is outside, or in the part that is `covered`. If the view
-        has no room for all of them, only the first one counts.
+        Move the view if one of the cards is outside, or in the part that is `covered`, at the lower
+        left. If there is no room for all of them beside that, the one at the upper left is shown,
+        and as many of the others as can be without a long search.
         """
-        part = QRectF()
-        for card in cards:
-            part = part.united(card.sceneBoundingRect())
-        room = QSizeF(self.viewport().size()) / self.transform().m11()
-        if len(cards) == 1 or part.width() > room.width() or part.height() > room.height():
-            part = self._part_to_see(cards[0])
-        self.ensureVisible(part, 0, 0)
-        place = self.mapFromScene(part).boundingRect()
-        # The view cannot be scrolled beyond the edge of the canvas, where an old file can have
-        # cards. Rounding can put an edge a pixel or two outside
-        is_seen = self.viewport().rect().adjusted(-2, -2, 2, 2).contains(place)
-        if place.intersects(covered) or not is_seen:
-            self._bring_to_middle(part, covered)
+        places = [self._place_of(card) for card in cards]
+        if self._count_seen(places, QPoint(), covered) == len(cards):
+            return
+        if len(cards) == 1:
+            self._show_card(cards[0], covered)
+            return
+        move = self._least_move(places, covered)
+        if move is None:
+            first = min(range(len(cards)), key=lambda n: places[n].left() + places[n].top())
+            move  = self._move_without_room(places, places[first], covered)
+            if move is None:        # it is larger than the free part itself
+                self._show_card(cards[first], covered)
+                return
+        middle = QRectF(self.viewport().rect()).center() - QPointF(move)
+        self._centre_on(self.viewportTransform().inverted()[0].map(middle))
+
+    def _show_card(self, card: ElementItem, covered: QRect) -> None:
+        self.ensureVisible(self._part_to_see(card), 0, 0)
+        # The view cannot be scrolled beyond the edge of the canvas, where an old file can have cards
+        if not self._count_seen([self._place_of(card)], QPoint(), covered):
+            self._bring_to_middle(self._part_to_see(card), covered)
+
+    def _place_of(self, card: ElementItem) -> QRect:
+        """Where the card is in the view, in pixels."""
+        return self.mapFromScene(self._part_to_see(card)).boundingRect()
+
+    def _count_seen(self, places: Sequence[QRect], move: QPoint, covered: QRect) -> int:
+        """How many of these places are wholly in the view, and not behind what is covered, after this move."""
+        view  = self.viewport().rect().adjusted(-2, -2, 2, 2)       # rounding can put an edge outside
+        moved = (place.translated(move) for place in places)
+        return sum(view.contains(place) and not place.intersects(covered) for place in moved)
+
+    def _least_move(self, places: Sequence[QRect], covered: QRect) -> QPoint | None:
+        """
+        The shortest move of the cards after which all of them are seen, or None. For each move to
+        the side that takes a card past the covered part, those that are still above it go up.
+        """
+        view, whole = self.viewport().rect(), QRect()
+        for place in places:
+            whole = whole.united(place)
+        if whole.width() > view.width() or whole.height() > view.height():
+            return None
+        left, right = view.left() - whole.left(), view.right() - whole.right()
+        up, down    = view.top() - whole.top(), view.bottom() - whole.bottom()
+        # Rounding can move a card by a pixel, so it does not go right up to the covered part
+        beside, above = covered.right() + 3, covered.top() - 3
+        aside  = {0, left, right, *(beside - place.left() for place in places)}
+        moves  = []
+        for x in {max(left, min(right, x)) for x in aside}:
+            y = min([down, *(above - place.bottom() for place in places
+                             if not covered.isEmpty() and place.left() + x < beside)])
+            if y >= up:
+                moves.append(QPoint(x, max(up, min(0, y))))
+        return min(moves, key=lambda move: move.x() ** 2 + move.y() ** 2, default=None)
+
+    def _move_without_room(self, places: Sequence[QRect], first: QRect, covered: QRect) -> QPoint | None:
+        """
+        The move of the cards that shows the first one and the most of the others: the shortest one
+        for the first, or all of them into a corner of the free part. None if the first has no room.
+        """
+        view, whole = self.viewport().rect(), QRect()
+        for place in places:
+            whole = whole.united(place)
+        least = self._least_move([first], covered)
+        moves = [] if least is None else [least]
+        moves += [view.topLeft() - whole.topLeft(), view.topRight() - whole.topRight(),
+                  QPoint(covered.right() + 3, view.top()) - whole.topLeft()]
+        moves = [move for move in moves if self._count_seen([first], move, covered)]
+        return max(moves, key=lambda move: self._count_seen(places, move, covered), default=None)
 
     def _bring_to_middle(self, part: QRectF, covered: QRect) -> None:
         """The middle of the view or, if the part would touch what is covered there, of what is at its right."""

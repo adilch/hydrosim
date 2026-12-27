@@ -1969,10 +1969,10 @@ def test_names_that_change_places():
     """Rain becomes Rain_2 while Rain_2 becomes Rain_3, all at the same time."""
     g, x = model(X="Rain - Rain_2")
     editing.add(g, Constant("Rain_2"))
-    text, other = copy_of(g, "Rain", "Rain_2", "X"), ModelGraph()
+    text, other = copy_of(g, "Rain", "Rain_2", "X"), with_elements(Constant("Rain"))
     new = pasted(other, text)
-    assert list(new) == ["Rain_2", "X_2", "Rain_3"] and new["X_2"].formula == "Rain_2 - Rain_3"
-    assert inputs(other, new["X_2"]) == {"Rain_2": ("Rain_2", "value"), "Rain_3": ("Rain_3", "value")}
+    assert list(new) == ["Rain_2", "X", "Rain_3"] and new["X"].formula == "Rain_2 - Rain_3"
+    assert inputs(other, new["X"]) == {"Rain_2": ("Rain_2", "value"), "Rain_3": ("Rain_3", "value")}
 
 
 def test_a_name_that_a_formula_waits_for_is_passed_over():
@@ -1984,8 +1984,70 @@ def test_a_name_that_a_formula_waits_for_is_passed_over():
 def test_a_name_that_a_copied_formula_waits_for_is_passed_over():
     """Or the copy of Rain would answer a name that meant something else."""
     g, x = model(X="Rain + Rain_2")
-    new = pasted(ModelGraph(), copy_of(g, "Rain", "X"))
-    assert list(new) == ["Rain_3", "X_2"] and new["X_2"].formula == "Rain_3 + Rain_2"
+    new = pasted(with_elements(Constant("Rain")), copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain_3", "X"] and new["X"].formula == "Rain_3 + Rain_2"
+
+
+def test_a_name_that_a_copied_formula_means_for_another_element_is_not_kept():
+    """In an old file two names can differ only in their case, and then X is not sure to mean one of them."""
+    g = ModelGraph()
+    for element in (Constant("Rain"), Constant("RAIN"), Expression("X", "rain * 2")):
+        g.add_element(element)
+    other = ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain", "X"] and new["X"].formula == "Rain * 2"
+    new = pasted(ModelGraph(), editing.copy(g, g.elements))
+    assert list(new) == ["Rain_2", "RAIN_3", "X"] and new["X"].formula == "rain * 2"
+    assert list(new["X"].input_ports) == ["rain"]
+
+
+# A copy keeps its name where that is free
+
+def test_a_copy_keeps_its_name_in_an_empty_model():
+    source, g = hawkesbury(), ModelGraph()
+    text  = copy_of(source, *(name for name in SOIL if name != "PET"))
+    new   = pasted(g, text)
+    names = [name for name in SOIL if name != "PET"]
+    assert list(new) == names
+    for name in ("RunoffRate", "ActualET", "NetSoilInflow"):
+        assert new[name].formula == by_name(source, name).formula
+    assert named_links(g) == {link for link in named_links(source) if {link[0], link[2]} <= set(names)}
+    assert "PET" in new["ActualET"].input_ports and "PET" not in inputs(g, new["ActualET"])     # it is open
+
+
+def test_the_second_paste_into_an_empty_model_counts_on():
+    g, text = ModelGraph(), copy_of(hawkesbury(), *SOIL)
+    assert list(pasted(g, text)) == SOIL
+    new = pasted(g, text)
+    assert list(new) == [f"{name}_2" for name in SOIL]
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall_2 * RunoffCoeff_2"
+    assert list(pasted(g, text)) == [f"{name}_3" for name in SOIL]
+
+
+def test_only_a_name_that_is_taken_changes():
+    g, x = model(Runoff="Rain * 2")
+    other = with_elements(Constant("Rain"))
+    new = pasted(other, copy_of(g, "Rain", "Runoff"))
+    assert list(new) == ["Rain_2", "Runoff"] and new["Runoff"].formula == "Rain_2 * 2"
+    assert named_links(other) == {("Rain_2", "value", "Runoff", "Rain_2")}
+
+
+def test_a_name_in_another_case_is_taken():
+    assert list(pasted(with_elements(Constant("RAIN")), copy_of(with_elements(Constant("Rain")), "Rain"))) == ["Rain_2"]
+
+
+def test_a_counted_name_is_kept_too():
+    text = copy_of(with_elements(Constant("Tank_2")), "Tank_2")
+    g = with_elements(Constant("Tank"))
+    assert [name for _ in range(3) for name in pasted(g, text)] == ["Tank_2", "Tank_3", "Tank_4"]
+
+
+def test_a_name_that_a_formula_of_the_model_waits_for_is_not_kept():
+    """Its input stays open: a paste changes nothing that was there."""
+    g, x = model(X="Rain * 2")
+    text = copy_of(g, "Rain")
+    editing.delete(g, [by_name(g, "Rain").id])
+    assert list(pasted(g, text)) == ["Rain_2"] and inputs(g, x) == {}
 
 
 def test_a_name_that_cannot_be_used_is_refused():
@@ -2004,9 +2066,9 @@ def test_paste_after_the_original_was_renamed():
     editing.rename(g, by_name(g, "Daily_Rainfall").id, "Rain")
     editing.rename(g, by_name(g, "RunoffCoeff").id, "Share")
     new = pasted(g, text)
-    assert list(new) == ["Daily_Rainfall_2", "RunoffRate_2"]
-    assert new["RunoffRate_2"].formula == "Daily_Rainfall_2 * RunoffCoeff"
-    assert inputs(g, new["RunoffRate_2"]) == {"Daily_Rainfall_2": ("Daily_Rainfall_2", "value")}
+    assert list(new) == ["Daily_Rainfall", "RunoffRate_2"]
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall * RunoffCoeff"
+    assert inputs(g, new["RunoffRate_2"]) == {"Daily_Rainfall": ("Daily_Rainfall", "value")}
 
 
 def test_paste_after_the_original_was_deleted():
@@ -2020,16 +2082,23 @@ def test_paste_after_the_original_was_deleted():
     assert set(inputs(g, by_name(g, "NetSoilInflow"))) == {"ActualET"}
 
 
-def test_paste_into_an_empty_model():
+def test_paste_after_an_original_that_no_formula_names_was_deleted():
+    g = with_elements(Constant("Rain"), WaterStore("Tank"))
+    text = copy_of(g, "Rain", "Tank")
+    editing.delete(g, list(g.elements))
+    assert list(pasted(g, text)) == ["Rain", "Tank"]
+
+
+def test_a_formula_alone_in_an_empty_model():
     g = ModelGraph()
-    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate_2"]
+    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate"]
     assert x.formula == "Daily_Rainfall * RunoffCoeff" and list(x.input_ports) == ["Daily_Rainfall", "RunoffCoeff"]
     assert g.connections == {}
 
 
 def test_paste_into_a_model_that_has_what_the_formula_names():
     g = with_elements(Constant("daily_rainfall"), WaterStore("RunoffCoeff"))
-    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate_2"]
+    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate"]
     assert inputs(g, x) == {"Daily_Rainfall": ("daily_rainfall", "value"), "RunoffCoeff": ("RunoffCoeff", "storage")}
 
 

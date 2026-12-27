@@ -507,6 +507,15 @@ def random_paste(rng, graph, text):
     new_names = {old["name"].lower(): graph.get_element(new_ids[old["id"]]).name for old in data["elements"]}
     assert not taken & {name.lower() for name in new_names.values()}
     assert len({name.lower() for name in new_names.values()}) == len(ids)
+    # A name is kept if nothing has it or waits for it, and no copy before it got it
+    waits_for = {name.partition(".")[0].lower() for old in data["elements"]
+                 if ELEMENT_TYPES[old["type"]].from_dict(old).formulas()
+                 for name in ELEMENT_TYPES[old["type"]].from_dict(old).input_ports} - new_names.keys()
+    taken |= waits_for
+    for old in data["elements"]:
+        new = new_names[old["name"].lower()]
+        assert (new == old["name"]) == (old["name"].lower() not in taken) and new.lower() not in taken
+        taken.add(new.lower())
 
     def renamed(reference):
         name, dot, output = reference.partition(".")
@@ -606,7 +615,12 @@ def random_edit(rng, graph, kept):
     elif action == "copy":
         kept[:] = [random_copy(rng, graph)]
     elif action == "paste":
-        random_paste(rng, graph, *kept)
+        if rng.random() < 0.4:      # another model was opened, where most names are free
+            other = ModelGraph()
+            random_paste(rng, other, *kept)
+            check(other, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
+        else:
+            random_paste(rng, graph, *kept)
     elif action == "outlets":
         elements = [el for el in graph.elements.values() if getattr(el, "OUTLETS", None)]
         if elements:
@@ -720,12 +734,14 @@ def test_random_edits_reach_copies_of_formulas(monkeypatch):
         reached["open"] += sum(len(el.input_ports) - len(graph.get_connections_to(el.id))
                                for el in map(graph.get_element, ids) if el.formulas())
         reached["several"] += len(ids) > 1
+        for old, new in zip(json.loads(text)["elements"], ids):
+            reached["kept" if graph.get_element(new).name == old["name"] else "counted"] += 1
         return ids
 
     monkeypatch.setattr(editing, "paste", counted)
     for seed in range(60):
         test_random_edits(seed)
-    assert min(reached[name] for name in ("copy", "original", "several")) > 20 and reached["open"] > 0
+    assert min(reached[name] for name in ("copy", "original", "several", "open", "kept", "counted")) >= 20, reached
 
 
 def test_random_edits_reach_the_newest_elements(monkeypatch):
