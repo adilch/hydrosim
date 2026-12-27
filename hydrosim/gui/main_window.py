@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import traceback
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -154,7 +155,8 @@ class MainWindow(QMainWindow):
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
         self._waiting:  tuple[ResultsStore, str] | None = None   # results that cannot be shown yet, and their numbers
-        self._failure:  tuple[str, str] | None = None            # why the last run failed, if it did, and its numbers
+        self._run_lines: list[Problem] = []      # what the run said that gave the newest results
+        self._failure:  tuple[Problem, str] | None = None        # why the last run failed, if it did, and its numbers
         self._said:     tuple[RunState, str] | None = None       # what was done last, until the next edit
 
         # Debug mode — off by default
@@ -674,17 +676,18 @@ class MainWindow(QMainWindow):
         Those of the last check, and what a run said. That counts if the model is the one that ran.
         If there is no such run, the last one stays in the list without being counted.
         """
-        def of_the_run(level: Level, line: str) -> Problem:
-            return Problem(level, line, element_id=element_named_in(self._graph, line))
+        def still_there(lines: list[Problem]) -> list[Problem]:
+            """The same lines, without the elements that are no longer in the model."""
+            return [line if line.element_id in self._graph.elements else replace(line, element_id=None)
+                    for line in lines]
 
         told = []       # what each run said, and its numbers. A failure is newer than the results
         if self._failure is not None:
             reason, numbers = self._failure
-            told.append(([of_the_run(Level.ERROR, f"The run failed: {reason}")], numbers))
+            told.append((still_there([reason]), numbers))
         if self._newest is not None:
-            results, numbers = self._newest
-            told.append(([of_the_run(Level.WARNING, line) for line in results.warnings]
-                         + [of_the_run(Level.NOTE, line) for line in results.notes], numbers))
+            _, numbers = self._newest
+            told.append((still_there(self._run_lines), numbers))
         newest  = told[0][0] if told else []
         counted = next((lines for lines, numbers in told if numbers == self._numbers), None)
         shown   = newest if counted is None else counted
@@ -911,7 +914,7 @@ class MainWindow(QMainWindow):
         self._listen(self._sim_thread.finished,
                      lambda results: self._on_sim_finished(results, graph, numbers))
         self._listen(self._sim_thread.stopped, self._on_sim_stopped)
-        self._listen(self._sim_thread.error, lambda msg: self._on_sim_error(msg, numbers))
+        self._listen(self._sim_thread.error, lambda msg: self._on_sim_error(msg, graph, numbers))
 
         self.set_simulation_running(True)
         self._show_problems()       # without the reason why the run before failed
@@ -960,6 +963,9 @@ class MainWindow(QMainWindow):
     def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
         """graph is the model that ran, and numbers its snapshot.numbers."""
         self._end_run()
+        self._run_lines = [
+            *(self._line_of_a_run(Level.WARNING, line, graph) for line in results.warnings),
+            *(self._line_of_a_run(Level.NOTE, line, graph) for line in results.notes)]
         self.set_simulation_running(False)
         self._result_mgr.when_free(lambda: self._show_new_results(results, graph, numbers))
         if self._result_mgr.waits:
@@ -972,6 +978,14 @@ class MainWindow(QMainWindow):
                 "[DEBUG] Run complete. Check log above for element snapshots "
                 "and water balance."
             )
+
+    @staticmethod
+    def _line_of_a_run(level: Level, line: str, graph: ModelGraph) -> Problem:
+        """
+        A line that a run wrote, with the element that it names in the model that ran. From then on
+        the id tells which one it is: the element can get another name, and another one can get this.
+        """
+        return Problem(level, line, element_id=element_named_in(graph, line))
 
     def _show_new_results(self, results, graph: ModelGraph, numbers: str) -> None:
         """
@@ -990,11 +1004,14 @@ class MainWindow(QMainWindow):
         self.set_simulation_running(False)
         self._say("Stopped")
 
-    def _on_sim_error(self, msg: str, numbers: str) -> None:
-        """numbers is the snapshot.numbers of the model that ran. The list opens, and leaves the keyboard where it is."""
+    def _on_sim_error(self, msg: str, graph: ModelGraph, numbers: str) -> None:
+        """
+        graph is the model that ran, and numbers its snapshot.numbers. The list opens, and leaves
+        the keyboard where it is.
+        """
         self._end_run()
         self.log(f"ERROR — Simulation Error: {msg}")
-        self._failure = msg, numbers
+        self._failure = self._line_of_a_run(Level.ERROR, f"The run failed: {msg}", graph), numbers
         self.set_simulation_running(False)
         self._say("The run failed", RunState.FAILED)
         self._show_problems()
@@ -1013,6 +1030,7 @@ class MainWindow(QMainWindow):
         self._results_store = None
         self._run_numbers   = None
         self._waiting       = None
+        self._run_lines     = []
         self._failure       = None
         self._said          = None
         self._result_mgr.close_all()

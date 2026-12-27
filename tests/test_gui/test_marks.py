@@ -11,14 +11,14 @@ from hydrosim.gui.canvas.element_item import card_size
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.base import PortType
-from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
+from hydrosim.model.elements import Constant, Expression, Pool, TimeHistoryResult
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, edit, item, open_example, place, press, problems_shown,
+    LEFT, assert_in_step, edit, element, item, open_example, place, press, problems_shown,
 )
 from tests.test_gui.test_bottom_line import (
-    assert_in_sight, checked, click_problems, click_row, lines_of_the_run, row_of, rows, show,
+    assert_in_sight, checked, click_problems, click_row, key, lines_of_the_run, row_of, rows, show,
     with_a_formula_that_fails,
 )
 from tests.test_gui.test_many_runs import many, start
@@ -350,6 +350,143 @@ def test_of_two_elements_with_the_name_none_is_marked(window, qtbot):
     click_problems(window)
     assert rows(window).rows[row_of(window, "a division by 0")].element_id is None
     assert not any("division" in card.toolTip() for card in window._scene.element_items.values())
+
+
+# ── The chosen row, while the model changes ───────────────────────────────────
+
+def two_ponds():
+    """
+    'Pond' goes below 0 in a run, and 'Loss' divides by 0. Both ponds have an inflow in other units
+    than their own, which is a warning of the model.
+    """
+    graph = charted(Constant("Take", -5.0, "ML/day", element_id="take"), Pool("Pond", element_id="pond"),
+                    Constant("Give", 5.0, "ML/day", element_id="give"), Pool("Basin", element_id="basin"),
+                    Constant("Rain", 4.0), Constant("Zero", 0.0), Expression("Loss", "Rain / Zero", element_id="loss"))
+    editing.link(graph, "take", "value", "pond", "inflow_1")
+    editing.link(graph, "give", "value", "basin", "inflow_1")
+    return graph
+
+
+def choose_after_a_run(window, qtbot, text):
+    open_model(window, two_ponds())
+    run(window, qtbot)
+    click_problems(window)
+    click_row(window, text)
+    key(qtbot, Qt.Key.Key_Return)
+
+
+def chosen(window):
+    return rows(window).rows[rows(window).currentIndex().row()]
+
+
+def selected(window):
+    return [card.element.name for card in window._scene.selectedItems()]
+
+
+def test_after_a_repair_the_next_problem_of_the_model_is_chosen(window, qtbot):
+    """And not a line of the run about the element that was repaired."""
+    choose_after_a_run(window, qtbot, "'Pond.inflow_1'")
+    edit(window, "Take", lambda dialog: dialog._units_field.setText("m3/day"))
+    checked(qtbot, window)
+    assert "'Basin.inflow_1'" in chosen(window).text
+    rows(window).setFocus()
+    key(qtbot, Qt.Key.Key_Return)
+    assert selected(window) == ["Basin"]
+
+
+@pytest.mark.parametrize("by", ["canvas", "list"])
+def test_a_line_of_the_run_stays_chosen_when_its_element_is_deleted(window, qtbot, by):
+    """It leads nowhere then: Enter selects nothing, and Delete deletes nothing."""
+    choose_after_a_run(window, qtbot, "'Pond' was below 0")
+    if by == "canvas":
+        window._canvas.setFocus()
+    key(qtbot, Qt.Key.Key_Delete)
+    checked(qtbot, window)
+    assert element(window, "Pond") is None
+    assert chosen(window).text.startswith("'Pond' was below 0") and chosen(window).element_id is None
+    rows(window).setFocus()
+    item(window, "Loss").setSelected(True)
+    before = window._history.current
+    for which in (Qt.Key.Key_Return, Qt.Key.Key_Delete):
+        key(qtbot, which)
+        assert selected(window) == ["Loss"] and window._history.current is before
+    undo(window, qtbot)
+    checked(qtbot, window)
+    assert chosen(window).text.startswith("'Pond' was below 0") and chosen(window).element_id == "pond"
+
+
+def test_a_line_of_the_run_keeps_its_element_under_a_new_name(window, qtbot):
+    """It no longer counts, as the results are out of date with the new name, but it still leads there."""
+    choose_after_a_run(window, qtbot, DIVISION)
+    editing.rename(window._graph, "loss", "Share")
+    window._after_edit()
+    checked(qtbot, window)
+    assert chosen(window).text.startswith(DIVISION) and chosen(window).element_id == "loss"
+    window._scene.clearSelection()
+    click_row(window, DIVISION)
+    assert selected(window) == ["Share"]
+
+
+def test_a_new_element_with_the_name_is_not_the_one_of_the_line(window, qtbot):
+    choose_after_a_run(window, qtbot, DIVISION)
+    editing.rename(window._graph, "loss", "Share")
+    editing.add(window._graph, Constant("Loss", 1.0))
+    window._after_edit()
+    checked(qtbot, window)
+    assert chosen(window).element_id == "loss"
+    editing.delete(window._graph, ["loss"])
+    window._after_edit()
+    checked(qtbot, window)
+    assert chosen(window).text.startswith(DIVISION) and chosen(window).element_id is None
+    assert "division" not in item(window, "Loss").toolTip()
+
+
+def test_an_element_renamed_during_the_run(window, qtbot, held_run):
+    """The line has the name that the element had when the run began."""
+    open_model(window, dividing())
+    press(window, qtbot, Qt.Key.Key_F5)
+    editing.rename(window._graph, "loss", "Share")
+    window._after_edit()
+    held_run.set()
+    qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+    click_problems(window)
+    click_row(window, DIVISION)
+    assert selected(window) == ["Share"]
+
+
+def test_a_line_that_still_counts_keeps_its_mark_under_a_new_name(window, qtbot, monkeypatch):
+    """The name of a chart is the only one that a run does not depend on."""
+    def fail(*_, **__):
+        raise RuntimeError("'Chart': something unexpected")
+
+    open_model(window, dividing())
+    monkeypatch.setattr(SimulationRunner, "run", fail)
+    run(window, qtbot)
+    assert marks(window) == {"Chart": RED}
+    editing.rename(window._graph, "chart", "Losses")
+    window._after_edit()
+    checked(qtbot, window)
+    assert problems_shown(window) == "1 problem" and marks(window) == {"Losses": RED}
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_del_on_a_line_of_the_run(window, qtbot, renamed):
+    """It deletes the element that the line shows, and only if that alone is selected."""
+    choose_after_a_run(window, qtbot, DIVISION)
+    if renamed:
+        editing.rename(window._graph, "loss", "Share")
+        window._after_edit()
+        checked(qtbot, window)
+    rows(window).setFocus()
+    window._scene.clearSelection()
+    item(window, "Rain").setSelected(True)
+    before = window._history.current
+    key(qtbot, Qt.Key.Key_Delete)
+    assert window._history.current is before and selected(window) == ["Rain"]
+    key(qtbot, Qt.Key.Key_Return)
+    key(qtbot, Qt.Key.Key_Delete)
+    assert "loss" not in window._graph.elements and element(window, "Rain") is not None
+    assert window._graph.element_count == 7
 
 
 # ── How a mark looks ──────────────────────────────────────────────────────────
