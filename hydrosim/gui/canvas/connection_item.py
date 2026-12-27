@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
-    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_GROUP_BEND, CONN_GROUP_LEAN, CONN_GROUP_ROOM, CONN_HOVER_W,
+    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_GROUP_BEND, CONN_GROUP_HEIGHT,
+    CONN_GROUP_HEIGHT_FULL, CONN_GROUP_LEAN, CONN_GROUP_LEAN_MOST, CONN_GROUP_ROOM, CONN_HOVER_W,
     CONN_STROKE_OPACITY, CONN_STROKE_W,
     CONN_SELECTED_W, CONN_ENDPOINT_R, SEL_BLUE, ARROW_SIZE,
 )
@@ -49,7 +50,7 @@ def _bezier_path(start: QPointF, end: QPointF, aside: float = 0, reach: float = 
     if reach and right >= 0:
         offset  = reach + max(offset, CONN_GROUP_BEND * math.sqrt(abs(down)), CONN_GROUP_LEAN * reach)
         offset *= _room_to_bend(right, abs(down), reach)
-        lean    = -aside * min(CONN_GROUP_LEAN, 0.7 * offset / reach) * ((down > 0) - (down < 0))
+        lean    = -aside * min(CONN_GROUP_LEAN, CONN_GROUP_LEAN_MOST * offset / reach) * ((down > 0) - (down < 0))
     ctrl1 = QPointF(start.x() + offset + lean, start.y())
     ctrl2 = QPointF(end.x()   - offset + lean, end.y())
     path  = QPainterPath()
@@ -66,7 +67,8 @@ def _room_to_bend(right: float, height: float, reach: float) -> float:
     cross, though with one dot straight below the other they can lie on each other.
     """
     sideways = (right / CONN_GROUP_ROOM) ** 2
-    upright  = max(0.0, (height - 3 * reach) / (2 * reach + 30))
+    times, more = CONN_GROUP_HEIGHT_FULL
+    upright  = max(0.0, (height - CONN_GROUP_HEIGHT * reach) / (times * reach + more))
     return min(1.0, sideways + upright)
 
 

@@ -115,7 +115,7 @@ TAB_ROW_HEIGHT   = 56   # the buttons of a tab
 
 # ── Element cards ──────────────────────────────────────────────────────────────
 CARD_HEIGHT        = layout.CARD_HEIGHT
-CARD_WIDTHS        = (120, 140, 160, 180)   # the first in which the name has room
+CARD_WIDTHS        = (120, 140, 160, 180)   # the first in which the name and the second line have room
 CARD_CORNER_R      = 8
 CARD_BORDER_W      = 1
 CARD_SELECTED_W    = 2
@@ -157,7 +157,12 @@ CONN_FADED_OPACITY = 0.25  # of a link that does not belong to a selected card
 CONN_GAP           = 6     # between links side by side
 CONN_GROUP_BEND    = 4     # how wide they bend, times the square root of the height between their ends
 CONN_GROUP_LEAN    = 2     # how far aside they are in the bend, times how far aside they end
+CONN_GROUP_LEAN_MOST = 0.7  # how far aside the outermost is in the bend at most, times how wide it bends
 CONN_GROUP_ROOM    = 80    # between the dots sideways: nearer, they bend and lean less
+# Unless the dots are far apart upright. The height from which that counts, times how far aside the
+# outermost link ends, and the further height that gives them their full bend: so many times that, and more
+CONN_GROUP_HEIGHT      = 3
+CONN_GROUP_HEIGHT_FULL = (2, 30)
 CONN_CLICK_REACH   = 4     # a click this far beside a link still selects it
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end
