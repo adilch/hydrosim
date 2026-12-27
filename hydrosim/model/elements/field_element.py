@@ -53,7 +53,11 @@ class FieldElement(ElementBase):
 
     def parameters(self) -> dict:
         """All values by key. A copy: changing it does not change the element."""
-        return {f.key: f.stored(getattr(self, f.key)) for f in self.FIELDS}
+        return {f.key: self.parameter(f) for f in self.FIELDS}
+
+    def parameter(self, field: Field) -> object:
+        """The value of one field, as in parameters()."""
+        return field.stored(getattr(self, field.key))
 
     def set_parameters(self, values: Mapping) -> None:
         """

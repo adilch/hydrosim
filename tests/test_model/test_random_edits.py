@@ -5,6 +5,7 @@ and hold only links to ports that exist, and every edit must be undoable.
 import ast
 import json
 import random
+import re
 from collections import Counter
 from dataclasses import replace
 
@@ -159,6 +160,23 @@ def cases_of(texts):
     return {"cases": [list(row) for row in zip(texts[:-1:2], texts[1::2])], "otherwise": texts[-1]}
 
 
+def set_cases(graph, reader, values):
+    """
+    Set the formulas of a Selector. New ones that name nothing are refused, but a file can have
+    them, and what they name can be deleted. So they are set then as if nobody had looked at that.
+    """
+    present = reader.formulas()
+    try:
+        return editing.set_parameters(graph, reader.id, values)
+    except editing.EditError as refused:
+        assert reader.formulas() == present
+        if not re.search(r"Unknown element\(s\): |' has no output", str(refused)):
+            raise
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(editing, "unknown_names", lambda graph, formula: "")
+        return editing.set_parameters(graph, reader.id, values)
+
+
 def set_formulas(graph, reader, texts):
     """
     Give an Expression the sum of these terms, or a Selector one term in each formula. An
@@ -173,7 +191,7 @@ def set_formulas(graph, reader, texts):
     if isinstance(reader, Expression):
         editing.set_formula(graph, reader.id, " + ".join(texts))
     else:
-        assert editing.set_parameters(graph, reader.id, cases_of(texts)) == []
+        assert set_cases(graph, reader, cases_of(texts)) == []
 
     reads = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
     for name in reader.input_ports:

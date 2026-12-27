@@ -377,7 +377,8 @@ def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> s
     is no reason if it says the same words of the element as it is: values are set one at a
     time, and a new Time Series gets its units before its table.
 
-    The formula of an Expression has no place in the reason, and must not name what does not exist.
+    A formula that changes must not name what does not exist, see unknown_names(). The formula of
+    an Expression has no place in the reason.
     """
     return _problem_after(
         graph, graph.get_element(element_id), _with_parameters(graph, element_id, values))
@@ -700,7 +701,8 @@ def _problem_after(
     present = element.formulas()
     kept = _links_to_keep(_links_by_input(graph, element), changed.input_ports)
     for place, formula in changed.formulas_by_place():
-        problem = "" if formula in present else _formula_problem(graph, element.id, formula, kept)
+        problem = "" if formula in present else (
+            _formula_problem(graph, element.id, formula, kept) or unknown_names(graph, formula))
         if problem:
             return f"{place}: {problem}"
     return ""

@@ -1365,9 +1365,9 @@ def test_a_name_that_is_new_in_a_formula_is_linked():
     g, pick = picking([["Storage < 20", "Rain"]], "0")
     link_by_hand(g, pick, "Rain", "Snow")
     editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "Storage")])
-    rows = [["Storage < 30", "Rain * 2"], ["Snow > 0", "Weir.farm + Nothing"]]
+    rows = [["Storage < 30", "Rain * 2"], ["Snow > 0", "Weir.farm"]]
     assert editing.set_parameters(g, pick.id, {"cases": rows}) == []
-    assert pick.cases == rows and list(pick.input_ports) == ["Storage", "Rain", "Snow", "Weir.farm", "Nothing"]
+    assert pick.cases == rows and list(pick.input_ports) == ["Storage", "Rain", "Snow", "Weir.farm"]
     assert inputs(g, pick) == {"Rain": SNOW, "Snow": SNOW, "Weir.farm": ("Weir", "Farm")}
     assert reopened(g) == state(g)
 

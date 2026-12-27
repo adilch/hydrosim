@@ -394,6 +394,16 @@ def test_a_formula(window):
     assert formula._offer.currentCompletion() == "Storm"
 
 
+def test_a_formula_of_a_selector_that_names_nothing(window, edits):
+    show(window, Constant("Rain"), Selector("Choice", otherwise="1"))
+    select(window, ("Choice",))
+    fill(editor(window, "otherwise"), "Nope + 1")
+    assert reason(window, "otherwise") == "Otherwise: Unknown element(s): Nope"
+    assert element(window, "Choice").otherwise == "1" and edits == []
+    fill(editor(window, "otherwise"), "Rain + 1")
+    assert element(window, "Choice").otherwise == "Rain + 1" and reason(window, "otherwise") == ""
+
+
 # ── The name ──────────────────────────────────────────────────────────────────
 
 def test_a_new_name(window, edits):
@@ -589,4 +599,31 @@ def test_selecting_among_200_elements_takes_less_than_50_ms(real_font, window):
             assert values(window).name_box.text() == card.element.name and values(window).isVisible()
         taken[kind] = min(times)
     print({kind: f"{1000 * best:.0f} ms" for kind, best in taken.items()})
+    assert max(taken.values()) < 0.05, taken
+
+
+def test_a_long_series_is_shown_as_fast(real_font, window):
+    for n in range(199):
+        window._graph.add_element(window._create_element_of_type("Constant", (150.0 * (n % 20), 60.0 * (n // 20))))
+    window._graph.add_element(TimeSeries("Rain", data=[[n / 24, 1.0] for n in range(100_000)]))
+    window._after_edit()
+    card = window._scene.element_items[element(window, "Rain").id]
+    selecting, showing = [], []
+    for n in range(5):
+        select(window, ())
+        QApplication.processEvents()
+        start = time.perf_counter()
+        card.setSelected(True)
+        QApplication.processEvents()
+        selecting.append(time.perf_counter() - start)
+        assert values(window).name_box.text() == "Rain" and editor(window, "data").text() == "100,000 rows"
+
+        editing.set_parameters(window._graph, card.element.id, {"units": f"mm{n}"})
+        start = time.perf_counter()
+        window._show_details()
+        QApplication.processEvents()
+        showing.append(time.perf_counter() - start)
+        assert editor(window, "units").text() == f"mm{n}"
+    taken = {"selecting": min(selecting), "showing again": min(showing)}
+    print({what: f"{1000 * best:.0f} ms" for what, best in taken.items()})
     assert max(taken.values()) < 0.05, taken

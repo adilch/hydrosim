@@ -8,7 +8,7 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, Routing, Splitter, TimeHistoryResult,
+    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, Routing, Selector, Splitter, TimeHistoryResult,
     TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
@@ -235,6 +235,34 @@ def test_a_formula_that_is_left_alone_is_no_reason(formula):
 
 
 # ── Checking ──────────────────────────────────────────────────────────────────
+
+def test_a_formula_that_names_nothing_is_refused_in_every_kind():
+    pick  = Selector("Pick", cases=[["Rain > 1", "Rain"], ["Rain > 0", "2"]], otherwise="3")
+    graph = model(Constant("Rain", 1.0), Constant("Snow", 1.0), Expression("Runoff", "Rain"), pick)
+    editing.refresh_links(graph, pick.id)
+    before = snapshot.take(graph, run_settings(1))
+    for of, values, place in (
+        (graph.get_element_by_name("Runoff"), {"formula": "Nope + 1"}, ""),
+        (pick, {"otherwise": "Nope + 1"}, "Otherwise: "),
+        (pick, {"cases": [["Rain > 1", "Rain"], ["Nope > 0", "2"]]}, "Cases, row 2, If: "),
+        (pick, {"cases": [["Rain > 1", "Rain"], ["Rain > 0", "Nope"]]}, "Cases, row 2, Then: "),
+    ):
+        reason = f"{place}Unknown element(s): Nope"
+        assert editing.parameters_problem(graph, of.id, values) == reason
+        with pytest.raises(editing.EditError) as refused:
+            editing.set_parameters(graph, of.id, values)
+        assert str(refused.value) == f"'{of.name}': {reason}"
+        assert snapshot.take(graph, run_settings(1)) == before
+    assert editing.parameters_problem(graph, pick.id, {"otherwise": "Rain.level"}) == (
+        "Otherwise: 'Rain' has no output 'level'")
+
+    # What a formula names can be deleted afterwards. That is no reason to refuse the other values
+    editing.set_parameters(graph, pick.id, {"otherwise": "Snow"})
+    editing.delete(graph, [graph.get_element_by_name("Snow").id])
+    editing.set_parameters(graph, pick.id, {"units": "mm"})
+    editing.set_parameters(graph, pick.id, {"cases": [["Rain > 5", "Rain"]]})
+    assert (pick.units, pick.otherwise, pick.cases) == ("mm", "Snow", [["Rain > 5", "Rain"]])
+
 
 @pytest.mark.parametrize("type_name, values, reason", [
     ("TimeSeries", {"data": [[0, 1], [0, 2]]}, "Time values must be strictly increasing (row 2)"),

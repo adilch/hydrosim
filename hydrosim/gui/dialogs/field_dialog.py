@@ -67,7 +67,7 @@ class FieldForm(QWidget):
         self._graph      = graph
         self._in_panel   = in_panel
         self._words      = FormulaWords(graph, element)
-        self._given      = element.parameters()     # what the element has
+        self._given      = self._values_of(element)     # what the element has
         self._values     = dict(self._given)
         self._is_showing = False                    # a change of a box is not one by the user then
         self._editors: dict[str, QWidget] = {}
@@ -113,13 +113,13 @@ class FieldForm(QWidget):
         stays where the element has the same value as before, unless it is to be dropped.
         """
         self._element, self._graph = element, graph
-        before, self._given = self._given, element.parameters()
+        before, self._given = self._given, self._values_of(element)
         self._words = FormulaWords(graph, element)
         for field in element.FIELDS:
             editor = self._editors[field.key]
             if isinstance(editor, FormulaLine):
                 editor.set_words(self._words)
-            # (A table is shown again in no time, and compared in a long one)
+            # (To count the rows of a table takes no time, and to compare them a long one)
             if drop_typed or field.kind == "table" or repr(self._given[field.key]) != repr(before[field.key]):
                 self.put_back(field.key)
         self._show_present_fields()
@@ -142,8 +142,7 @@ class FieldForm(QWidget):
     def problem(self) -> str:
         """The first reason why the element cannot be used with these values, or ""."""
         if self._graph is not None:
-            return (editing.parameters_problem(self._graph, self._element.id, self._values)
-                    or self._formula_problem(of_new=True, check=editing.unknown_names))
+            return editing.parameters_problem(self._graph, self._element.id, self._values)
         element = self._changed_element()
         errors = element.validate()
         return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
@@ -153,11 +152,16 @@ class FieldForm(QWidget):
         What is wrong with a formula that the user has left alone, or "". It can name what
         was deleted since. That is no reason to refuse the other values.
         """
-        def check(graph: ModelGraph, formula: str) -> str:
-            return (editing.formula_problem(graph, self._element.id, formula)
-                    or editing.unknown_names(graph, formula))
-
-        return self._formula_problem(of_new=False, check=check) if self._graph is not None else ""
+        if self._graph is None:
+            return ""
+        present = self._element.formulas()
+        for place, formula in self._changed_element().formulas_by_place():
+            problem = formula in present and (
+                editing.formula_problem(self._graph, self._element.id, formula)
+                or editing.unknown_names(self._graph, formula))
+            if problem:
+                return f"{place}: {problem}"
+        return ""
 
     def outlet_rows(self) -> list[int | None] | None:
         """
@@ -170,17 +174,15 @@ class FieldForm(QWidget):
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
-    def _formula_problem(self, of_new: bool, check: Callable[[ModelGraph, str], str]) -> str:
+    def _values_of(self, element: FieldElement | PlainElement) -> dict:
         """
-        The first problem that check() finds, with its place, in the formulas that the
-        element does not have yet, or else in those that it has already.
+        The values of an element by key. In the panel a table is that of the element itself and no
+        copy, as it is only counted: a long one takes too long to copy at every change of the model.
         """
-        present = self._element.formulas()
-        for place, formula in self._changed_element().formulas_by_place():
-            problem = check(self._graph, formula) if (formula not in present) == of_new else ""
-            if problem:
-                return f"{place}: {problem}"
-        return ""
+        if not self._in_panel:
+            return element.parameters()
+        return {field.key: getattr(element, field.key) if field.kind == "table" else element.parameter(field)
+                for field in element.FIELDS}
 
     def _changed_element(self) -> FieldElement:
         element = copy.deepcopy(self._element)
