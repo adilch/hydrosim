@@ -354,7 +354,8 @@ def test_the_element_is_not_behind_the_list(window, name, zoom):
     assert_in_sight(window, name)
 
 
-def test_a_card_that_is_higher_than_the_canvas_shows_its_name(window):
+def test_a_large_card_is_seen_whole_beside_the_list(window):
+    """In the smallest window, with the log open."""
     window.resize(1024, 700)
     graph = crowd_of_problems(8)
     graph.get_element_by_name("Chart").description = ""
@@ -363,11 +364,9 @@ def test_a_card_that_is_higher_than_the_canvas_shows_its_name(window):
     window._canvas._zoom_by(2.0)
     click_problems(window)
     click_row(window, "'Chart' has no description")
-    head = outline(window, "Chart")
-    assert head.height() > window._canvas.viewport().height()
-    head.setHeight(100)
-    assert window._canvas.viewport().rect().contains(head)
-    assert head.left() > window._problem_list.geometry().right()
+    card = outline(window, "Chart")
+    assert window._canvas.viewport().rect().contains(card)
+    assert card.left() > window._problem_list.geometry().right()
 
 
 def test_a_new_element_does_not_lie_behind_the_list(window):
@@ -1230,7 +1229,7 @@ def test_the_log_stays_closed(window, qtbot, boxes, home):
     run(window, qtbot)
     boxes.replies = [QMessageBox.StandardButton.Ok] * 2
     lake, use = element(window, "Lake").id, element(window, "Use").id
-    window._on_connection_requested(use, "value", lake, "nothing")
+    window._link(use, "value", lake, "nothing")
     window._load_file(home / "missing.hydrosim")
     assert [title for title, _ in boxes.shown] == ["Cannot Connect", "File Not Found"]
     text = log_text(window)
@@ -1258,11 +1257,11 @@ def test_a_warning_in_debug_mode_is_seen(window, boxes):
     """It stands in the log, as long as that is open."""
     start(window)
     click_command(window, window._act_debug)
-    window._on_connection_requested("use", "value", "lake", "nothing")
+    window._link("use", "value", "lake", "nothing")
     assert boxes.shown == [] and "WARNING — Cannot Connect" in log_text(window)
     window._log_dock.close()
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    window._on_connection_requested("use", "value", "lake", "nothing")
+    window._link("use", "value", "lake", "nothing")
     assert [title for title, _ in boxes.shown] == ["Cannot Connect"]
 
 
@@ -1276,11 +1275,11 @@ def test_a_warning_in_debug_mode_is_in_sight(window, boxes):
     assert window._log_dock.isVisible() and place.maximum() > 0
     place.setValue(0)
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    window._on_connection_requested("use", "value", "lake", "nothing")
+    window._link("use", "value", "lake", "nothing")
     assert len(boxes.shown) == 1 and place.value() == 0
     click_command(window, window._act_debug)
     place.setValue(0)
-    window._on_connection_requested("use", "value", "lake", "nothing")
+    window._link("use", "value", "lake", "nothing")
     assert len(boxes.shown) == 1 and place.value() == place.maximum()
 
 

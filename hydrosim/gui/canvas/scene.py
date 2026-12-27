@@ -4,15 +4,17 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 """
 from __future__ import annotations
 
+from collections import Counter
 from itertools import product
 from math import ceil, floor
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import CARD_MARGIN, ElementItem
+from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles.theme import (
     APP_BG, GRID_DOT, GRID_DOT_SIZE, GRID_SPACING,
 )
@@ -26,21 +28,17 @@ class HydroScene(QGraphicsScene):
 
     Signals
     -------
-    element_added(element_id)
-    element_removed(element_id)
     element_moved(element_id, x, y)       at every step of a drag; not an edit yet
     moves_finished({element_id: (x, y)})  once, when the mouse is released after it
     element_double_clicked(element_id)
-    connection_requested(from_id, from_port, to_id, to_port)
+    link_dropped(from_id, to_id, place)   a drag from one card ended on another, at this place of the screen
     delete_requested(element_ids, connection_ids)
     """
 
-    element_added          = pyqtSignal(str)
-    element_removed        = pyqtSignal(str)
     element_moved          = pyqtSignal(str, float, float)
     moves_finished         = pyqtSignal(object)
     element_double_clicked = pyqtSignal(str)
-    connection_requested   = pyqtSignal(str, str, str, str)
+    link_dropped           = pyqtSignal(str, str, QPoint)
     delete_requested       = pyqtSignal(list, list)
 
     def __init__(self, parent=None):
@@ -58,7 +56,7 @@ class HydroScene(QGraphicsScene):
 
         # Connection-drag state
         self._dragging:        bool              = False
-        self._drag_from_port:  "PortItem | None" = None   # type: ignore
+        self._drag_from_port:  PortItem | None   = None
         self._temp_line:       "TempConnectionItem | None" = None  # type: ignore
 
     # ── Background dot grid ───────────────────────────────────────────────────
@@ -110,24 +108,26 @@ class HydroScene(QGraphicsScene):
             else:
                 self.add_element(element)
 
-        for element_item in self.element_items.values():
-            for port_item in element_item._port_items.values():
-                port_item.set_connected(False)
         for connection in graph.connections.values():
             self._draw_link(connection)
+        drawn = [link_item.connection for link_item in self.connection_items.values()]
+        into   = Counter(connection.to_element_id for connection in drawn)
+        out_of = Counter(connection.from_element_id for connection in drawn)
+        for element_id, element_item in self.element_items.items():
+            element_item.set_links(into[element_id], out_of[element_id])
 
     def _draw_link(self, connection: Connection) -> None:
-        """Draw one link; not possible while an end has lost its port."""
+        """Draw one link; not while an end has lost the output or input that it names."""
         from_item = self.element_items[connection.from_element_id]
         to_item   = self.element_items[connection.to_element_id]
-        from_port = from_item.get_port_item(connection.from_port_name, PortType.OUTPUT)
-        to_port   = to_item.get_port_item(connection.to_port_name, PortType.INPUT)
-        if from_port is None or to_port is None:
+        if (connection.from_port_name not in from_item.element.output_ports
+                or connection.to_port_name not in to_item.element.input_ports):
             return
-        category = from_item.element.category.value
-        self.add_connection_item(
-            connection, ConnectionItem(connection, from_port, to_port, category)
-        )
+        link_item = ConnectionItem(
+            connection, from_item.dot(PortType.OUTPUT), to_item.dot(PortType.INPUT),
+            from_item.element.category.value)
+        self.connection_items[connection.id] = link_item
+        self.addItem(link_item)
 
     # ── Element management ────────────────────────────────────────────────────
 
@@ -141,7 +141,6 @@ class HydroScene(QGraphicsScene):
         item = ElementItem(element)
         self.addItem(item)
         self.element_items[element.id] = item
-        self.element_added.emit(element.id)
         return item
 
     def free_place(self, near: QPointF, size: QSizeF) -> QPointF:
@@ -193,28 +192,8 @@ class HydroScene(QGraphicsScene):
             self.removeItem(ci)
 
         self.removeItem(item)
-        self.element_removed.emit(element_id)
 
     # ── Connection management ─────────────────────────────────────────────────
-
-    def add_connection_item(
-        self,
-        connection: "Connection",      # type: ignore
-        conn_item:  "ConnectionItem",  # type: ignore
-    ) -> None:
-        self.connection_items[connection.id] = conn_item
-        self.addItem(conn_item)
-        # Mark ports as connected
-        from_item = self.element_items.get(connection.from_element_id)
-        to_item   = self.element_items.get(connection.to_element_id)
-        if from_item:
-            pi = from_item.get_port_item(connection.from_port_name, PortType.OUTPUT)
-            if pi:
-                pi.set_connected(True)
-        if to_item:
-            pi = to_item.get_port_item(connection.to_port_name, PortType.INPUT)
-            if pi:
-                pi.set_connected(True)
 
     def _update_connections_for(self, element_id: str) -> None:
         """Refresh all ConnectionItems attached to the given element (on move)."""
@@ -236,7 +215,6 @@ class HydroScene(QGraphicsScene):
         button is released later, that changes nothing.
         """
         self._cancel_drag()
-        self._drag_from_port = None   # its dot may be about to go
         if self.mouseGrabberItem() is None:
             return
         for item in self.element_items.values():
@@ -252,39 +230,15 @@ class HydroScene(QGraphicsScene):
 
     # ── Connection drag ───────────────────────────────────────────────────────
 
-    def start_connection_drag(self, from_port_item: "PortItem") -> None:  # type: ignore
-        """Called by PortItem when user begins dragging from an output port."""
+    def start_connection_drag(self, from_port_item: PortItem) -> None:
+        """Called by PortItem when the user begins to drag a link from it."""
         from hydrosim.gui.canvas.connection_item import TempConnectionItem
 
         self._dragging     = True
         self._drag_from_port = from_port_item
-        start = from_port_item.scene_connection_point()
-        category = from_port_item.category
-
-        self._temp_line = TempConnectionItem(start, category)
+        self._temp_line = TempConnectionItem(
+            from_port_item.scene_connection_point(), from_port_item.category)
         self.addItem(self._temp_line)
-
-        # Highlight all input ports (green = compatible, red = already taken)
-        self._highlight_target_ports(from_port_item)
-
-    def _highlight_target_ports(self, from_port: "PortItem") -> None:  # type: ignore
-        """Show glow on all input ports during drag."""
-        from_elem_id = from_port.parentItem().element.id  # type: ignore
-        for elem_item in self.element_items.values():
-            for pname, pi in elem_item._port_items.items():
-                if pi.port.port_type != PortType.INPUT:
-                    continue
-                if elem_item.element.id == from_elem_id:
-                    pi.set_drag_highlight("incompatible")  # no self-loops
-                elif pi._connected:
-                    pi.set_drag_highlight("incompatible")  # already taken
-                else:
-                    pi.set_drag_highlight("compatible")
-
-    def _clear_port_highlights(self) -> None:
-        for elem_item in self.element_items.values():
-            for pi in elem_item._port_items.values():
-                pi.set_drag_highlight("none")
 
     def mouseMoveEvent(self, event) -> None:
         if self._dragging and self._temp_line:
@@ -293,19 +247,11 @@ class HydroScene(QGraphicsScene):
 
     def mouseReleaseEvent(self, event) -> None:
         if self._dragging:
-            target = self._find_input_port_at(event.scenePos())
+            source = self._drag_from_port.parentItem()
+            target = self._card_at(event)
             self._cancel_drag()
-            if target is not None:
-                from_port = self._drag_from_port  # saved before cancel clears it
-                if from_port:
-                    from_elem = from_port.parentItem().element   # type: ignore
-                    to_elem   = target.parentItem().element       # type: ignore
-                    self.connection_requested.emit(
-                        from_elem.id,
-                        from_port.port.name,
-                        to_elem.id,
-                        target.port.name,
-                    )
+            if target is not None and target is not source:
+                self.link_dropped.emit(source.element.id, target.element.id, event.screenPos())
             return
         super().mouseReleaseEvent(event)
         if not event.buttons() & Qt.MouseButton.LeftButton:
@@ -348,21 +294,21 @@ class HydroScene(QGraphicsScene):
         # would keep it, and the next click anywhere would draw from it again.
         if self._dragging and self.mouseGrabberItem() is self._drag_from_port:
             self._drag_from_port.ungrabMouse()
-        # Keep _drag_from_port so the caller can use it; reset after use
+        self._drag_from_port = None
         self._dragging = False
-        self._clear_port_highlights()
 
-    def _find_input_port_at(self, scene_pos: QPointF) -> "PortItem | None":  # type: ignore
-        """Find an input PortItem near scene_pos (within ~12px)."""
-        from hydrosim.gui.canvas.port_item import PortItem
-        for item in self.items(scene_pos):
-            if isinstance(item, PortItem) and item.port.port_type == PortType.INPUT:
-                return item
-        # Wider search if nothing directly under cursor
-        from PyQt6.QtCore import QRectF
-        search = QRectF(scene_pos.x() - 12, scene_pos.y() - 12, 24, 24)
-        for item in self.items(search):
-            if isinstance(item, PortItem) and item.port.port_type == PortType.INPUT:
+    def _card_at(self, event) -> ElementItem | None:
+        """
+        The card in front where the mouse is, also if that is on one of its dots. None where the
+        canvas cannot be seen: outside the view, and behind what lies over it.
+        """
+        window = event.widget().window()
+        if window.childAt(window.mapFromGlobal(event.screenPos())) is not event.widget():
+            return None
+        for item in self.items(event.scenePos()):
+            if isinstance(item, PortItem):
+                return item.parentItem()
+            if isinstance(item, ElementItem) and item.covers(event.scenePos()):
                 return item
         return None
 

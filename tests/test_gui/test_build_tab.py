@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QToolButton
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.element_item import ElementItem, card_size
 from hydrosim.gui.canvas.scene import HydroScene
+from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
 from tests.test_gui.conftest import (
@@ -133,7 +134,7 @@ def test_the_colour_of_an_element(wide):
         assert drawn_in(button.icon()) == COLOURS[kind] == button.entry.colour.lower(), kind
         card = ElementItem(ELEMENT_TYPES[kind]("One"))
         assert card._colour.name() == COLOURS[kind]
-        assert {dot._cat_colour.name() for dot in card._port_items.values()} == {COLOURS[kind]}
+        assert {dot._cat_colour.name() for dot in card.childItems()} == {COLOURS[kind]}
 
 
 def test_the_tooltip_says_what_the_element_is(wide):
@@ -233,7 +234,7 @@ def test_ten_clicks_give_ten_cards_that_do_not_touch(usual, zoom):
 
 
 def test_every_kind_of_card_finds_its_place(usual):
-    """Their heights are not the same. The example has cards that lie off the grid as well."""
+    """Their widths are not the same. The example has cards that lie off the grid as well."""
     open_example(usual, HAWKESBURY)
     usual._canvas.zoom_to_fit()
     item(usual, "PET").element.position = (-333.25, 87.5)
@@ -243,7 +244,7 @@ def test_every_kind_of_card_finds_its_place(usual):
         new = item(usual, add_by_click(usual, kind).name)
         assert card_size(new.element) == outline(new).size()
         assert len(touching(map(outline, cards(usual)))) == before, kind
-    assert len({outline(card).height() for card in cards(usual)}) >= 4
+    assert {outline(card).width() for card in cards(usual)} >= {120, 140, 160, 180}
 
 
 def test_the_view_stays_where_it_is_if_the_card_can_be_seen(usual):
@@ -538,13 +539,13 @@ def test_the_view_moves_to_a_card_that_would_not_be_seen(usual):
 def test_the_name_is_seen_in_a_view_that_is_lower_than_the_card(wide):
     wide.resize(2400, 700)
     wide._log_dock.show()
-    wide.resizeDocks([wide._log_dock], [420], Qt.Orientation.Vertical)
+    wide.resizeDocks([wide._log_dock], [470], Qt.Orientation.Vertical)
     QApplication.processEvents()
     wide._canvas._zoom_by(2.0)
     card = item(wide, add_by_click(wide, "Switch").name)
     assert seen(wide).height() < card.sceneBoundingRect().height()
     head = outline(card)
-    head.setHeight(56)      # with the icon and the name
+    head.setHeight(theme.CARD_NAME_Y + theme.CARD_NAME_H)
     assert seen(wide).contains(head)
 
 

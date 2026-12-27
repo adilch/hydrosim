@@ -133,7 +133,7 @@ def test_undo_while_drawing_a_link(window, qtbot):
     before = state(window)
     drag(window, qtbot, item(window, "PET"), 20)
     viewport = window._canvas.viewport()
-    dot = item(window, "SoilMoisture").get_port_item("overflow", PortType.OUTPUT)
+    dot = item(window, "SoilMoisture").dot(PortType.OUTPUT)
     start = place(window, dot, 0, 0)
     qtbot.mousePress(viewport, LEFT, pos=start)
     qtbot.mouseMove(viewport, start + QPoint(30, 30))
@@ -350,7 +350,7 @@ def random_edits(window):
         inputs = [(e.id, name) for e in window._graph.elements.values()
                   for name in e.input_ports]
         if outputs and inputs:   # refused if it makes no sense
-            window._scene.connection_requested.emit(
+            window._link(
                 *rng.choice(outputs), *rng.choice(inputs))
 
     def delete(most=10):

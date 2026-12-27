@@ -1,6 +1,6 @@
 """
-PortItem — small circular connector dot on an element card edge.
-Child of ElementItem; positioned at card edge.
+PortItem — a small round dot at the edge of an element card, for all links on that side.
+Child of ElementItem.
 """
 from __future__ import annotations
 
@@ -9,39 +9,37 @@ from PyQt6.QtGui import QBrush, QColor, QPen
 from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem
 
 from hydrosim.gui.styles.theme import (
-    CAT_COLOURS, ERR_RED, OK_GREEN, PANEL_BG,
-    PORT_DIAMETER, PORT_HOVER_D,
+    CAT_COLOURS, PANEL_BG,
+    PORT_DIAMETER, PORT_HOVER_D, PORT_OPEN_OPACITY, PORT_RING_W,
 )
-from hydrosim.model.base import Port, PortType
+from hydrosim.model.base import PortType
 
 
 class PortItem(QGraphicsEllipseItem):
     """
-    A 10px circle on the left (input) or right (output) edge of an ElementItem.
-    Grows to 14px on hover and shows a tooltip.
-    Used in Phase 8 as the drag-start anchor for drawing connections.
+    A 10px circle on the left (inputs) or right (outputs) edge of an ElementItem.
+    Grows to 14px on hover. The drag of a new link begins at the right one, which
+    says so in its tooltip; at the left one the tooltip of the card is shown.
     """
 
     def __init__(
         self,
-        port:          Port,
+        side:          PortType,
         category:      str,          # "input" | "stock" | "expression" | "result"
         parent:        QGraphicsItem,
     ):
         r = PORT_DIAMETER / 2
         super().__init__(-r, -r, PORT_DIAMETER, PORT_DIAMETER, parent=parent)
 
-        self.port          = port
+        self.side          = side
         self.category      = category
         self._connected    = False
         self._cat_colour   = QColor(CAT_COLOURS[category])
 
         self.setAcceptHoverEvents(True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
-        self.setToolTip(
-            f"{port.name}  ({port.units})\n{port.description}"
-            + ("  [required]" if port.required else "")
-        )
+        if side is PortType.OUTPUT:
+            self.setToolTip("Drag this dot onto another element to link them")
         self._apply_style()
 
     # ── Style ─────────────────────────────────────────────────────────────────
@@ -52,10 +50,10 @@ class PortItem(QGraphicsEllipseItem):
 
     def _apply_style(self) -> None:
         col = self._cat_colour
-        if self.port.port_type == PortType.OUTPUT:
+        if self.side is PortType.OUTPUT:
             filled = QColor(col)
             if not self._connected:
-                filled.setAlphaF(0.70)
+                filled.setAlphaF(PORT_OPEN_OPACITY)
             self.setBrush(QBrush(filled))
             self.setPen(QPen(Qt.PenStyle.NoPen))
         else:   # INPUT
@@ -64,22 +62,8 @@ class PortItem(QGraphicsEllipseItem):
                 self.setPen(QPen(Qt.PenStyle.NoPen))
             else:
                 self.setBrush(QBrush(QColor(PANEL_BG)))
-                pen = QPen(col, 1.5)
+                pen = QPen(col, PORT_RING_W)
                 self.setPen(pen)
-
-    # ── Drag glow (shown during connection drag) ─────────────────────────────
-
-    def set_drag_highlight(self, state: str) -> None:
-        """
-        state: 'compatible' | 'incompatible' | 'none'
-        Shows a coloured glow ring around the port.
-        """
-        if state == "compatible":
-            self.setPen(QPen(QColor(OK_GREEN), 2.5))
-        elif state == "incompatible":
-            self.setPen(QPen(QColor(ERR_RED), 2.5))
-        else:
-            self._apply_style()
 
     # ── Hover ─────────────────────────────────────────────────────────────────
 
@@ -95,11 +79,11 @@ class PortItem(QGraphicsEllipseItem):
         self.setZValue(0)
         super().hoverLeaveEvent(event)
 
-    # ── Mouse — initiate connection drag from OUTPUT port ─────────────────────
+    # ── Mouse — initiate link from the right dot ─────────────────────────
 
     def mousePressEvent(self, event) -> None:
         if (event.button() == Qt.MouseButton.LeftButton
-                and self.port.port_type == PortType.OUTPUT):
+                and self.side is PortType.OUTPUT):
             scene = self.scene()
             if scene and hasattr(scene, "start_connection_drag"):
                 scene.start_connection_drag(self)
@@ -115,12 +99,11 @@ class PortItem(QGraphicsEllipseItem):
         should start or end so it visually touches the dot without being
         hidden under the element card.
 
-        Output port (right edge of card): 5px to the right of dot centre.
-        Input port  (left edge of card):  5px to the left  of dot centre.
+        Right edge of the card: 5px to the right of the centre of the dot.
+        Left edge:              5px to the left of it.
         """
-        from hydrosim.gui.styles.theme import PORT_DIAMETER
         r = PORT_DIAMETER / 2
-        if self.port.port_type == PortType.OUTPUT:
+        if self.side is PortType.OUTPUT:
             return self.mapToScene(QPointF(r, 0))
         else:
             return self.mapToScene(QPointF(-r, 0))

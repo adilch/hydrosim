@@ -652,7 +652,7 @@ QSplitter::handle:vertical {
 }
 
 /* ── Tool tips ───────────────────────────────────────────────────────────── */
-QToolTip {
+QToolTip, PointerMessage {
     background: @TOOLTIP_BG@;
     color: @ON_ACCENT@;
     border: none;

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QRect, Qt, QTimer
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
@@ -24,13 +24,14 @@ from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
 from hydrosim.gui.canvas.element_item import card_size
 from hydrosim.gui.commands import Command
 from hydrosim.gui.element_button import ElementButton
+from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import runs_text, step_text, steps_text
+from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
 from hydrosim.model.problems import Level, Problem, problems_of
@@ -182,6 +183,8 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_dock)
         self._log_dock.hide()
 
+        self._pointer_message = PointerMessage(self)
+
     def _build_ribbon(self) -> Ribbon:
         """The tabs with the commands, in the order in which a model is made, run and looked at."""
         tabs = {
@@ -233,7 +236,7 @@ class MainWindow(QMainWindow):
 
         self._scene.moves_finished.connect(self._on_moves_finished)
         self._scene.element_double_clicked.connect(self._on_element_double_clicked)
-        self._scene.connection_requested.connect(self._on_connection_requested)
+        self._scene.link_dropped.connect(self._on_link_dropped)
         self._scene.delete_requested.connect(self._on_delete_requested)
         self._canvas.element_dropped.connect(self._on_element_dropped)
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
@@ -513,6 +516,7 @@ class MainWindow(QMainWindow):
         name:          what it is called as long as it has no file
         """
         self._end_run()
+        self._pointer_message.vanish()
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
@@ -543,6 +547,7 @@ class MainWindow(QMainWindow):
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
         self._said = None
+        self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
@@ -1034,6 +1039,7 @@ class MainWindow(QMainWindow):
         if self._history.record(snapshot.take(self._graph, self._sim_settings)):
             self._said = None
             self._check_timer.start()
+        self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
@@ -1074,10 +1080,10 @@ class MainWindow(QMainWindow):
         base = "Result" if type_name == "TimeHistoryResult" else type_name
         return klass(name=editing.free_name(self._graph, base), position=position)
 
-    def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
-        """Open the appropriate property dialog for an element."""
+    def _open_property_dialog(self, element: "ElementBase", **begin_with) -> None:  # type: ignore
+        """Open the appropriate property dialog for an element. It gets `begin_with`, such as a name to insert."""
         klass = catalogue.entry(type(element).__name__).dialog
-        dlg = klass(element, self._graph, parent=self)
+        dlg = klass(element, self._graph, parent=self, **begin_with)
         old_name = element.name
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
@@ -1123,10 +1129,33 @@ class MainWindow(QMainWindow):
         editing.move(self._graph, moves)
         self._after_edit()
 
-    def _on_connection_requested(
-        self, from_id: str, from_port: str, to_id: str, to_port: str
-    ) -> None:
-        """User completed a drag-connect."""
+    def _on_link_dropped(self, from_id: str, to_id: str, place: QPoint) -> None:
+        """User dragged from the dot of one element onto another, and let go at this place of the screen."""
+        if not {from_id, to_id} <= self._graph.elements.keys():
+            return
+        choices = editing.link_choices(self._graph, from_id, to_id)
+        if not choices:
+            self._pointer_message.show_at(place, sentences(editing.no_link_reason(self._graph, from_id, to_id)))
+            return
+        choice = choices[0] if len(choices) == 1 else self._ask_which_link(choices, place)
+        if choice is None:
+            return
+        if choice.to_port:
+            self._link(from_id, choice.from_port, to_id, choice.to_port)
+        else:       # the link comes with a formula that names the element
+            self._open_property_dialog(self._graph.get_element(to_id), insert=choice.names)
+
+    def _ask_which_link(self, choices: list[editing.LinkChoice], place: QPoint) -> editing.LinkChoice | None:
+        """A menu with the links that a drop can mean. None if the user closes it without choosing one."""
+        menu = QMenu(self)
+        for choice in choices:
+            menu.addAction(choice.label.replace("&", "&&")).setData(choice)     # Qt leaves a single one out
+        chosen = menu.exec(place)
+        menu.deleteLater()
+        return chosen and chosen.data()
+
+    def _link(self, from_id: str, from_port: str, to_id: str, to_port: str) -> None:
+        """Link an output to an input, or tell why that is not possible."""
         try:
             editing.link(self._graph, from_id, from_port, to_id, to_port)
         except editing.EditError as exc:

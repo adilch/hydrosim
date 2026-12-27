@@ -2,6 +2,7 @@
 import gc
 import io
 import json
+import re
 import weakref
 
 import matplotlib.image
@@ -490,10 +491,12 @@ def test_damaged_units_of_a_store(window, qtbot, home, units):
 
     for name, dialog_class, level in (("Dam", WaterStoreDialog, "storage"), ("Lake", ReservoirDialog, "volume")):
         store = window._graph.get_element_by_name(name)
-        ports = {item.port.name: item.toolTip().split("\n")[0].split("  ")[1]
-                 for item in window._scene.element_items[store.id]._port_items.values()}
-        assert ports.pop(level) == ("(ML)" if right else "(-)")
-        assert set(ports.values()) == {"(ML/day)" if right else "(-)"}
+        *_, inputs, outputs = window._scene.element_items[store.id].toolTip().split("\n")
+        ports = dict(re.fullmatch(r"(\w+)(.*)", port).groups()
+                     for line in (inputs, outputs) for port in line.partition(": ")[2].split(", "))
+        assert len(ports) == 5
+        assert ports.pop(level) == (" (ML)" if right else "")
+        assert set(ports.values()) == {" (ML/day)" if right else ""}
         dialog, before = dialog_class(store, window._graph, window), store.to_dict()
         qtbot.addWidget(dialog)
         shown = ([dialog._units_field.text()] if name == "Dam" else

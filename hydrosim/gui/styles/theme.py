@@ -40,7 +40,7 @@ CAT_COLOURS = {
     "result":     CAT_RESULT,
 }
 
-# Behind the icon in a dialog
+# Behind the icon, in a dialog and on a card
 DIALOG_ICON_BG = {
     "input":      "#E8F5EE",
     "stock":      "#E3F0FA",
@@ -110,20 +110,36 @@ TABS_HEIGHT      = 32   # the names of the tabs, the logo and Run
 TAB_ROW_HEIGHT   = 56   # the buttons of a tab
 
 # ── Element cards ──────────────────────────────────────────────────────────────
-CARD_WIDTH         = 200
-CARD_CORNER_R      = 10
-CARD_TOP_BAR_H     = 4
-CARD_PADDING_H     = 12
+CARD_HEIGHT        = 40
+CARD_WIDTHS        = (120, 140, 160, 180)   # the first in which the name has room
+CARD_CORNER_R      = 8
+CARD_BORDER_W      = 1
+CARD_SELECTED_W    = 2
+CARD_PADDING_H     = 7    # left of the tile, between it and the texts, and right of them
+CARD_TILE          = 24   # the square with the icon
+CARD_TILE_R        = 6
+CARD_ICON          = 16
+CARD_NAME_SIZE     = 13   # of the letters
+CARD_NAME_Y        = 4
+CARD_NAME_H        = 17
+CARD_LINE_SIZE     = 11   # of the letters of the second line
+CARD_LINE_Y        = 21
+CARD_LINE_H        = 15
+CARD_LINE_GAP      = 5    # between the second line and what stands beside it
+CARD_BAR_W         = 30   # how full a store is
+CARD_BAR_H         = 5
+CARD_RESULTS_R     = 4    # the green dot of a chart with results
 # The soft shadow: rounded rectangles on top of each other, each this much larger
 # than the card on every side, in this colour with this opacity (of 255)
 CARD_SHADOW        = "#000000"
 CARD_SHADOW_LAYERS = {6: 2, 5: 1, 4: 1, 3: 2, 2: 3, 1: 4, 0: 4, -1: 3, -2: 2, -3: 2}
 CARD_SHADOW_DROP   = 4    # how far the shadow lies below the card
 
-# ── Ports ──────────────────────────────────────────────────────────────────────
-PORT_DIAMETER    = 10
-PORT_HOVER_D     = 14
-PORT_ROW_HEIGHT  = 20
+# ── The dots at the sides of a card ────────────────────────────────────────────
+PORT_DIAMETER     = 10
+PORT_HOVER_D      = 14
+PORT_RING_W       = 1.5   # of a dot on the left without a link
+PORT_OPEN_OPACITY = 0.5   # of a dot on the right without a link
 
 # ── Connections ────────────────────────────────────────────────────────────────
 CONN_STROKE_W      = 2.2
@@ -131,6 +147,10 @@ CONN_STROKE_OPACITY = 0.92
 CONN_SELECTED_W    = 3.2
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end
+
+# ── Message at the pointer ─────────────────────────────────────────────────────
+POINTER_MESSAGE_W   = 360   # at most, a longer text wraps
+POINTER_MESSAGE_GAP = 14    # below and beside the pointer
 
 # ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4

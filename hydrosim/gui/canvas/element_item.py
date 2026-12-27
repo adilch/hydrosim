@@ -4,14 +4,11 @@ Subclass of QGraphicsItem; draws entirely via QPainter.
 """
 from __future__ import annotations
 
-import math
-from typing import TYPE_CHECKING
+import textwrap
+from collections.abc import Iterable
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
-from PyQt6.QtGui import (
-    QBrush, QColor, QFontMetrics, QPainter,
-    QPainterPath, QPen, QRadialGradient,
-)
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
@@ -21,64 +18,133 @@ from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE,
-    CARD_PADDING_H, CARD_TOP_BAR_H, CARD_WIDTH, CARD_CORNER_R,
-    CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS,
-    CAT_STOCK,
+    CARD_BAR_H, CARD_BAR_W, CARD_BORDER_W, CARD_CORNER_R, CARD_HEIGHT, CARD_ICON,
+    CARD_LINE_GAP, CARD_LINE_H, CARD_LINE_SIZE, CARD_LINE_Y,
+    CARD_NAME_H, CARD_NAME_SIZE, CARD_NAME_Y, CARD_PADDING_H, CARD_RESULTS_R, CARD_SELECTED_W,
+    CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS, CARD_TILE, CARD_TILE_R, CARD_WIDTHS,
+    CAT_STOCK, DIALOG_ICON_BG,
     OK_GREEN, PANEL_BG,
-    PORT_DIAMETER, PORT_ROW_HEIGHT,
-    SEL_BLUE, STORAGE_FILL_TOP, SURFACE_ACTIVE, TEXT_FAINT, TEXT_PRIMARY, TEXT_SECONDARY,
+    PORT_DIAMETER,
+    SEL_BLUE, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY,
 )
 from hydrosim.model.base import ElementBase, Port, PortType
-from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.elements.reservoir import Reservoir
+from hydrosim.model.elements import Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore
+from hydrosim.model.fields import number_text
 
-if TYPE_CHECKING:
-    pass
-
-# Minimum body height (content area below the divider)
-_BODY_MIN_H  = 40
-# Head section height (icon + name + id + padding)
-_HEAD_H      = 52
-# Divider height
-_DIVIDER_H   = 1
 # Around a card, for its shadow and for its dots, which are half outside
-CARD_MARGIN  = PORT_DIAMETER
+CARD_MARGIN = PORT_DIAMETER
+# Where the name and the second line begin
+_TEXT_X = CARD_PADDING_H + CARD_TILE + CARD_PADDING_H
 
+# A line of the tooltip has so many letters, and one text in it so many lines
+_TIP_LETTERS = 90
+_TIP_LINES   = 5
+
+
+# ── What a card says ──────────────────────────────────────────────────────────
 
 def card_size(element: ElementBase) -> QSizeF:
-    """How large the card of an element is, without its margin. It is higher with more inputs or outputs."""
-    n_rows = max(len(element.input_ports), len(element.output_ports), 1)
-    content_h = _BODY_MIN_H + (n_rows - 1) * PORT_ROW_HEIGHT
-    return QSizeF(CARD_WIDTH, CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H + max(content_h, n_rows * PORT_ROW_HEIGHT + 10))
+    """How large the card of an element is, without its margin. It is wider for a longer name."""
+    needed = QFontMetrics(_name_font()).horizontalAdvance(element.name)
+    width  = next((width for width in CARD_WIDTHS if needed <= _text_width(width)), CARD_WIDTHS[-1])
+    return QSizeF(width, CARD_HEIGHT)
 
 
-def _fmt_value(v: float) -> str:
-    """Format a float with SI suffix for compact display on element cards."""
-    import math
-    if v == 0:
-        return "0"
-    if not math.isfinite(v):
-        return str(v)
-    av = abs(v)
-    for suffix, threshold in [("G", 1e9), ("M", 1e6), ("k", 1e3)]:
-        if av >= threshold:
-            display = v / threshold
-            if abs(display - round(display)) < 0.005:
-                return f"{int(round(display))}{suffix}"
-            return f"{display:.2g}{suffix}"
-    # Small numbers
-    if av < 0.001:
-        return f"{v:.2e}"
-    if av < 1:
-        return f"{v:.4g}"
-    return f"{v:.4g}"
+def second_line(element: ElementBase, series: int = 0) -> str:
+    """
+    What a card says below the name: the value of an element that has one, or what it is set to.
+    `series` is how many inputs of a chart have a link, which the element does not know.
+    """
+    if isinstance(element, Constant):
+        return _amount(element.value, element.units)
+    if isinstance(element, TimeSeries):
+        return _count(len(element.data), "row", "rows")
+    if isinstance(element, WaterStore):
+        return _amount(element.initial_storage, element.units)
+    if isinstance(element, Reservoir):
+        return _amount(element.initial_volume, element.volume_units)
+    if isinstance(element, Expression):
+        return _units(element.output_units) or " ".join(element.formula.split())
+    if isinstance(element, TimeHistoryResult):
+        return _count(series, "series", "series") if series else "No series"
+    return element.summary() or _kind(element)
 
+
+def _fullness(element: ElementBase) -> float | None:
+    """How full a store is at the start, from 0 to 1, or None for an element that is none."""
+    if isinstance(element, WaterStore):
+        lowest, highest, start = element.lower_bound, element.upper_bound, element.initial_storage
+    elif isinstance(element, Reservoir):
+        lowest, highest, start = element.min_volume, element.max_volume, element.initial_volume
+    else:
+        return None
+    if highest is None or not highest > lowest:
+        return 0.0
+    return max(0.0, min(1.0, (start - lowest) / (highest - lowest)))
+
+
+def _tooltip(element: ElementBase) -> str:
+    """All of the name, the kind, the description, the formulas, and the inputs and outputs with their units."""
+    formulas = [formula for formula in element.formulas() if formula.strip()]
+    texts = [
+        element.description,
+        _listed("Formula", "Formulas", formulas, "; "),
+        _listed("Input", "Inputs", map(_with_units, element.input_ports.values()), ", "),
+        _listed("Output", "Outputs", map(_with_units, element.output_ports.values()), ", "),
+    ]
+    lines = [element.name, _kind(element)]
+    for text in texts:
+        lines += textwrap.wrap(text, _TIP_LETTERS, max_lines=_TIP_LINES, placeholder=" …")
+    return "\n".join(lines)
+
+
+def _listed(one: str, several: str, texts: Iterable[str], between: str) -> str:
+    texts = list(texts)
+    return f"{one if len(texts) == 1 else several}: {between.join(texts)}" if texts else ""
+
+
+def _with_units(port: Port) -> str:
+    units = _units(port.units)
+    return f"{port.name} ({units})" if units else port.name
+
+
+def _kind(element: ElementBase) -> str:
+    return catalogue.entry(type(element).__name__).label
+
+
+def _units(units: str) -> str:
+    """"" for an element without units, which the model writes as "-"."""
+    return "" if units == "-" else units
+
+
+def _amount(value: float, units: str) -> str:
+    """A number in full, "50,000,000 m3"."""
+    text = number_text(value)
+    if text != "?":
+        text = f"{value:,.10g}"
+    return f"{text} {_units(units)}".rstrip()
+
+
+def _count(count: int, one: str, several: str) -> str:
+    return f"{count:,} {one if count == 1 else several}"
+
+
+def _name_font() -> QFont:
+    return theme.font(CARD_NAME_SIZE, bold=True)
+
+
+def _text_width(card_width: float) -> int:
+    """The room for the name on a card of this width."""
+    return int(card_width) - _TEXT_X - CARD_PADDING_H
+
+
+# ── The card ──────────────────────────────────────────────────────────────────
 
 class ElementItem(QGraphicsItem):
     """
-    Visual card for one HydroSim element.
-    Renders category colour bar, head (icon + name + id), divider, body
-    (type-specific content + port labels), and child PortItem dots.
+    Visual card for one HydroSim element: its icon on a tile, its name and one more line.
+    At the middle of the left edge is a dot for all its inputs, and at the right one for all
+    its outputs, if it has any.
     """
 
     def __init__(self, element: ElementBase, parent: QGraphicsItem | None = None):
@@ -86,9 +152,9 @@ class ElementItem(QGraphicsItem):
         self.element    = element
         self._entry     = catalogue.entry(type(element).__name__)
         self._colour    = QColor(self._entry.colour)
-        self._port_items: dict[tuple[PortType, str], PortItem] = {}
-        self._drawn_ports: list[tuple] = []
-        self._height      = card_size(element).height()
+        self._dots: dict[PortType, PortItem] = {}
+        self._size        = card_size(element)
+        self._series      = 0
         self._has_results = False
 
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
@@ -97,8 +163,7 @@ class ElementItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
         self.setPos(element.position[0], element.position[1])
         self.setZValue(1)
-
-        self._create_port_items()
+        self.refresh()
 
     # ── Geometry ──────────────────────────────────────────────────────────────
 
@@ -106,58 +171,42 @@ class ElementItem(QGraphicsItem):
         return self._card_rect().adjusted(-CARD_MARGIN, -CARD_MARGIN, CARD_MARGIN, CARD_MARGIN)
 
     def _card_rect(self) -> QRectF:
-        return QRectF(0, 0, CARD_WIDTH, self._height)
+        return QRectF(QPointF(), self._size)
 
-    # ── Port items ────────────────────────────────────────────────────────────
+    def covers(self, scene_pos: QPointF) -> bool:
+        """Whether this place is on the card itself, and not on the shadow around it."""
+        return self._card_rect().contains(self.mapFromScene(scene_pos))
 
-    def _create_port_items(self) -> None:
-        category = self.element.category.value
-        body_top = CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H
+    # ── Dots ──────────────────────────────────────────────────────────────────
 
-        # Input ports — left edge
-        in_ports  = list(self.element.input_ports.values())
-        n_in      = len(in_ports)
-        for i, port in enumerate(in_ports):
-            item = PortItem(port, category, parent=self)
-            y    = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2
-            item.setPos(0, y)
-            self._port_items[port.port_type, port.name] = item
+    def dot(self, side: PortType) -> PortItem | None:
+        """The dot for the inputs, on the left, or the one for the outputs. None if the element has none."""
+        return self._dots.get(side)
 
-        # Output ports — right edge
-        out_ports = list(self.element.output_ports.values())
-        n_out     = len(out_ports)
-        for i, port in enumerate(out_ports):
-            item = PortItem(port, category, parent=self)
-            y    = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2
-            item.setPos(CARD_WIDTH, y)
-            self._port_items[port.port_type, port.name] = item
+    def set_links(self, inputs: int, outputs: int) -> None:
+        """How many links come in and go out. A dot with a link is filled, and a chart shows how many it has."""
+        self._series = inputs
+        for side, count in ((PortType.INPUT, inputs), (PortType.OUTPUT, outputs)):
+            if side in self._dots:
+                self._dots[side].set_connected(count > 0)
+        self.update()
 
-        self._drawn_ports = self._ports_to_draw()
-
-    def _ports_to_draw(self) -> list[tuple]:
-        """
-        What the dots depend on. Kept as values, because a port can be changed
-        in place.
-        """
-        return [(port.port_type, port.name, port.units) for port in self._ports()]
-
-    def _ports(self) -> list[Port]:
-        return [*self.element.input_ports.values(), *self.element.output_ports.values()]
-
-    def get_port_item(self, port_name: str, port_type: PortType) -> PortItem | None:
-        """An input and an output can have the same name, so the kind is needed."""
-        return self._port_items.get((port_type, port_name))
-
-    def refresh_ports(self) -> None:
-        """Rebuild port items after element ports change (e.g. Expression formula edit)."""
-        scene = self.scene()
-        for item in self._port_items.values():
-            item.setParentItem(None)   # this alone leaves it on the scene
-            if scene is not None:
-                scene.removeItem(item)
-        self._port_items.clear()
-        self._create_port_items()
-        self.refresh()
+    def _place_dots(self) -> None:
+        """Make the dots that the element needs now, take away those that it does not, and put them in place."""
+        element = self.element
+        # One that reads its inputs from formulas gets them as soon as a formula names something
+        needed = {PortType.INPUT:  bool(element.input_ports or element.formulas()),
+                  PortType.OUTPUT: bool(element.output_ports)}
+        for side, is_needed in needed.items():
+            if is_needed and side not in self._dots:
+                self._dots[side] = PortItem(side, element.category.value, parent=self)
+            elif not is_needed and side in self._dots:
+                dot = self._dots.pop(side)
+                dot.setParentItem(None)     # this alone leaves it on the scene
+                if self.scene() is not None:
+                    self.scene().removeItem(dot)
+        for side, dot in self._dots.items():
+            dot.setPos(0 if side is PortType.INPUT else self._size.width(), self._size.height() / 2)
 
     # ── Paint ─────────────────────────────────────────────────────────────────
 
@@ -172,11 +221,9 @@ class ElementItem(QGraphicsItem):
 
         self._paint_shadow(painter, r)
         self._paint_background(painter, r)
-        self._paint_category_bar(painter)
-        self._paint_head(painter)
-        self._paint_divider(painter)
-        self._paint_body(painter, r)
-        self._paint_status_indicators(painter)
+        self._paint_icon(painter)
+        self._paint_name(painter)
+        self._paint_second_line(painter)
 
     def _paint_shadow(self, painter: QPainter, r: QRectF) -> None:
         """
@@ -202,204 +249,67 @@ class ElementItem(QGraphicsItem):
         painter.fillPath(path, QColor(PANEL_BG))
 
         if self.isSelected():
-            pen = QPen(QColor(SEL_BLUE), 2.5)
+            pen = QPen(QColor(SEL_BLUE), CARD_SELECTED_W)
         else:
-            pen = QPen(QColor(BORDER_SUBTLE), 1.0)
+            pen = QPen(QColor(BORDER_SUBTLE), CARD_BORDER_W)
         painter.strokePath(path, pen)
 
-    def _paint_category_bar(self, painter: QPainter) -> None:
-        bar = QPainterPath()
-        bar.addRoundedRect(
-            QRectF(0, 0, CARD_WIDTH, CARD_TOP_BAR_H + CARD_CORNER_R),
-            CARD_CORNER_R, CARD_CORNER_R,
-        )
-        # Clip to top CARD_TOP_BAR_H only
-        clip = QPainterPath()
-        clip.addRect(QRectF(0, 0, CARD_WIDTH, CARD_TOP_BAR_H))
-        painter.fillPath(bar.intersected(clip), self._colour)
+    def _paint_icon(self, painter: QPainter) -> None:
+        """The icon on a small tile in a tint of its colour."""
+        top  = (CARD_HEIGHT - CARD_TILE) / 2
+        tile = QPainterPath()
+        tile.addRoundedRect(QRectF(CARD_PADDING_H, top, CARD_TILE, CARD_TILE), CARD_TILE_R, CARD_TILE_R)
+        painter.fillPath(tile, QColor(DIALOG_ICON_BG[self.element.category.value]))
+        inside = (CARD_TILE - CARD_ICON) / 2
+        painter.drawPixmap(QPointF(CARD_PADDING_H + inside, top + inside), self._entry.pixmap(CARD_ICON))
 
-    def _paint_head(self, painter: QPainter) -> None:
-        top = CARD_TOP_BAR_H
-        # Icon
-        icon_size = 22
-        px = self._entry.pixmap(icon_size)
-        icon_x = CARD_PADDING_H
-        icon_y = top + ((_HEAD_H - icon_size) // 2)
-        painter.drawPixmap(icon_x, icon_y, px)
+    def _paint_name(self, painter: QPainter) -> None:
+        room = QRectF(_TEXT_X, CARD_NAME_Y, _text_width(self._size.width()), CARD_NAME_H)
+        self._paint_text(painter, room, self.element.name, _name_font(), TEXT_PRIMARY)
 
-        text_x = icon_x + icon_size + 9
-        text_w = CARD_WIDTH - text_x - CARD_PADDING_H
-
-        # Element name — 2 lines if long
-        painter.setFont(theme.font(16, bold=True))
-        painter.setPen(QColor(TEXT_PRIMARY))
-        name_y = top + 14
-        painter.drawText(
-            QRectF(text_x, name_y, text_w, 22),
-            Qt.TextFlag.TextSingleLine,
-            self.element.name,
-        )
-
-        # Element ID — 6 chars, very faint (acts as a debug handle only)
-        painter.setFont(theme.font(11))
-        painter.setPen(QColor(TEXT_FAINT))   # near-invisible, not distracting
-        short_id = self.element.id[:6]
-        painter.drawText(
-            QRectF(text_x, name_y + 18, text_w, 15),
-            Qt.TextFlag.TextSingleLine,
-            short_id,
-        )
-
-    def _paint_divider(self, painter: QPainter) -> None:
-        y = CARD_TOP_BAR_H + _HEAD_H
-        painter.setPen(QPen(QColor(BORDER_SUBTLE), 1))
-        painter.drawLine(QPointF(0, y), QPointF(CARD_WIDTH, y))
-
-    def _paint_body(self, painter: QPainter, card_rect: QRectF) -> None:
-        body_top = CARD_TOP_BAR_H + _HEAD_H + _DIVIDER_H
-
-        # Port labels — small, truncated, readable
-        lbl_font = theme.font(12)
-        painter.setFont(lbl_font)
-        painter.setPen(QColor(TEXT_SECONDARY))
-
-        for i, (name, port) in enumerate(self.element.input_ports.items()):
-            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 8
-            painter.drawText(
-                QRectF(CARD_PADDING_H, y, CARD_WIDTH / 2 - CARD_PADDING_H, 16),
-                Qt.TextFlag.TextSingleLine,
-                name,
-            )
-
-        width = CARD_WIDTH // 2 - CARD_PADDING_H
-        for i, name in enumerate(self.element.output_ports):
-            y = body_top + PORT_ROW_HEIGHT * i + PORT_ROW_HEIGHT / 2 - 8
-            painter.drawText(
-                QRectF(CARD_WIDTH / 2, y, width, 16),
-                Qt.AlignmentFlag.AlignRight | Qt.TextFlag.TextSingleLine,
-                # An outlet can have any name, and its beginning has to be in sight
-                QFontMetrics(lbl_font).elidedText(name, Qt.TextElideMode.ElideRight, width),
-            )
-
-        # Type-specific content preview
-        class_name = self.element.__class__.__name__
-        if class_name == "Constant":
-            self._paint_constant_body(painter, body_top)
-        elif class_name in ("WaterStore", "Reservoir"):
-            self._paint_waterstore_body(painter, body_top, card_rect)
-        elif class_name == "Expression":
-            self._paint_line(painter, body_top, self.element.formula)
-        elif class_name == "TimeSeries":
-            self._paint_timeseries_body(painter, body_top)
-        elif isinstance(self.element, FieldElement):
-            self._paint_line(painter, body_top, self.element.summary())
-
-    def _paint_constant_body(self, painter: QPainter, body_top: float) -> None:
-        painter.setFont(theme.font(17))
-        painter.setPen(QColor(TEXT_PRIMARY))
-        raw = self.element.value if hasattr(self.element, "value") else 0.0
-        val_str = _fmt_value(raw)
-        y = body_top + PORT_ROW_HEIGHT + 2
-        painter.drawText(
-            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 23),
-            Qt.TextFlag.TextSingleLine,
-            val_str,
-        )
-        painter.setFont(theme.font(12))
-        painter.setPen(QColor(TEXT_SECONDARY))
-        units = getattr(self.element, "units", "")
-        painter.drawText(
-            QRectF(CARD_PADDING_H, y + 17, CARD_WIDTH - CARD_PADDING_H * 2, 16),
-            Qt.TextFlag.TextSingleLine,
-            units,
-        )
-
-    def _paint_waterstore_body(
-        self, painter: QPainter, body_top: float, card_rect: QRectF
-    ) -> None:
-        n_rows   = max(len(self.element.input_ports), len(self.element.output_ports))
-        bar_top  = body_top + PORT_ROW_HEIGHT * n_rows + 6
-        bar_h    = 8
-        bar_w    = CARD_WIDTH - CARD_PADDING_H * 2
-        bar_x    = CARD_PADDING_H
-
-        # Track
-        track = QRectF(bar_x, bar_top, bar_w, bar_h)
-        painter.setBrush(QBrush(QColor(SURFACE_ACTIVE)))
-        painter.setPen(QPen(QColor(BORDER_SUBTLE), 1))
-        painter.drawRoundedRect(track, 4, 4)
-
-        # Fill
-        store = self.element
-        if isinstance(store, Reservoir):
-            lo, hi, val = store.min_volume, store.max_volume, store.initial_volume
-        else:
-            lo, hi, val = store.lower_bound, store.upper_bound, store.initial_storage
-        if hi and hi > lo:
-            pct  = max(0.0, min(1.0, (val - lo) / (hi - lo)))
-            fill = QRectF(bar_x, bar_top, bar_w * pct, bar_h)
-            grad = QRadialGradient(fill.center(), fill.width())
-            grad.setColorAt(0, QColor(STORAGE_FILL_TOP))
-            grad.setColorAt(1, QColor(CAT_STOCK))
-            painter.setBrush(QBrush(grad))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(fill, 4, 4)
-
-    def _paint_line(self, painter: QPainter, body_top: float, text: str) -> None:
-        """One line below the ports: a formula, or what an element is set to."""
-        f = theme.font(13)
-        painter.setFont(f)
-        painter.setPen(self._colour)
-        n_rows = max(len(self.element.input_ports), len(self.element.output_ports))
-        y = body_top + PORT_ROW_HEIGHT * n_rows + 2
-        width = CARD_WIDTH - CARD_PADDING_H * 2
-        painter.drawText(
-            QRectF(CARD_PADDING_H, y, width, 18),
-            Qt.TextFlag.TextSingleLine,
-            QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, width),
-        )
-
-    def _paint_timeseries_body(self, painter: QPainter, body_top: float) -> None:
-        units = getattr(self.element, "units", "")
-        n_pts = len(getattr(self.element, "data", []))
-        painter.setFont(theme.font(13))
-        painter.setPen(QColor(TEXT_SECONDARY))
-        y = body_top + PORT_ROW_HEIGHT + 3
-        painter.drawText(
-            QRectF(CARD_PADDING_H, y, CARD_WIDTH - CARD_PADDING_H * 2, 18),
-            Qt.TextFlag.TextSingleLine,
-            units or "—",
-        )
-        painter.setFont(theme.font(12))
-        painter.drawText(
-            QRectF(CARD_PADDING_H, y + 14, CARD_WIDTH - CARD_PADDING_H * 2, 16),
-            Qt.TextFlag.TextSingleLine,
-            f"{n_pts} rows",
-        )
-
-    def _paint_status_indicators(self, painter: QPainter) -> None:
-        r = self._card_rect()
-        # Green dot when results available
+    def _paint_second_line(self, painter: QPainter) -> None:
+        """With a small bar before it for a store, and a green dot at its end for a chart with results."""
+        room = QRectF(_TEXT_X, CARD_LINE_Y, _text_width(self._size.width()), CARD_LINE_H)
+        full = _fullness(self.element)
+        if full is not None:
+            bar = QRectF(room.left(), room.center().y() - CARD_BAR_H / 2, CARD_BAR_W, CARD_BAR_H)
+            self._paint_bar(painter, bar, full)
+            room.setLeft(bar.right() + CARD_LINE_GAP)
         if self._has_results:
-            painter.setBrush(QBrush(QColor(OK_GREEN)))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(QPointF(r.right() - 12, r.top() + 12), 5, 5)
+            painter.setBrush(QColor(OK_GREEN))
+            painter.drawEllipse(QPointF(room.right() - CARD_RESULTS_R, room.center().y()),
+                                CARD_RESULTS_R, CARD_RESULTS_R)
+            room.setRight(room.right() - 2 * CARD_RESULTS_R - CARD_LINE_GAP)
+        self._paint_text(painter, room, second_line(self.element, self._series),
+                         theme.font(CARD_LINE_SIZE), TEXT_SECONDARY)
+
+    @staticmethod
+    def _paint_bar(painter: QPainter, bar: QRectF, full: float) -> None:
+        track, filled = QPainterPath(), QPainterPath()
+        track.addRoundedRect(bar, CARD_BAR_H / 2, CARD_BAR_H / 2)
+        filled.addRect(QRectF(bar.left(), bar.top(), bar.width() * full, bar.height()))
+        painter.fillPath(track, QColor(SURFACE_ACTIVE))
+        painter.fillPath(track.intersected(filled), QColor(CAT_STOCK))
+
+    @staticmethod
+    def _paint_text(painter: QPainter, room: QRectF, text: str, font: QFont, colour: str) -> None:
+        """On one line, and with "…" at the end if it has no room."""
+        painter.setFont(font)
+        painter.setPen(QColor(colour))
+        painter.drawText(
+            room, Qt.TextFlag.TextSingleLine | Qt.AlignmentFlag.AlignVCenter,
+            QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(room.width())))
 
     # ── State setters ─────────────────────────────────────────────────────────
 
     def set_element(self, element: ElementBase) -> None:
         """
         Show this element, at its stored position. It can be the same one after a
-        change, or a new object with the same id after an undo. Dots are rebuilt
-        only if the names, kinds or units of the ports changed. Links are left to
-        HydroScene.sync, which redraws them all.
+        change, or a new object with the same id after an undo. A dot stays as long as
+        the element needs it. Links are left to HydroScene.sync, which redraws them all.
         """
         self.element = element
-        if self._ports_to_draw() != self._drawn_ports:
-            self.refresh_ports()
-        else:
-            for item, port in zip(self._port_items.values(), self._ports(), strict=True):
-                item.port = port
 
         # Without this flag the move is not reported, or it would be stored as an edit
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, False)
@@ -413,11 +323,13 @@ class ElementItem(QGraphicsItem):
 
     def refresh(self) -> None:
         """
-        Redraw after element data changes. The height is kept between calls: Qt must
+        Redraw after element data changes. The size is kept between calls: Qt must
         be told before it changes, or a deleted card can crash the app.
         """
         self.prepareGeometryChange()
-        self._height = card_size(self.element).height()
+        self._size = card_size(self.element)
+        self._place_dots()
+        self.setToolTip(_tooltip(self.element))
         self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────
@@ -437,7 +349,7 @@ class ElementItem(QGraphicsItem):
                     float(self.pos().x()),
                     float(self.pos().y()),
                 )
-            # Update any connection arrows (Phase 8)
+            # The links follow the card
             if scene and hasattr(scene, "_update_connections_for"):
                 scene._update_connections_for(self.element.id)
         return super().itemChange(change, value)

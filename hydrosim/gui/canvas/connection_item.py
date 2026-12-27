@@ -1,5 +1,5 @@
 """
-ConnectionItem — bezier curve arrow connecting an output port to an input port.
+ConnectionItem — bezier curve arrow from the right dot of one card to the left dot of another.
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _arrowhead(end: QPointF, ctrl2: QPointF) -> QPolygonF:
 
 class ConnectionItem(QGraphicsPathItem):
     """
-    Visual representation of one Connection between two ports.
+    Visual representation of one Connection between two elements.
     Renders as a cubic bezier with a filled arrowhead at the destination.
     """
 
@@ -94,7 +94,8 @@ class ConnectionItem(QGraphicsPathItem):
         self.setZValue(-1)   # render behind element cards
 
         self.setToolTip(
-            f"{from_port_item.port.name}  →  {to_port_item.port.name}"
+            f"{from_port_item.parentItem().element.name}.{connection.from_port_name} → "
+            f"{to_port_item.parentItem().element.name}.{connection.to_port_name}"
         )
         self._update_style(selected=False)
         self.update_path()

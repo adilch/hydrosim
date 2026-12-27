@@ -178,7 +178,7 @@ def test_the_bar_on_the_card_of_a_store(window, make):
     assert picture(0, None, 50) == empty        # how full it is cannot be said
 
 
-def test_canvas_shows_the_summary(window):
+def test_canvas_shows_the_summary(real_font, window):
     editing.add(window._graph, Lag("L", days=2))
     window._after_edit()
     before = picture_of_card(window, "L")
@@ -188,18 +188,20 @@ def test_canvas_shows_the_summary(window):
     assert picture_of_card(window, "L") == before
 
 
-def test_canvas_shows_the_beginning_of_a_long_outlet(real_font, window):
+def test_canvas_tells_the_names_of_outlets_in_the_tooltip(real_font, window):
+    """In full. The card itself only tells how many there are."""
     weir = Splitter("Weir", outlets=[["Town", 0.1]])
     editing.add(window._graph, weir)
-
-    def picture(name):
+    window._after_edit()
+    before = picture_of_card(window, "Weir")
+    for name in ("Farm_and_orchard_supply_of_the_whole_valley_north", "Farm_and_orchard_supply_of_the_whole_valley_south"):
         editing.set_parameters(window._graph, weir.id, {"outlets": [[name, 0.1]]})
         window._after_edit()
-        return picture_of_card(window, "Weir")
-
-    common = "Farm_and_orchard_supply_of_the_whole_valley"
-    assert picture(f"{common}_north") == picture(f"{common}_south")     # the end has no room
-    assert picture(f"West_{common}") != picture(f"East_{common}")
+        assert name in item(window, "Weir").toolTip()
+        assert picture_of_card(window, "Weir") == before
+    editing.set_parameters(window._graph, weir.id, {"outlets": [["Town", 0.1], ["Farm", 0.1]]})
+    window._after_edit()
+    assert picture_of_card(window, "Weir") != before
 
 
 @pytest.mark.parametrize("advice, shown", [("", ""), ("Use half of it", " Use half of it.")])
@@ -463,7 +465,7 @@ def test_links_to_a_sum_in_the_window(window, qtbot):
         editing.add(graph, feed)
     window._after_edit()
     for n in range(3):
-        window._on_connection_requested(element(window, f"C{n}").id, "value", total.id, f"in_{n + 1}")
+        window._link(element(window, f"C{n}").id, "value", total.id, f"in_{n + 1}")
         assert_in_step(window)
     assert list(total.input_ports) == ["in_1", "in_2", "in_3", "in_4"]
     item(window, "C0").setSelected(True)

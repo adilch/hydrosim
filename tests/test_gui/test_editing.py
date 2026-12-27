@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
 )
 
 from hydrosim.model import editing
+from hydrosim.model.base import PortType
 from hydrosim.model.elements import (
     Constant, Expression, Lag, Reservoir, Splitter, TimeHistoryResult, TimeSeries, WaterStore,
 )
@@ -301,7 +302,7 @@ def test_a_dialog_ends_any_drag(window, qtbot, moves, dragged):
     if dragged == "PET":
         start = place(window, item(window, "PET"))
     else:
-        start = place(window, next(iter(item(window, "PET")._port_items.values())), 0, 0)
+        start = place(window, item(window, "PET").dot(PortType.OUTPUT), 0, 0)
     qtbot.mousePress(viewport, LEFT, pos=start)
     qtbot.mouseMove(viewport, start + QPoint(20, 20))
 
@@ -373,8 +374,11 @@ def test_a_link_that_is_refused(window, qtbot, boxes):
     editing.set_formula(window._graph, element(window, "A").id, "Rain * Missing")
     window._scene.sync(window._graph)
     before = state(window)
-    boxes.replies = [QMessageBox.StandardButton.Ok]
     draw_link(window, qtbot, "B", "value", "A", "Missing")
+    text = window._pointer_message.text()
+    assert window._pointer_message.isVisible() and "'B'" in text and "'A'" in text and boxes.shown == []
+    boxes.replies = [QMessageBox.StandardButton.Ok]
+    window._link(element(window, "B").id, "value", element(window, "A").id, "Missing")
     (title, text), = boxes.shown
     assert title == "Cannot Connect" and "'B'" in text and "'A'" in text
     assert state(window) == before and not window._modified
@@ -542,7 +546,7 @@ def test_a_bad_name_disables_ok(window, name, problem):
     (BLUE_MOUNTAINS, "BlueReservoir", "_vol_units", "GL"),
     (BLUE_MOUNTAINS, "BlueReservoir", "_flow_units", "cfs"),
 ])
-def test_dots_show_new_units(window, example, name, field, units):
+def test_a_card_tells_new_units(window, example, name, field, units):
     """As they do when the file is opened again."""
     open_example(window, example)
 
@@ -551,7 +555,7 @@ def test_dots_show_new_units(window, example, name, field, units):
         (widget.setText if field == "_units_field" else widget.setCurrentText)(units)
 
     edit(window, name, change)
-    assert any(units in dot.toolTip() for dot in item(window, name)._port_items.values())
+    assert f"({units}" in item(window, name).toolTip()
     assert_in_step(window)
 
 
@@ -911,6 +915,9 @@ def test_signals_about_elements_that_are_gone(window, boxes):
     window._scene.moves_finished.emit({rain: (1.0, 2.0)})
     window._scene.delete_requested.emit([rain], ["no such link"])
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    window._scene.connection_requested.emit(rain, "value", chart, "series_1")
+    window._scene.link_dropped.emit(rain, chart, QPoint())
+    window._scene.link_dropped.emit(chart, rain, QPoint())
+    assert boxes.shown == [] and not window._pointer_message.isVisible()
+    window._link(rain, "value", chart, "series_1")
     assert [title for title, _ in boxes.shown] == ["Cannot Connect"]
     assert_in_step(window)

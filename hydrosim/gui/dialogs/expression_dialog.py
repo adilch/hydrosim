@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QSyntaxHighlighter, QTextDocument
+from PyQt6.QtGui import QSyntaxHighlighter, QTextCursor, QTextDocument
 from PyQt6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
@@ -51,13 +51,18 @@ class _FormulaHighlighter(QSyntaxHighlighter):
 # ── Expression Dialog ─────────────────────────────────────────────────────────
 
 class ExpressionDialog(BaseElementDialog):
-    def __init__(self, element: Expression, graph, parent=None):
+    """`insert` is a name to begin with at the end of the formula, as if the user had just chosen it."""
+
+    def __init__(self, element: Expression, graph, parent=None, insert: str = ""):
         self._name_field  = None
         self._name_err    = None
         self._formula_edit = None
         self._words = FormulaWords(graph, element)
         super().__init__(element, graph, parent, min_width=580)
         self.resize(580, 520)
+        if insert:
+            self._formula_edit.moveCursor(QTextCursor.MoveOperation.End)
+            self._insert_ref(f" {insert}" if self._formula() else insert)
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()
