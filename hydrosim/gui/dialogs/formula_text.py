@@ -102,6 +102,13 @@ class FormulaLine(QLineEdit):
         self.setText(text)
         self._on_text(text)
 
+    def set_words(self, words: FormulaWords) -> None:
+        """Take the names and colours of the model as it is now."""
+        if words.references != self._words.references:
+            self._offer.model().setStringList(words.references)
+        self._words = words
+        self._on_text(self.text())
+
     def eventFilter(self, popup: QObject, event: QEvent) -> bool:
         """The keys while the list is open, which gets them all."""
         if event.type() != QEvent.Type.KeyPress or event.key() not in (

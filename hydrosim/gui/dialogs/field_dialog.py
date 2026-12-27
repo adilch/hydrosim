@@ -1,16 +1,19 @@
 """
-The dialog of the elements that list their values as fields. The form draws whatever
-fields there are; the dialog puts it in a window, below the name and the description.
+The form of the values of an element, which draws whatever fields there are, and a dialog
+that puts it in a window, below the name and the description. The details panel has the
+same form.
 """
 from __future__ import annotations
 
 import copy
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 
-from PyQt6.QtCore import QEvent, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
@@ -22,12 +25,13 @@ from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula
 from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
+    ERR_DARK, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
     TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
-from hydrosim.model.fields import Field
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, count_text
 from hydrosim.model.graph import ModelGraph
 
 Store = Callable[[object], None]    # takes the new value of a field
@@ -37,28 +41,40 @@ Store = Callable[[object], None]    # takes the new value of a field
 
 class FieldForm(QWidget):
     """
-    The fields of an element, one below the other, for any width from 300 pixels. It
-    does not change the element: values() has the present values, problem() says what
-    is wrong with them, and `changed` is sent whenever the user changed one.
+    The fields of an element of any kind, one below the other, for any width from 236 pixels.
+    It does not change the element: values() has the present values, problem() says what is
+    wrong with them, `changed` is sent whenever the user changed one, and `committed` when the
+    user has finished one.
 
     A value stays exactly as it is until the user changes it, also one that its box
     shows rounded or cannot show at all, as a damaged file can hold.
 
     With the model that the element is in, formulas get the names of the other elements
     offered while they are typed, and are checked for unknown ones and for loops.
+
+    In the details panel each value is set in the model by itself. There show_element() shows
+    what the model has then, which fields apply follows the element and not what is typed, and
+    a table is a line with its number of rows.
     """
 
-    changed = pyqtSignal()
+    changed   = pyqtSignal()
+    committed = pyqtSignal(str)     # the key of a value: after Enter, on leaving a box to type in, else at once
 
-    def __init__(self, element: FieldElement, graph: ModelGraph | None = None,
-                 parent: QWidget | None = None):
+    def __init__(self, element: FieldElement | PlainElement, graph: ModelGraph | None = None,
+                 parent: QWidget | None = None, in_panel: bool = False):
         super().__init__(parent)
-        self._element = element
-        self._graph   = graph
-        self._words   = FormulaWords(graph, element)
-        self._values  = element.parameters()
+        self._element    = element
+        self._graph      = graph
+        self._in_panel   = in_panel
+        self._words      = FormulaWords(graph, element)
+        self._given      = element.parameters()     # what the element has
+        self._values     = dict(self._given)
+        self._is_showing = False                    # a change of a box is not one by the user then
         self._editors: dict[str, QWidget] = {}
-        self._rows:    dict[str, QWidget] = {}    # each with its label and help
+        self._rows:    dict[str, LabelledBox] = {}
+        self._show:    dict[str, Callable[[object], None]] = {}     # puts a value into its box
+        self._typed_in: dict[QWidget, str] = {}     # the boxes to type in, each with its key
+        self._texts:   dict[str, list[str]] = {}    # what stood in them for the given values
 
         layout = _column(self, FORM_FIELD_GAP)
         for field in element.FIELDS:
@@ -66,13 +82,62 @@ class FieldForm(QWidget):
             # The label of a check box is beside it
             label = "" if field.kind == "yes_no" else field.label
             self._editors[field.key] = editor
-            self._rows[field.key]    = _labelled(label, editor, field.help)
+            self._rows[field.key]    = LabelledBox(label, editor, field.help, bold=not in_panel)
+            self._texts[field.key]   = _typed_texts(editor)
             layout.addWidget(self._rows[field.key])
         self._show_present_fields()
 
     def values(self) -> dict:
         """The value of every field, also of those that do not apply and are hidden."""
         return dict(self._values)
+
+    def value(self, key: str) -> object:
+        """The present value of one field."""
+        return self._values[key]
+
+    def is_new(self, key: str) -> bool:
+        """
+        Whether the user has made another value of the one that the element has. A text that is
+        again what it was at first stands for the old value, of which it may show only a part.
+        """
+        field = next(field for field in self._element.FIELDS if field.key == key)
+        given, value = self._given[key], self._values[key]
+        if _is_same(given, value):
+            return False
+        turned = field.optional and (given is None) != (value is None)
+        return turned or field.kind in ("choice", "yes_no") or _typed_texts(self._editors[key]) != self._texts[key]
+
+    def show_element(self, element: FieldElement | PlainElement, graph: ModelGraph, drop_typed: bool = False) -> None:
+        """
+        Show the values that the element has now, in the same boxes. What is typed or refused
+        stays where the element has the same value as before, unless it is to be dropped.
+        """
+        self._element, self._graph = element, graph
+        before, self._given = self._given, element.parameters()
+        self._words = FormulaWords(graph, element)
+        for field in element.FIELDS:
+            editor = self._editors[field.key]
+            if isinstance(editor, FormulaLine):
+                editor.set_words(self._words)
+            # (A table is shown again in no time, and compared in a long one)
+            if drop_typed or field.kind == "table" or repr(self._given[field.key]) != repr(before[field.key]):
+                self.put_back(field.key)
+        self._show_present_fields()
+
+    def put_back(self, key: str) -> None:
+        """Show the value that the element has, in place of what is typed or refused."""
+        self._is_showing = True
+        try:
+            self._show[key](self._given[key])
+        finally:
+            self._is_showing = False
+        self._values[key] = self._given[key]
+        self._texts[key]  = _typed_texts(self._editors[key])
+        self._rows[key].show_reason("")
+
+    def show_reason(self, key: str, reason: str) -> None:
+        """Why a value cannot be set, below its box."""
+        self._rows[key].show_reason(reason)
 
     def problem(self) -> str:
         """The first reason why the element cannot be used with these values, or ""."""
@@ -98,10 +163,10 @@ class FieldForm(QWidget):
         """
         For each row of the table of outlets the number of the row of the element that it
         was, or None for one that the user added, as editing.set_parameters() takes them.
-        None for an element without outlets.
+        None for an element without outlets, and in the panel, where the table is not changed.
         """
         outlets = self._editors.get(self._element.OUTLETS)
-        return outlets.old_rows() if outlets else None
+        return outlets.old_rows() if isinstance(outlets, _TableEditor) else None
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -124,53 +189,98 @@ class FieldForm(QWidget):
 
     def _show_present_fields(self) -> None:
         """Those that apply, and tables with the headings that they have now."""
-        element = self._changed_element()
+        element = self._element if self._in_panel else self._changed_element()
         for field in element.present_fields():
             self._rows[field.key].setVisible(element.applies(field))
-            if field.kind == "table":
+            if field.kind == "table" and not self._in_panel:
                 self._editors[field.key].show_headings(field.columns)
+
+    def _store(self, field: Field, value: object, is_finished: bool = False) -> None:
+        """The user has changed a value, and finished it unless it is typed."""
+        if self._is_showing:
+            return
+        self._values[field.key] = field.stored(value)
+        if not self._in_panel:
+            self._show_present_fields()
+        self.changed.emit()
+        if is_finished:
+            self.committed.emit(field.key)
 
     def _make_editor(self, field: Field) -> QWidget:
         value = self._values[field.key]
-
-        def store(new_value: object) -> None:
-            self._values[field.key] = field.stored(new_value)
-            self._show_present_fields()
-            self.changed.emit()
-
+        store = partial(self._store, field)
         if field.kind == "table":
-            return _TableEditor(field, value, store, self._words)
+            if not self._in_panel:
+                return _TableEditor(field, value, store, self._words)
+            editor = _RowCount(value)
+            self._show[field.key] = editor.show_value
+            return editor
         if field.kind == "yes_no":
             box = QCheckBox(field.label)
             box.setChecked(value is True)
-            box.toggled.connect(store)
+            box.toggled.connect(partial(store, is_finished=True))
+            self._show[field.key] = lambda shown: box.setChecked(shown is True)
             return box
         if field.kind == "choice":
-            box = _choice_box(field)
-            # The first one is there to begin with once the user wants one
-            box.setCurrentIndex(0 if value is None and field.optional
-                                else box.findText(_as_text(field, value)))
-            stored = {label: option for option, label in field.options}
-            read = lambda: stored.get(box.currentText(), "")
-            box.currentIndexChanged.connect(lambda: store(read()))
+            box = _FieldChoiceBox(field, value)
+            box.currentIndexChanged.connect(lambda: store(box.choice(), is_finished=True))
+            read = box.choice
         elif field.kind in ("number", "integer"):
             box = _FieldNumberBox(field, value)
+            box.valueChanged.connect(lambda: store(box.number()))
             read = box.number
-            box.valueChanged.connect(lambda: store(read()))
         else:
-            return _text_line(field, value, store, self._words)
+            box = _text_line(field, value, store, self._words)
+            self._show[field.key] = partial(_show_text, box)
+            if isinstance(box, _UnitsLine):
+                box.chosen.connect(lambda: self.committed.emit(field.key))
+        if field.kind != "choice":
+            self._typed_in[box] = field.key
+        box.installEventFilter(self)
+        if isinstance(box, QLineEdit):
+            return box
+        self._show[field.key] = box.show_value
         box.setProperty("compact", True)
         box.setMinimumWidth(80)      # not that of the longest number or choice
         box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        box.installEventFilter(self)
-        return _with_no_limit(box, value, read, store) if field.optional else box
+        if not field.optional:
+            return box
+        both = _WithNoValue(field, box, value, read, partial(store, is_finished=True))
+        self._show[field.key] = both.show_value
+        return both
 
     def eventFilter(self, box: QWidget, event: QEvent) -> bool:
-        """The wheel scrolls the form, and changes a box only once it was clicked."""
+        """
+        The wheel scrolls the form, and changes a box only once it was clicked. Enter and
+        leaving a box finish what is typed in it.
+        """
         if event.type() == QEvent.Type.Wheel and not box.hasFocus():
             event.ignore()
             return True
+        if box in self._typed_in and ends_typing(event):
+            self.committed.emit(self._typed_in[box])
         return super().eventFilter(box, event)
+
+
+def ends_typing(event: QEvent) -> bool:
+    """Whether the user presses Enter in a box, or leaves it for another part of the window."""
+    if event.type() == QEvent.Type.KeyPress:
+        return event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+    # Another program or the menu of the box itself gives the keyboard back
+    return event.type() == QEvent.Type.FocusOut and event.reason() not in (
+        Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason)
+
+
+def _typed_texts(editor: QWidget) -> list[str]:
+    """What stands in the boxes to type in."""
+    lines = [editor] if isinstance(editor, QLineEdit) else editor.findChildren(QLineEdit)
+    return [line.text() for line in lines]
+
+
+def _is_same(first: object, second: object) -> bool:
+    """Compared as text, or True would pass for 1. But 2.0 is the number 2."""
+    are_numbers = all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (first, second))
+    return repr(first) == repr(second) or are_numbers and first == second
 
 
 # ── The dialog ────────────────────────────────────────────────────────────────
@@ -202,8 +312,8 @@ class FieldDialog(BaseElementDialog):
         self._form = FieldForm(self.element, self.graph)
         self._form.changed.connect(self._run_validation)
         self._form.changed.connect(self._follow_fields)
-        layout.addWidget(_labelled("Name", self._name_field))
-        layout.addWidget(_labelled("Description", self._desc_field))
+        layout.addWidget(LabelledBox("Name", self._name_field))
+        layout.addWidget(LabelledBox("Description", self._desc_field))
         layout.addWidget(self._form)
         layout.addStretch()
         return body
@@ -316,14 +426,19 @@ class _FieldNumberBox(NumberBox):
     _is_empty = False       # also if there is only a "-" so far
 
     def __init__(self, field: Field, value: object):
-        whole = field.kind == "integer"
-        start = field.low or 0
-        if value is None and field.optional:
-            value = start            # to begin with once the user wants a limit
-        any_number = replace(field, low=None, high=None, optional=False)
-        is_number  = not any_number.problem(value)
-        super().__init__(value if is_number else start, 0 if whole else 10,
-                         -sys.float_info.max, sys.float_info.max)
+        self._start = field.low or 0        # what is there to begin with once the user wants a number
+        self._field = field
+        super().__init__(self._start, 0 if field.kind == "integer" else 10, -sys.float_info.max, sys.float_info.max)
+        self.show_value(value)
+
+    def show_value(self, value: object) -> None:
+        """Show another number of the element, which number() gives back exactly."""
+        if value is None and self._field.optional:
+            value = self._start
+        is_number = not replace(self._field, low=None, high=None, optional=False).problem(value)
+        number    = value if is_number else self._start
+        self.setValue(number)
+        self._old_number = number
         if not is_number:
             self._is_empty = True
             self.clear()
@@ -356,30 +471,83 @@ class _FieldNumberBox(NumberBox):
         return text.rstrip("0").rstrip(point) if point in text else text
 
 
-def _with_no_limit(box: QWidget, value: object, read: Callable[[], object], store: Store) -> QWidget:
+class _FieldChoiceBox(QComboBox):
+    """
+    A choice of a field. A value that is not among the options, as a file can bring it, is one
+    more at the end, until another one is chosen.
+    """
+
+    def __init__(self, field: Field, value: object):
+        super().__init__()
+        self._field  = field
+        self._stored = [option for option, _ in field.options]
+        self.addItems([label for _, label in field.options])
+        self.show_value(value)
+
+    def show_value(self, value: object) -> None:
+        count = len(self._field.options)
+        # The first one is there to begin with once the user wants one
+        shown = self._stored[0] if value is None and self._field.optional else value
+        index = next((n for n, option in enumerate(self._stored[:count]) if _is_same(option, shown)), -1)
+        text  = _as_text(self._field, shown)
+        if index < 0 and text:
+            index = count
+        if index == count < self.count():
+            self.setItemText(count, text)
+            self._stored[count] = shown
+        elif index == count:
+            self._stored.append(shown)
+            self.addItem(text)
+        self.setCurrentIndex(index)
+        if index != count and self.count() > count:
+            self.removeItem(count)
+            del self._stored[count]
+
+    def choice(self) -> object:
+        """The value that is chosen, or "" for none."""
+        return self._stored[self.currentIndex()] if self.currentIndex() >= 0 else ""
+
+
+class _WithNoValue(QWidget):
     """A box with a check box for having no value there. read() gives the value of the box."""
-    no_limit = QCheckBox("No limit")
-    no_limit.setChecked(value is None)
-    box.setObjectName("box")
-    box.setEnabled(value is not None)
 
-    def on_toggled(checked: bool) -> None:
-        box.setEnabled(not checked)
-        store(None if checked else read())
+    def __init__(self, field: Field, box: QWidget, value: object, read: Callable[[], object], store: Store):
+        super().__init__()
+        self._box = box
+        box.setObjectName("box")
+        self._none = QCheckBox(field.empty)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(box, stretch=1)
+        layout.addWidget(self._none)
+        self.show_value(value)
+        self._none.toggled.connect(box.setDisabled)
+        self._none.toggled.connect(lambda is_none: store(None if is_none else read()))
 
-    no_limit.toggled.connect(on_toggled)
-    both = QWidget()
-    layout = QHBoxLayout(both)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(8)
-    layout.addWidget(box, stretch=1)
-    layout.addWidget(no_limit)
-    return both
+    def show_value(self, value: object) -> None:
+        self._none.setChecked(value is None)
+        self._box.setEnabled(value is not None)
+        self._box.show_value(value)
 
 
-def _line(text: str, on_change: Callable[[str], None], words: FormulaWords | None = None) -> QLineEdit:
-    """A line for a text, or for a formula with these words."""
-    line = FormulaLine(words, text) if words else QLineEdit(text)
+class _RowCount(QLabel):
+    """A table in one line: "365 rows"."""
+
+    def __init__(self, table: object):
+        super().__init__()
+        self.setFont(theme.font(13))
+        self.show_value(table)
+
+    def show_value(self, table: object) -> None:
+        count = len(table) if isinstance(table, list) else 0
+        self.setText(f"{count_text(count)} row{'' if count == 1 else 's'}")
+
+
+def _line(text: str, on_change: Callable[[str], None], line: QLineEdit | None = None) -> QLineEdit:
+    """A line for a text, or another kind of line with this text."""
+    line = line or QLineEdit()
+    line.setText(text)
     line.setCursorPosition(0)
     line.setProperty("compact", True)
     line.textChanged.connect(on_change)
@@ -387,16 +555,55 @@ def _line(text: str, on_change: Callable[[str], None], words: FormulaWords | Non
 
 
 def _text_line(field: Field, value: object, store: Store, words: FormulaWords) -> QLineEdit:
-    is_units = field.key == "units"
-    line = _line(value if isinstance(value, str) else "",
-                 lambda text: store(text.strip() or ("-" if is_units else "")),
-                 words if field.kind == "formula" else None)
-    if is_units:
-        line.setPlaceholderText("-")
-        completer = QCompleter(COMMON_UNITS, line)
+    text = value if isinstance(value, str) else ""
+    if field.kind == "formula":
+        return _line(text, store, FormulaLine(words))
+    if field.key == "units" or field.key.endswith("_units"):
+        return _line(text, lambda typed: store(typed.strip() or "-"), _UnitsLine())
+    return _line(text, lambda typed: store(typed.strip()))
+
+
+def _show_text(line: QLineEdit, value: object) -> None:
+    """Show another text of the element. The cursor stays where it is, as far as that is possible."""
+    at = line.cursorPosition() if line.hasFocus() else 0
+    line.setText(value if isinstance(value, str) else "")
+    line.setCursorPosition(at)
+
+
+class _UnitsLine(QLineEdit):
+    """
+    A line for units, which offers the common ones while they are typed. Down and Up choose one,
+    and Enter, Tab or a click put it in: then it is `chosen`. As long as nothing is chosen, Enter
+    and Tab do the same as without the list.
+    """
+
+    chosen = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.setPlaceholderText("-")
+        completer = QCompleter(COMMON_UNITS, self)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        line.setCompleter(completer)
-    return line
+        completer.activated[str].connect(self._put_in)
+        completer.popup().installEventFilter(self)
+        self.setCompleter(completer)
+
+    def eventFilter(self, popup: QObject, event: QEvent) -> bool:
+        """The keys while the list is open, which gets them all."""
+        if event.type() != QEvent.Type.KeyPress or event.key() not in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            return super().eventFilter(popup, event)
+        choice = popup.currentIndex()
+        popup.hide()
+        if choice.isValid():
+            self._put_in(choice.data())
+        else:
+            QCoreApplication.sendEvent(self, event)
+        return True
+
+    def _put_in(self, units: str) -> None:
+        self.setText(units)
+        self.chosen.emit()
 
 
 def _choice_box(field: Field, parent: QWidget | None = None) -> QComboBox:
@@ -705,16 +912,36 @@ def _column(widget: QWidget, spacing: int) -> QVBoxLayout:
     return layout
 
 
-def _labelled(label: str, editor: QWidget, help_text: str = "") -> QWidget:
-    """An editor with its label above and its help below."""
-    row = QWidget()
-    layout = _column(row, FORM_LABEL_GAP)
-    if label:
-        layout.addWidget(_grey_text(label, bold=True))
-    layout.addWidget(editor)
-    if help_text:
-        layout.addWidget(_grey_text(help_text))
-    return row
+class LabelledBox(QWidget):
+    """A box with its label above, its help below, and between them why its value cannot be set."""
+
+    def __init__(self, label: str, box: QWidget, help_text: str = "", bold: bool = True):
+        super().__init__()
+        self._box = box
+        self._reason = QLabel()
+        self._reason.setFont(theme.font(12))
+        self._reason.setStyleSheet(f"color: {ERR_DARK};")
+        self._reason.setTextFormat(Qt.TextFormat.PlainText)
+        self._reason.setWordWrap(True)
+        self._reason.hide()
+        layout = _column(self, FORM_LABEL_GAP)
+        if label:
+            layout.addWidget(_grey_text(label, bold=bold))
+        layout.addWidget(box)
+        layout.addWidget(self._reason)
+        if help_text:
+            layout.addWidget(_grey_text(help_text))
+
+    def show_reason(self, reason: str) -> None:
+        """In red, as is the edge of the box then. "" takes both away."""
+        # A label breaks a line only between words, and a name can be longer than a line
+        self._reason.setText(re.sub(r"(\S{16})(?=\S)", "\\1\u200b", reason))
+        self._reason.setVisible(bool(reason))
+        box = self._box.findChild(QWidget, "box") or self._box
+        if bool(box.property("wrong")) != bool(reason):
+            box.setProperty("wrong", bool(reason))      # for the style sheet
+            box.style().unpolish(box)
+            box.style().polish(box)
 
 
 def _grey_text(text: str, bold: bool = False) -> QLabel:

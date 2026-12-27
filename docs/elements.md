@@ -247,7 +247,7 @@ In GoldSim: Time Series.
 
 **Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. A warning in the list of problems says if the data end too early for the run. With *Linear*, the rows have to reach the start of the last step. With *Step*, the last row holds as long as the longest distance between the last five rows: daily data are complete with the row of the last day, and monthly data with the row of the last month.
 
-**What to know.** With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
+**What to know.** *Interpolation* says what holds between two rows. With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table of *Data* is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
 
 **A CSV file.** *Import CSV…* takes the rows from a file, in place of those in the table. The file has the columns of the table in the same order, here the time and the value:
 
@@ -269,7 +269,7 @@ Time (days),Value
 |---|---|
 | Interpolation | Step |
 
-| Time (days) | Value |
+| Time [days] | Value |
 |---|---|
 | 0 | 4 |
 | 2 | 10 |
@@ -289,7 +289,7 @@ Time (days),Value
 |---|---|
 | Interpolation | Linear |
 
-| Time (days) | Value |
+| Time [days] | Value |
 |---|---|
 | 0 | 4 |
 | 2 | 10 |
@@ -556,7 +556,7 @@ In GoldSim: Reservoir.
 | out | `overflow` | Units per day | what does not fit in |
 | out | `deficit` | Units per day | what was asked for and not there |
 
-**Rule.** New storage = old storage + (`inflow` − `outflow`) × length of the step. The run begins with the *Initial Storage*. What is above the *Upper Bound* becomes `overflow`. With *Unbounded* there is no upper limit. What is missing down to the *Lower Bound* becomes `deficit`.
+**Rule.** New storage = old storage + (`inflow` − `outflow`) × length of the step. The run begins with the *Initial storage*. What is above the *Upper bound* becomes `overflow`. With *No limit* there is no upper limit. What is missing down to the *Lower bound* becomes `deficit`.
 
 **What to know.** The store cannot tell anybody downstream that it ran dry. If the same demand also feeds a town, the town still gets all of it, and water has come from nowhere. Take the `deficit` off, or use a [Pool](#pool), whose outputs are what was really delivered.
 
@@ -564,9 +564,9 @@ In GoldSim: Reservoir.
 
 | Setting | Value |
 |---|---|
-| Initial Storage | 100 |
-| Lower Bound | 20 |
-| Upper Bound | 120 |
+| Initial storage | 100 |
+| Lower bound | 20 |
+| Upper bound | 120 |
 | Units | ML |
 
 | Day | `inflow` | `outflow` | `storage` | `overflow` | `deficit` |
@@ -591,7 +591,7 @@ In GoldSim: Reservoir, with Lookup Tables for the level and the area.
 | out | `level` | m | the water level. It is there if the table has two rows or more |
 | out | `area` | m2 | the surface area. It is there if two rows or more have an area |
 
-**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial*, *Minimum* and *Maximum*. With *Unbounded* there is no maximum. The level is read from the table of elevations and volumes, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table. *Import CSV* takes it from a file, as at [Time Series](#time-series): the elevation, the volume and, if you have it, the area.
+**Rule.** The volume goes as in a [Water Store](#water-store), with *Initial volume*, *Minimum volume* and *Maximum volume*. With *No limit* there is no maximum. The level is read from the table *Bathymetry*, which has elevations in m, volumes, and areas in m2, on a straight line between two rows. The area is then read at that level. Outside the table the end values hold. *Preview Curves* draws the table. *Import CSV* takes it from a file, as at [Time Series](#time-series): the elevation, the volume and, if you have it, the area.
 
 **What to know.** *Volume units* and *Flow units* are chosen from lists, but they are labels as well. HydroSim adds flow × days to the volume, whatever you choose. Only pairs such as m3 with m3/day or ML with ML/day are right. With m3/s, ML/s or cfs the volume is wrong.
 
@@ -601,13 +601,13 @@ The area comes in m2. For evaporation in mm/day and a dam in ML, the loss is are
 
 | Setting | Value |
 |---|---|
-| Initial | 100 |
-| Minimum | 10 |
-| Maximum | 200 |
+| Initial volume | 100 |
+| Minimum volume | 10 |
+| Maximum volume | 200 |
 | Volume units | ML |
 | Flow units | ML/day |
 
-| Elevation (m) | Volume | Area (m²) |
+| Elevation | Volume | Area |
 |---|---|---|
 | 90 | 0 | 0 |
 | 100 | 100 | 20000 |
@@ -1029,7 +1029,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 | in | `<Element>` | any | one input for each name in the formula, such as `Rain` or `Dam.overflow` |
 | out | `value` | Units | what the formula gives |
 
-**Rule.** The *Formula* is worked out once in each step. *Output Units* is the label of the result.
+**Rule.** The *Formula* is worked out once in each step. *Output units* is the label of the result.
 
 **What to know.**
 
@@ -1043,7 +1043,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 | Setting | Value |
 |---|---|
 | Formula | `max(0, Rain - 10) * 0.6 * Catchment` |
-| Output Units | ML/day |
+| Output units | ML/day |
 
 | Day | `Rain` | `Catchment` | `value` |
 |---|---|---|---|
@@ -1171,9 +1171,9 @@ In GoldSim: Time History result. What Distribution and Final Value results show 
 
 The settings change how the chart looks, and not what is calculated:
 
-- *Chart Title* is also the name of the tab. If it is empty, the name of the element stands there.
-- *Y-axis Label* and *Y-axis Units* are written beside the left axis. No number is converted.
-- *Y-axis Range* has a *Minimum* and a *Maximum* for the left axis. With *Auto* the chart finds its own. *Reset* in the results window shows all values, also those outside this range.
+- *Chart title* is also the name of the tab. If it is empty, the name of the element stands there.
+- *Y-axis label* and *Y-axis units* are written beside the left axis. No number is converted.
+- *Y-axis minimum* and *Y-axis maximum* are the ends of the left axis. With *Automatic* the chart finds its own. *Reset* in the results window shows all values, also those outside this range.
 - *Show grid lines* draws a grid behind the lines.
 
 The boxes beside *X Axis* choose a part of the run: press *Apply*. The statistics are then of this part only. **File > Export Current Tab CSV…** in the results window saves the values of the chart in front as a CSV file. **Results > Export chart** does the same from the main window, and **Results > Export all** saves every chart, each in a file of its own.
@@ -1409,7 +1409,7 @@ The median of the shortage is 0: in most years nobody runs short. The upper end 
 |---|---|
 | Name | Losses |
 | Formula | `-min(2.7, max(0, Dam / dt))` |
-| Output Units | ML/day |
+| Output units | ML/day |
 
 2. *Take the borehole away.* Open the example again, so that the losses are gone, and change the formula of `Borehole` to `Pump * 0`.
 

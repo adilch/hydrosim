@@ -947,7 +947,7 @@ def test_an_optional_number_that_is_empty(qtbot, limit):
     assert form.values()["limit"] == 3 and form.problem() == ""
 
 
-@pytest.mark.parametrize("value, first", [(None, "Left"), ("right", "Right"), ("up", "")])
+@pytest.mark.parametrize("value, first", [(None, "Left"), ("right", "Right"), ("up", "up")])
 def test_an_optional_choice(qtbot, value, first):
     class Optional(Sample):
         FIELDS = (*Sample.FIELDS, Field("side", "Side", "choice", optional=True, options=(
@@ -962,7 +962,7 @@ def test_an_optional_choice(qtbot, value, first):
     assert form.values()["side"] is None and not box.isEnabled() and form.problem() == ""
     no_limit.click()
     assert box.isEnabled() and box.currentText() == first
-    assert form.problem() == ("" if first else "Side must be one of: Left, Right")
+    assert form.problem() == ("Side must be one of: Left, Right" if value == "up" else "")
     box.setCurrentText("Right")
     assert form.values()["side"] == "right" and form.problem() == ""
 

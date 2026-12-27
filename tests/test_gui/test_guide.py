@@ -22,6 +22,7 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.statistics import summarise
 from hydrosim.gui.canvas.element_item import _fullness, second_line
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
+from hydrosim.gui.dialogs.field_dialog import FieldForm
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.examples import EXAMPLES
 from hydrosim.gui.styles import theme
@@ -42,22 +43,18 @@ ROOT   = Path(__file__).resolve().parents[2]
 GUIDE  = ROOT / "docs" / "elements.md"
 README = ROOT / "README.md"
 
-# The labels in the dialogs of the first elements, which have no list of fields, and what each
-# sets. None: no example of the guide has it
+# The labels that the first elements have in the details panel. (Their dialogs, which go soon, have
+# some of their own.)
 LABELS = {
-    "Constant":   {"Value": "value", "Units": "units"},
-    "TimeSeries": {"Units": "units", "Data Type": None, "Interpolation": "interpolation"},
-    "WaterStore": {"Initial Storage": "initial_storage", "Lower Bound": "lower_bound",
-                   "Upper Bound": "upper_bound", "Unbounded": None, "Units": "units"},
-    "Reservoir":  {"Initial": "initial_volume", "Minimum": "min_volume", "Maximum": "max_volume",
-                   "Unbounded": None, "Volume units": "volume_units", "Flow units": "flow_units"},
-    "Expression": {"Formula": "formula", "Output Units": "output_units"},
-    "TimeHistoryResult": dict.fromkeys((
-        "Chart Title", "Y-axis Label", "Y-axis Units", "Show grid lines", "Y-axis Range", "Minimum",
-        "Maximum", "Auto")),
+    "Constant":   ["Value", "Units"],
+    "TimeSeries": ["Units", "Interpolation", "Data"],
+    "WaterStore": ["Units", "Initial storage", "Lower bound", "Upper bound", "No limit"],
+    "Reservoir":  ["Volume units", "Flow units", "Initial volume", "Minimum volume", "Maximum volume", "No limit",
+                   "Bathymetry"],
+    "Expression": ["Formula", "Output units"],
+    "TimeHistoryResult": ["Chart title", "Y-axis label", "Y-axis units", "Show grid lines", "Y-axis minimum",
+                          "Y-axis maximum", "Automatic"],
 }
-TABLES = {("Time (days)", "Value"): "data", ("Elevation (m)", "Volume", "Area (m²)"): "bathymetry",
-          ("Statistic", "Value"): "statistics"}     # which is no value of a chart, but what it shows
 
 # Two reservoirs in series: where the water of a step goes, and what is in each after a step.
 # See test_two_reservoirs_in_series_with_a_pencil
@@ -342,14 +339,12 @@ def examples(type_name):
 
 def table_setting(type_name, header):
     """The setting that a table with this header holds, or None if it is one of steps."""
-    if issubclass(ELEMENT_TYPES[type_name], FieldElement):
-        for field in ELEMENT_TYPES[type_name].FIELDS:
-            labels = {tuple(column.label for column in shown.columns)
-                      for shown in shown_as(type_name, field.key)}
-            if field.kind == "table" and tuple(header) in labels:
-                return field.label
-        return None
-    return TABLES.get(tuple(header))
+    for field in ELEMENT_TYPES[type_name].FIELDS:
+        labels = {tuple(column.label for column in shown.columns) for shown in shown_as(type_name, field.key)}
+        if field.kind == "table" and tuple(header) in labels:
+            return field.label
+    # That of a chart is no value of it, but what it shows
+    return "statistics" if header == ["Statistic", "Value"] else None
 
 
 def shown_as(type_name, key):
@@ -367,23 +362,12 @@ def build(type_name, values):
     cls = ELEMENT_TYPES[type_name]
     if type_name == "TimeHistoryResult":
         return cls(type_name)
-    if not issubclass(cls, FieldElement):
-        keys = LABELS[type_name] | {key: key for key in TABLES.values()}
-        return cls(type_name, **{keys[label]: older_value(value) for label, value in values.items()})
     fields = {field.label: field for field in cls.FIELDS}
-    return cls(type_name, **{fields[label].key: field_value(fields[label], value)
-                             for label, value in values.items()})
-
-
-def older_value(value):
-    if isinstance(value, list):
-        return [[None if cell is None else number(cell) for cell in row] for row in value]
-    if value in (choice.value.title() for choice in InterpolationType):
-        return InterpolationType(value.lower())
-    try:
-        return number(value)
-    except ValueError:
-        return plain(value)
+    stored = {fields[label].key: field_value(fields[label], value) for label, value in values.items()}
+    for key, enum in getattr(cls, "ENUMS", {}).items():
+        if key in stored:
+            stored[key] = enum(stored[key])
+    return cls(type_name, **stored)
 
 
 def field_value(field, value):
@@ -440,22 +424,20 @@ def test_inputs_outputs_and_settings_are_named(type_name):
         ports["in", f"{prefix}{most}"] = ports["in", f"{prefix}1"]
     assert set(listed) == set(ports), f"{label}: inputs and outputs in the guide, and those that there are"
 
-    if issubclass(cls, FieldElement):
-        words = [field.label for field in cls.FIELDS]
-        words += [option for field in cls.FIELDS for _, option in field.options]
-        words += [column.label for field in cls.FIELDS for shown in shown_as(type_name, field.key)
-                  for column in shown.columns]
-    else:
-        words = LABELS[type_name]
+    words = [field.label for field in cls.FIELDS]
+    words += [option for field in cls.FIELDS if not field.key.endswith("_units") for _, option in field.options]
+    words += [column.label for field in cls.FIELDS for shown in shown_as(type_name, field.key)
+              for column in shown.columns]
+    words += LABELS.get(type_name, [])      # with the words for no value
     missing = [word for word in dict.fromkeys(words) if not is_named(word, text)]
     assert not missing, f"{label}: the guide does not name the settings {missing}"
 
 
 @pytest.mark.parametrize("type_name", LABELS)
-def test_the_labels_of_the_first_elements_are_in_their_dialogs(qtbot, type_name):
-    dialog = entry(type_name).dialog(ELEMENT_TYPES[type_name]("Shown"), ModelGraph())
-    qtbot.addWidget(dialog)
-    shown = {shown.text().split("  ")[0] for kind in (QLabel, QCheckBox) for shown in dialog.findChildren(kind)}
+def test_the_labels_of_the_first_elements_are_in_the_panel(qtbot, type_name):
+    form = FieldForm(ELEMENT_TYPES[type_name]("Shown"), ModelGraph(), in_panel=True)
+    qtbot.addWidget(form)
+    shown = {shown.text() for kind in (QLabel, QCheckBox) for shown in form.findChildren(kind)}
     assert set(LABELS[type_name]) <= shown
 
 
@@ -763,8 +745,8 @@ def supply(change=lambda graph: None, seed=1):
 def add_losses(graph):
     """As the guide says: an Expression with this formula, linked to the Sum of all inflows."""
     settings = {label: plain(value) for label, value in table(WALK, "Setting", "Value")}
-    assert list(settings) == ["Name", "Formula", "Output Units"], f"'{WALK}', the settings of the losses"
-    losses   = Expression(settings["Name"], settings["Formula"], settings["Output Units"])
+    assert list(settings) == ["Name", "Formula", "Output units"], f"'{WALK}', the settings of the losses"
+    losses   = Expression(settings["Name"], settings["Formula"], settings["Output units"])
     editing.add(graph, losses)
     editing.link(graph, losses.id, "value", graph.get_element_by_name("Inflow").id, "in_4")
 

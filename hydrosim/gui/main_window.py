@@ -460,6 +460,7 @@ class MainWindow(QMainWindow):
         self._act_zoom_reset.triggered.connect(self._canvas.zoom_reset)
         self._act_zoom_fit.triggered.connect(lambda: self._canvas.zoom_to_fit())
         self._act_details.triggered.connect(self._on_details_toggled)
+        self._details.edited.connect(self._on_element_edited)
         self._details.description_edited.connect(self._on_description_edited)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
@@ -1254,26 +1255,33 @@ class MainWindow(QMainWindow):
         old_name = element.name
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
-            self._after_edit()
-            parts = []
-            if dlg.removed_links:
+            self._on_element_edited(dlg.removed_links, old_name)
+
+    def _on_element_edited(self, removed_links: list[str], old_name: str) -> None:
+        """
+        A dialog or the panel has changed an element. Tell of what went with that: links, and formulas
+        that still have the old name after a rename.
+        """
+        self._after_edit()
+        parts = []
+        if removed_links:
+            parts.append("\n".join((
+                "These links used inputs or outputs that no longer exist:",
+                *removed_links,
+                "Undo brings them back.",
+            )))
+        # (Small and capital letters are the same in a formula)
+        if old_name and self._graph.get_element_by_name(old_name) is None:
+            left_alone = editing.formulas_left_alone(self._graph, old_name)
+            if left_alone:
                 parts.append("\n".join((
-                    "These links used inputs or outputs that no longer exist:",
-                    *dlg.removed_links,
-                    "Undo brings them back.",
+                    f"The formulas of these elements still say \"{old_name}\":",
+                    *left_alone,
+                    f"They cannot be read, or would have more than {MOST_CHARACTERS} "
+                    "characters with the new name. Change them by hand.",
                 )))
-            if element.name.lower() != old_name.lower():
-                left_alone = editing.formulas_left_alone(self._graph, old_name)
-                if left_alone:
-                    parts.append("\n".join((
-                        f"The formulas of these elements still say \"{old_name}\":",
-                        *left_alone,
-                        f"They cannot be read, or would have more than {MOST_CHARACTERS} "
-                        "characters with the new name. Change them by hand.",
-                    )))
-            if parts:
-                self._warn("Links removed" if dlg.removed_links else "Formulas left alone",
-                           "\n\n".join(parts))
+        if parts:
+            self._warn("Links removed" if removed_links else "Formulas left alone", "\n\n".join(parts))
 
     def _on_element_double_clicked(self, element_id: str) -> None:
         """Canvas double-click → open result viewer or property dialog."""

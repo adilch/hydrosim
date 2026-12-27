@@ -174,6 +174,13 @@ QComboBox QAbstractItemView::item:hover {
     color: @TEXT_PRIMARY@;
 }
 
+/* ── A value that cannot be set ──────────────────────────────────────────── */
+QLineEdit[wrong="true"], QDoubleSpinBox[wrong="true"], QComboBox[wrong="true"],
+QLineEdit[wrong="true"]:focus, QDoubleSpinBox[wrong="true"]:focus, QComboBox[wrong="true"]:focus {
+    background: @ERR_TINT@;
+    border-color: @ERR_RED@;
+}
+
 /* ── Dark-mode shield — all list / tree / table views ────────────────────────
    Qt6 on Windows inherits the system palette for QAbstractItemView descendants.
    Setting every colour role explicitly here prevents dark mode from injecting

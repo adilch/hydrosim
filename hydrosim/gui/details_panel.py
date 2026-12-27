@@ -1,6 +1,7 @@
 """
 The panel at the right of the canvas. It shows the model as a whole, the one element that is
-selected, or how much is selected. It shows what it is told, and the window makes the changes.
+selected, or how much is selected. It sets the values of an element itself, and says so; other
+changes the window makes.
 """
 from __future__ import annotations
 
@@ -11,13 +12,16 @@ from math import ceil
 from PyQt6.QtCore import QEvent, QLocale, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QFontMetricsF, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
+from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox, ends_typing
 from hydrosim.gui.keyboard import LeavesKeyboard, is_undo_of_window
 from hydrosim.gui.styles import theme
+from hydrosim.model import editing
 from hydrosim.model.base import ElementBase, SimulationSettings
 from hydrosim.model.fields import number_text
 from hydrosim.model.graph import ModelGraph
@@ -62,7 +66,7 @@ class PanelButton(QToolButton):
 
 class DescriptionBox(QPlainTextEdit):
     """
-    The description of the model, in a box that is as high as its text needs, within limits. It is
+    The description of the model or of an element, in a box that is as high as its text needs, within limits. It is
     `described` when the user presses Enter or leaves the box, if the text is another one then.
     """
 
@@ -155,6 +159,115 @@ class DescriptionBox(QPlainTextEdit):
         return max(1, layout.lineCount())
 
 
+class ElementValues(QWidget):
+    """
+    The name, the description and the values of one element. Each is set in the model when the user
+    has finished it, and `edited` says so. One that is not allowed stays in its box, in red.
+    """
+
+    edited = pyqtSignal(list, str)      # as in DetailsPanel
+
+    def __init__(self, graph: ModelGraph, element: ElementBase):
+        super().__init__()
+        self._graph, self._element = graph, element
+        self.name_box = QLineEdit()
+        self.name_box.setProperty("compact", True)
+        self.name_box.setAccessibleName("Name")
+        self.name_box.installEventFilter(self)
+        self.name_row = LabelledBox("Name", self.name_box, bold=False)
+        self._show_name(element.name)
+        self.description_box = DescriptionBox()
+        self.description_box.show_text(element.description)
+        self.description_box.described.connect(self._set_description)
+        self.form = FieldForm(element, graph, in_panel=True)
+        self.form.committed.connect(self._set_value)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.FORM_FIELD_GAP)
+        for part in (self.name_row, LabelledBox("Description", self.description_box, bold=False), self.form):
+            layout.addWidget(part)
+        self.description_box.textChanged.connect(layout.activate)
+
+    def is_of(self, element: ElementBase) -> bool:
+        """Whether it has the boxes for this element. An undo makes another object of the same one."""
+        return (element.id, type(element)) == (self._element.id, type(self._element))
+
+    def show_element(self, graph: ModelGraph, element: ElementBase) -> None:
+        """
+        Show what the element has now. What is typed or refused stays, but not if the model was
+        put in place of another one, as by an undo.
+        """
+        is_other = graph is not self._graph
+        if is_other or element.name != self._shown_name:
+            self._show_name(element.name)
+        self._graph, self._element = graph, element
+        if is_other:
+            self.description_box.setPlainText(element.description)
+        self.description_box.show_text(element.description)
+        self.form.show_element(element, graph, drop_typed=is_other)
+
+    def is_in(self, graph: ModelGraph) -> bool:
+        return graph is self._graph
+
+    def let_go(self) -> None:
+        """Set nothing more, as the model has gone."""
+        self._graph = None
+
+    def in_tab_order(self) -> list[QWidget]:
+        """The boxes that the Tab key goes to."""
+        return [part for part in self.findChildren(QWidget)
+                if part.focusPolicy() & Qt.FocusPolicy.TabFocus and part.focusProxy() is None
+                and part.window() is self.window()]
+
+    def _is_there(self) -> bool:
+        """The element can be gone from the model while its boxes still are there."""
+        return self._graph is not None and self._element.id in self._graph.elements
+
+    def eventFilter(self, box: QWidget, event: QEvent) -> bool:
+        if ends_typing(event):
+            self._set_name()
+        return super().eventFilter(box, event)
+
+    def _show_name(self, name: str) -> None:
+        self._shown_name = name
+        self.name_box.setText(name)
+        self.name_box.setCursorPosition(0)      # the start of a long one
+        self.name_row.show_reason("")
+
+    def _set_name(self) -> None:
+        if not self._is_there():
+            return
+        old, new = self._element.name, self.name_box.text()
+        if new.strip() == old:
+            self._show_name(old)
+            return
+        problem = editing.name_problem(self._graph, new.strip(), self._element.id)
+        if problem:
+            self.name_row.show_reason(problem)
+        else:
+            self.edited.emit(editing.rename(self._graph, self._element.id, new.strip()), old)
+
+    def _set_description(self, description: str) -> None:
+        if self._is_there():
+            editing.describe(self._graph, self._element.id, description)
+            self.edited.emit([], "")
+
+    def _set_value(self, key: str) -> None:
+        if not self._is_there():
+            return
+        if not self.form.is_new(key):
+            self.form.put_back(key)
+            return
+        values = {key: self.form.value(key)}
+        try:
+            removed_links = editing.set_parameters(self._graph, self._element.id, values)
+        except editing.EditError:       # whose text begins with the name of the element
+            self.form.show_reason(key, editing.parameters_problem(self._graph, self._element.id, values))
+        else:
+            self.edited.emit(removed_links, "")
+
+
 class DetailsPanel(LeavesKeyboard):
     """
     What is selected, or the model if nothing is. Each has a page of its own, of which one is shown.
@@ -185,7 +298,7 @@ class DetailsPanel(LeavesKeyboard):
             in_pages.addWidget(page)
         in_pages.addStretch()
 
-        scroll = QScrollArea()
+        self._scroll = scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -229,6 +342,7 @@ class DetailsPanel(LeavesKeyboard):
         head.addWidget(self._tile)
         head.addLayout(texts, stretch=1)
         layout.addLayout(head)
+        self._values: ElementValues | None = None       # those of the element that is shown
         return page
 
     def _build_selection_page(self, copy: QAction, delete: QAction) -> QWidget:
@@ -283,19 +397,44 @@ class DetailsPanel(LeavesKeyboard):
         change of any of them. `name` is that of the model.
         """
         self._description.show_text(description)
+        element = graph.get_element(element_ids[0]) if len(element_ids) == 1 and not link_ids else None
+        old = self._show_values(graph, element)
         if not element_ids and not link_ids:
             page = self._model_page
             self._name.show_text(name)
             self._period.setText(period_text(settings))
             self._step.setText(time_text(settings.dt, settings.n_steps, ModelValidator(graph).number_of_runs(settings)))
-        elif len(element_ids) == 1 and not link_ids:
+        elif element:
             page = self._element_page
-            self._show_head(graph.get_element(element_ids[0]))
+            self._show_head(element)
         else:
             page = self._selection_page
             self._how_many.setText(selection_text(len(element_ids), len(link_ids)))
         # Last: a box that goes away sets what is typed in it, and this is called again meanwhile
         self._turn_to(page)
+        if old:
+            old.hide()
+            old.deleteLater()
+
+    def _show_values(self, graph: ModelGraph, element: ElementBase | None) -> ElementValues | None:
+        """Show the values of an element, or none. Returns the boxes of the last one, if they have to go."""
+        old = self._values
+        if old and element and old.is_of(element):
+            old.show_element(graph, element)
+            return None
+        if old and not old.is_in(graph):
+            old.let_go()
+        self._values = None
+        if element:
+            self._values = ElementValues(graph, element)
+            self._values.edited.connect(self.edited)
+            self._element_page.layout().addWidget(self._values)
+            before = self._settings
+            for box in self._values.in_tab_order():
+                self.setTabOrder(before, box)
+                before = box
+            self._scroll.verticalScrollBar().setValue(0)
+        return old
 
     def _show_head(self, element: ElementBase) -> None:
         entry = catalogue.entry(type(element).__name__)
