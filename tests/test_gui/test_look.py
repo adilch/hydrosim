@@ -224,6 +224,9 @@ def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
     run(window, qtbot)
     repaint(window)
     assert painted and min(painted) >= 11
+    for card in window._scene.element_items.values():       # what it is drawn with, whenever that was asked for
+        texts = card._texts
+        assert texts is not None and min(texts.name_font.pixelSize(), texts.line_font.pixelSize()) >= 11
 
     click_command(window, window._act_results)
     graph, new = ModelGraph(), LookupTable("A")

@@ -153,13 +153,34 @@ def an_undo_and_a_redo(window, qtbot):
     yield
 
 
+def an_undo_and_a_redo_of_a_name(window, qtbot):
+    """The links stay as they are, so only the new element object tells the card of the other name."""
+    editing.rename(window._graph, "lake", "Dam")
+    window._after_edit()
+    yield
+    window._act_undo.trigger()
+    yield
+    window._act_redo.trigger()
+    yield
+
+
+def an_undo_and_a_redo_of_a_value(window, qtbot):
+    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(12.5))
+    yield
+    window._act_undo.trigger()
+    yield
+    window._act_redo.trigger()
+    yield
+
+
 def a_zoom(window, qtbot):
     for zoom in (window._canvas.zoom_in, window._canvas.zoom_in, window._canvas.zoom_to_fit, window._canvas.zoom_out):
         zoom()
         yield
 
 
-CHANGES = [a_rename, a_value, a_formula, a_link, a_move, a_selection, a_mark, results, an_undo_and_a_redo, a_zoom]
+CHANGES = [a_rename, a_value, a_formula, a_link, a_move, a_selection, a_mark, results, an_undo_and_a_redo,
+           an_undo_and_a_redo_of_a_name, an_undo_and_a_redo_of_a_value, a_zoom]
 
 
 @pytest.mark.parametrize("change", CHANGES, ids=lambda change: change.__name__)

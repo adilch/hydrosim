@@ -514,22 +514,28 @@ def test_a_thousand_problems_open_quickly(real_font, window, qtbot):
     assert problems_shown(window) == "1,000 problems"
     window._canvas.viewport().repaint()     # else the canvas is drawn with the list, and counts
     problems = window._problems
-    fresh = ProblemList(window._canvas)
-    for shown in (fresh, fresh):
-        began = time.perf_counter()
-        shown.show_problems(problems, [])
+
+    def times():
+        """Of the first time that a list opens, of the second, and of a change while it is open."""
+        shown = ProblemList(window._canvas)
+        for _ in range(2):
+            began = time.perf_counter()
+            shown.show_problems(problems, [])
+            shown.open()
+            shown.repaint()
+            yield time.perf_counter() - began
+            assert len(shown._list.rows) == 1000 and shown._list.verticalScrollBar().maximum() > 10_000
+            shown.hide()
         shown.open()
+        began = time.perf_counter()
+        shown.show_problems(problems[1:], [])
         shown.repaint()
-        took = time.perf_counter() - began
-        assert len(shown._list.rows) == 1000 and shown._list.verticalScrollBar().maximum() > 10_000
-        assert took < 0.2
+        yield time.perf_counter() - began
         shown.hide()
 
-    shown.open()
-    began = time.perf_counter()
-    shown.show_problems(problems[1:], [])
-    shown.repaint()
-    assert time.perf_counter() - began < 0.2
+    # The best of several tries, as other work on the computer can hold up any one of them
+    best = [min(tries) for tries in zip(*(times() for _ in range(5)))]
+    assert len(best) == 3 and max(best) < 0.2, best
 
 
 # ── How it closes ─────────────────────────────────────────────────────────────
