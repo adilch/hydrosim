@@ -11,14 +11,14 @@ from collections.abc import Callable, Iterable
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
-    QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
+    QApplication, QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE,
+    BORDER_SUBTLE, GRID_SPACING,
     CARD_BAR_H, CARD_BAR_W, CARD_BORDER_W, CARD_CORNER_R, CARD_HEIGHT, CARD_ICON,
     CARD_LINE_GAP, CARD_LINE_H, CARD_LINE_SIZE, CARD_LINE_Y,
     CARD_NAME_H, CARD_NAME_SIZE, CARD_NAME_Y, CARD_PADDING_H, CARD_RESULTS_R, CARD_SELECTED_W,
@@ -154,6 +154,11 @@ def _kind(element: ElementBase) -> str:
     return catalogue.entry(type(element).__name__).label
 
 
+def on_grid(place: QPointF) -> QPointF:
+    """The place of the grid that is nearest to this one."""
+    return QPointF(round(place.x() / GRID_SPACING) * GRID_SPACING, round(place.y() / GRID_SPACING) * GRID_SPACING)
+
+
 def _units(units: str) -> str:
     """"" for an element without units, which the model writes as "-"."""
     return "" if units == "-" else units
@@ -202,6 +207,8 @@ class ElementItem(QGraphicsItem):
         self._size        = card_size(element)
         self._series      = 0
         self._has_results = False
+        self._dragged     = False       # since the mouse was pressed on this card
+        self._snaps       = False       # while the mouse moves this card, alone or with others
 
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
@@ -218,6 +225,15 @@ class ElementItem(QGraphicsItem):
 
     def _card_rect(self) -> QRectF:
         return QRectF(QPointF(), self._size)
+
+    def shape(self) -> QPainterPath:
+        """Where the card takes the mouse, and what a selection box has to touch: not the shadow around it."""
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)       # else there is a hole where a dot lies on the card
+        path.addRect(self._card_rect())
+        for dot in self._dots.values():
+            path.addPath(dot.mapToParent(dot.shape()))
+        return path
 
     def covers(self, scene_pos: QPointF) -> bool:
         """Whether this place is on the card itself, and not on the shadow around it."""
@@ -386,6 +402,30 @@ class ElementItem(QGraphicsItem):
 
     # ── Interaction ───────────────────────────────────────────────────────────
 
+    def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragged = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        """
+        Move this card, and the others that are selected, each along the grid or, with Alt, freely.
+        A hand that shakes during a click moves nothing: a card off the grid would jump to it.
+        """
+        free = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+        way  = event.screenPos() - event.buttonDownScreenPos(Qt.MouseButton.LeftButton)
+        self._dragged = self._dragged or free or way.manhattanLength() >= QApplication.startDragDistance()
+        if not self._dragged:
+            return
+        cards = [self, *(shown for shown in self.scene().selectedItems() if isinstance(shown, ElementItem))]
+        for card in cards:
+            card._snaps = not free
+        try:
+            super().mouseMoveEvent(event)
+        finally:
+            for card in cards:
+                card._snaps = False
+
     def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         scene = self.scene()
         if scene and hasattr(scene, "element_double_clicked"):
@@ -393,6 +433,8 @@ class ElementItem(QGraphicsItem):
         super().mouseDoubleClickEvent(event)
 
     def itemChange(self, change, value):
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and self._snaps:
+            return on_grid(value)
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             scene = self.scene()
             if scene and hasattr(scene, "element_moved"):

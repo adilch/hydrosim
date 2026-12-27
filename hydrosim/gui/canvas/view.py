@@ -1,12 +1,12 @@
 """
 HydroView — QGraphicsView wrapper for the HydroScene.
-Handles zoom (scroll wheel, buttons), pan (space+drag / middle-drag),
-and the elements that are dropped on it.
+Handles zoom (scroll wheel, buttons), pan (space+drag / middle-drag), the box that
+selects (drag on empty canvas), and the elements that are dropped on it.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSizeF, Qt, pyqtSignal
-from PyQt6.QtGui import QCursor, QTransform, QWheelEvent
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, pyqtSignal
+from PyQt6.QtGui import QCursor, QMouseEvent, QTransform, QWheelEvent
 from PyQt6.QtWidgets import (
     QFrame, QGraphicsView, QSizePolicy,
 )
@@ -25,11 +25,13 @@ class HydroView(QGraphicsView):
 
     Zoom  — scroll wheel (toward cursor) or ±buttons
     Pan   — Space+drag  OR  middle-mouse drag
+    Box   — a drag with the left button on empty canvas selects what it touches, and with Ctrl adds it
     Drop  — takes an element from its button and emits element_dropped(type_name, scene_pos)
     """
 
     zoom_changed     = pyqtSignal(int)          # emits zoom percentage 40..200
     element_dropped  = pyqtSignal(str, QPointF) # (element_type_name, scene_pos)
+    empty_double_clicked = pyqtSignal(QPointF)  # the place on the scene, where there is no card, dot or link
 
     def __init__(self, scene: HydroScene, parent=None):
         super().__init__(scene, parent)
@@ -40,7 +42,7 @@ class HydroView(QGraphicsView):
 
         self.setRenderHint(self.renderHints().__class__.Antialiasing, True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setDragMode(QGraphicsView.DragMode.NoDrag)
+        self.setRubberBandSelectionMode(Qt.ItemSelectionMode.IntersectsItemShape)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -80,7 +82,16 @@ class HydroView(QGraphicsView):
         self._zoom = 1.0
         self._apply_zoom()
 
-    def zoom_to_fit(self) -> None:
+    def show_model(self) -> None:
+        """How a model is shown when it is opened: all of it, at no more than 100 %."""
+        if self.scene().items():
+            self.zoom_to_fit(1.0)
+        else:
+            self.zoom_reset()
+            self._centre_on(self.scene().sceneRect().center())
+
+    def zoom_to_fit(self, most: float = ZOOM_MAX) -> None:
+        """Show all that is on the canvas, in the middle and as large as it can be, up to the zoom `most`."""
         items = [i for i in self.scene().items() if i.isVisible()]
         if not items:
             return
@@ -88,10 +99,10 @@ class HydroView(QGraphicsView):
         for item in items[1:]:
             br = br.united(item.sceneBoundingRect())
         br = br.adjusted(-40, -40, 40, 40)
-        self.fitInView(br, Qt.AspectRatioMode.KeepAspectRatio)
-        self._zoom = self.transform().m11()
-        self._zoom = max(ZOOM_MIN, min(ZOOM_MAX, self._zoom))
-        self.zoom_changed.emit(int(round(self._zoom * 100)))
+        room = self.viewport().size()
+        self._zoom = max(ZOOM_MIN, min(most, room.width() / br.width(), room.height() / br.height()))
+        self._apply_zoom()
+        self._centre_on(br.center())
 
     # ── Where an element is ───────────────────────────────────────────────────
 
@@ -124,10 +135,13 @@ class HydroView(QGraphicsView):
         aside = QPoint()
         if place.intersects(covered):
             aside.setX((covered.right() + seen.right()) // 2 - seen.center().x())
-        middle = part.center() - QPointF(aside) / self.transform().m11()
-        needed = QRectF(QPointF(), QSizeF(seen.size()) / self.transform().m11())
+        self._centre_on(part.center() - QPointF(aside) / self.transform().m11())
+
+    def _centre_on(self, middle: QPointF) -> None:
+        """Bring this place to the middle of the view, at the same zoom."""
+        needed = QRectF(QPointF(), QSizeF(self.viewport().size()) / self.transform().m11())
         needed.moveCenter(middle)
-        # Else the view would stop at the edge of the scene, before the card is there
+        # Else the view would stop at the edge of the scene, before the place is there
         self.setSceneRect(self.scene().sceneRect().united(needed))
         self.centerOn(middle)
 
@@ -177,7 +191,18 @@ class HydroView(QGraphicsView):
             self.setCursor(QCursor(Qt.CursorShape.ClosedHandCursor))
             event.accept()
             return
+        if event.buttons() == event.button():       # Qt would draw a box with any button
+            left = event.button() == Qt.MouseButton.LeftButton
+            self.setDragMode(QGraphicsView.DragMode.RubberBandDrag if left else QGraphicsView.DragMode.NoDrag)
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        place = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and not self._space_held and not self.items(place):
+            self.empty_double_clicked.emit(self.mapToScene(place))
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if self._panning:
@@ -203,6 +228,13 @@ class HydroView(QGraphicsView):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def let_go(self) -> None:
+        """End what the mouse is dragging, a card or a selection box, as if the button was released far away."""
+        super().mouseReleaseEvent(QMouseEvent(
+            QEvent.Type.MouseButtonRelease, QPointF(-1, -1), QPointF(-1, -1),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier))
 
     # ── Drop of an element ─────────────────────────────────────────────────────
 

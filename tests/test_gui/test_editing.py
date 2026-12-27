@@ -15,8 +15,8 @@ from hydrosim.model.elements import (
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, drop_on, edit, element, in_dialog, item,
-    listed, open_example, place, press, repaint, run_alone, state,
+    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, drop_on, edit, element, in_dialog, item, listed,
+    no_dialog, open_example, place, press, repaint, run_alone, state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -178,7 +178,7 @@ def test_drag_is_reported_once(window, qtbot, moves):
     old = soil.position
     during = []
     window._scene.element_moved.connect(lambda *_: during.append(soil.position))
-    drag(window, qtbot, card, 10, 25, 40)
+    drag(window, qtbot, card, 20, 45, 70)      # each to another place of the grid
 
     assert len(during) == 3 and set(during) == {old}   # no edit before the release
     assert moves == [{soil.id: soil.position}]
@@ -260,14 +260,15 @@ def test_delete_during_a_drag(window, qtbot, moves):
 
 
 def assert_only_this_one_moves(window, qtbot, moves, name):
-    """The next drag moves the card that it takes, as far as the mouse, and no other."""
+    """The next drag moves the card that it takes, as far as the mouse, to the grid, and no other."""
     before = {shown.name: shown.position for shown in window._graph.elements.values()}
     card, zoom = item(window, name), window._canvas.transform().m11()
     moves.clear()
     drag(window, qtbot, card, 10, 30)
     assert moves == [{card.element.id: card.element.position}]
     x, y = before.pop(name)
-    assert card.element.position == pytest.approx((x + 30 / zoom, y + 30 / zoom), abs=2)
+    assert card.element.position == pytest.approx((x + 30 / zoom, y + 30 / zoom), abs=10 + 2)
+    assert all(value % 20 == 0 for value in card.element.position)
     assert all(element(window, other).position == place for other, place in before.items())
     assert_in_step(window)
 
@@ -323,7 +324,8 @@ def test_a_dialog_ends_any_drag(window, qtbot, moves, dragged):
 
 def test_new_elements_get_free_names(window, qtbot):
     def add():
-        new = add_by_click(window, "Constant", lambda dialog: dialog._ok_btn.click())
+        new = add_by_click(window, "Constant")
+        edit(window, new.name, lambda dialog: None)
         assert_in_step(window)
         return new.id
 
@@ -343,8 +345,8 @@ def test_new_elements_get_free_names(window, qtbot):
     ("Expression", "Expression_1"), ("TimeHistoryResult", "Result_1"),
 ])
 def test_a_dropped_element(window, kind, name):
-    in_dialog(lambda: window._canvas.element_dropped.emit(kind, QPointF(120.0, -40.0)),
-              lambda dialog: dialog.reject())
+    with no_dialog():
+        window._canvas.element_dropped.emit(kind, QPointF(120.0, -40.0))
     assert element(window, name).position == (120.0, -40.0)
     assert window._modified
     assert_in_step(window)

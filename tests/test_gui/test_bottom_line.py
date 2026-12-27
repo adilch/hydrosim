@@ -329,6 +329,7 @@ def assert_in_sight(window, name):
 def test_a_click_shows_the_element(window, qtbot, zoom):
     window.resize(1500, 900)
     window._start_model(crowd_of_problems(100), YEAR, saved=True)
+    window._canvas.zoom_reset()
     window._canvas._zoom_by(zoom)
     item(window, "Chart").setSelected(True)
     click_problems(window)
@@ -348,6 +349,7 @@ def test_the_element_is_not_behind_the_list(window, name, zoom):
     """Also in the smallest window, at the edge of the canvas and in a large picture."""
     window.resize(1024, 700)
     window._start_model(crowd_of_problems(100), YEAR, saved=True)
+    window._canvas.zoom_reset()
     window._canvas._zoom_by(zoom)
     click_problems(window)
     click_row(window, named(name[1:]))
@@ -361,6 +363,7 @@ def test_a_large_card_is_seen_whole_beside_the_list(window):
     graph.get_element_by_name("Chart").description = ""
     window._start_model(graph, YEAR, saved=True)
     click_command(window, window._act_toggle_log)
+    window._canvas.zoom_reset()
     window._canvas._zoom_by(2.0)
     click_problems(window)
     click_row(window, "'Chart' has no description")
@@ -509,6 +512,7 @@ def test_a_check_that_finds_the_same_draws_nothing(window, qtbot):
 def test_a_thousand_problems_open_quickly(real_font, window, qtbot):
     window._start_model(crowd_of_problems(1000), YEAR, saved=True)
     assert problems_shown(window) == "1,000 problems"
+    window._canvas.viewport().repaint()     # else the canvas is drawn with the list, and counts
     problems = window._problems
     fresh = ProblemList(window._canvas)
     for shown in (fresh, fresh):

@@ -18,7 +18,7 @@ from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
     LEFT, add_by_click, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
-    listed, log_text, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint, run_alone,
+    listed, log_text, no_dialog, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint, run_alone,
     run_state, state, step_shown, text_field,
 )
 from tests.test_model.test_examples import EXAMPLES
@@ -190,7 +190,7 @@ def test_undo_during_a_drag_of_a_card_that_stays(window, qtbot):
 
     old_place, zoom = item(window, "RunoffRate").pos(), window._canvas.transform().m11()
     drag(window, qtbot, item(window, "RunoffRate"), 30)
-    assert item(window, "RunoffRate").x() == pytest.approx(old_place.x() + 30 / zoom, abs=2)
+    assert item(window, "RunoffRate").x() == pytest.approx(old_place.x() + 30 / zoom, abs=10 + 2)      # on the grid
     assert_in_step(window)
 
 
@@ -265,7 +265,7 @@ def test_a_cleared_curve_comes_back(window, qtbot, boxes):
     "Constant", "WaterStore", "Reservoir", "Expression", "TimeHistoryResult",
 ])
 def test_ok_without_a_change_is_no_step(window, qtbot, kind):
-    add_by_click(window, kind, lambda dialog: dialog._ok_btn.click())
+    edit(window, add_by_click(window, kind).name, lambda dialog: None)
     assert window._graph.element_count == 1
     undo(window, qtbot)
     assert window._graph.element_count == 0
@@ -328,11 +328,9 @@ def test_whole_numbers_of_a_series_look_the_same_after_an_undo(window, qtbot):
 
 def random_edits(window):
     """
-    For the next test. The dialog of a new element is left out. As in
-    delete_in_every_way, no variable may hold a card.
+    For the next test. As in delete_in_every_way, no variable may hold a card.
     """
     rng = random.Random(1)
-    window._open_property_dialog = lambda element: None
     kinds = ["Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression",
              "TimeHistoryResult"]
 
@@ -869,9 +867,8 @@ def test_chart_added_after_the_run(window, qtbot):
     open_example(window, HAWKESBURY)
     window._canvas.zoom_to_fit()
     run(window, qtbot)
-    in_dialog(
-        lambda: window._canvas.element_dropped.emit("TimeHistoryResult", QPointF(0, 900)),
-        lambda dialog: dialog.reject())
+    with no_dialog():
+        window._canvas.element_dropped.emit("TimeHistoryResult", QPointF(0, 900))
     window._canvas.zoom_to_fit()
     titles = []
     in_dialog(lambda: double_click(window, qtbot, "Result_1"),
@@ -942,11 +939,7 @@ def test_a_run_leaves_the_open_dialog_alone(window, qtbot, held_run):
 
 def test_build_link_run_undo(window, qtbot, boxes):
     def add(type_name, change):
-        def act(dialog):
-            change(dialog)
-            qtbot.mouseClick(dialog._ok_btn, LEFT)
-
-        add_by_click(window, type_name, act)
+        edit(window, add_by_click(window, type_name).name, change)
 
     def type_into(field, text):
         field.selectAll()

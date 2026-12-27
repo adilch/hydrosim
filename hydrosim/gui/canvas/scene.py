@@ -9,9 +9,9 @@ from collections.abc import Iterable
 from itertools import product
 from math import ceil, floor
 
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPolygonF
-from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView, QToolTip
+from PyQt6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
+from PyQt6.QtWidgets import QGraphicsScene, QToolTip
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import CARD_MARGIN, ElementItem
@@ -294,12 +294,8 @@ class HydroScene(QGraphicsScene):
             item.setPos(*item.element.position)
         # ungrabMouse() is not enough. Qt keeps the places where the cards were taken
         # until a release, and would use them again in the next drag, of any card.
-        release = QMouseEvent(
-            QEvent.Type.MouseButtonRelease, QPointF(-1, -1), QPointF(-1, -1),
-            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier)
         for view in self.views():
-            QGraphicsView.mouseReleaseEvent(view, release)
+            view.let_go()
 
     # ── Connection drag ───────────────────────────────────────────────────────
 

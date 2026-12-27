@@ -74,7 +74,7 @@ def test_each_description_is_one_short_sentence():
 
 
 def add_from_the_tab(window, entry):
-    """Click an element in the Build tab and cancel its dialog. Returns the element."""
+    """Click an element in the Build tab. Returns the element."""
     added = add_by_click(window, entry.type_name)
     assert type(added).__name__ == entry.type_name and window._graph.element_count == 1
     return added

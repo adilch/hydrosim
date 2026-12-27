@@ -161,6 +161,12 @@ CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the sour
 POINTER_MESSAGE_W   = 360   # at most, a longer text wraps
 POINTER_MESSAGE_GAP = 14    # below and beside the pointer
 
+# ── The box that adds an element ───────────────────────────────────────────────
+ADD_BOX_W    = 240
+ADD_BOX_H    = 340
+ADD_BOX_ICON = 18
+ADD_BOX_GAP  = 6    # around the field and the list, and between them
+
 # ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0

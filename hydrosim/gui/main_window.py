@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QRect, Qt, QTimer
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
@@ -20,8 +20,9 @@ from PyQt6.QtWidgets import (
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import catalogue, examples
+from hydrosim.gui.add_box import AddBox
 from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
-from hydrosim.gui.canvas.element_item import card_size
+from hydrosim.gui.canvas.element_item import card_size, on_grid
 from hydrosim.gui.commands import Command
 from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.pointer_message import PointerMessage
@@ -107,7 +108,7 @@ class MainWindow(QMainWindow):
 
     Layout (top to bottom):
       Ribbon      (88px: the tabs, and the buttons of the current one, which can be hidden)
-      Canvas      (flex), and over it the ProblemList, while the user wants to see it
+      Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox
       BottomLine  (28px)
       _SimLogDock (only when the user opens it, or switches debug mode on)
 
@@ -134,6 +135,8 @@ class MainWindow(QMainWindow):
         self._telling_fault = False
         self._closing       = False              # while the user is asked about unsaved changes before that
         self._told_of_prefs = False              # that they cannot be saved
+        self._to_be_fitted  = False              # the model, as soon as the window is shown
+        self._add_place     = QPointF()          # on the canvas, for what is chosen in the add box
 
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
@@ -184,6 +187,7 @@ class MainWindow(QMainWindow):
         self._log_dock.hide()
 
         self._pointer_message = PointerMessage(self)
+        self._add_box = AddBox(self)
 
     def _build_ribbon(self) -> Ribbon:
         """The tabs with the commands, in the order in which a model is made, run and looked at."""
@@ -239,6 +243,7 @@ class MainWindow(QMainWindow):
         self._scene.link_dropped.connect(self._on_link_dropped)
         self._scene.delete_requested.connect(self._on_delete_requested)
         self._canvas.element_dropped.connect(self._on_element_dropped)
+        self._canvas.empty_double_clicked.connect(self._on_empty_double_clicked)
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
         return self._canvas
 
@@ -382,11 +387,12 @@ class MainWindow(QMainWindow):
         self._act_zoom_in.triggered.connect(self._canvas.zoom_in)
         self._act_zoom_out.triggered.connect(self._canvas.zoom_out)
         self._act_zoom_reset.triggered.connect(self._canvas.zoom_reset)
-        self._act_zoom_fit.triggered.connect(self._canvas.zoom_to_fit)
+        self._act_zoom_fit.triggered.connect(lambda: self._canvas.zoom_to_fit())
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
-        for part in (self._ribbon, self._problem_list, self._bottom_line):
+        for part in (self._ribbon, self._problem_list, self._bottom_line, self._add_box):
             part.keyboard_left.connect(self._canvas.setFocus)
+        self._add_box.chosen.connect(lambda type_name: self._add_at(type_name, self._add_place))
 
         self._act_about.triggered.connect(self._on_about)
 
@@ -505,8 +511,8 @@ class MainWindow(QMainWindow):
         name:          str = "Untitled",
     ) -> None:
         """
-        Show another model, with a new history and without results. The one shown
-        before is given up, and its autosave with it.
+        Show another model, all of it, with a new history and without results. The one
+        shown before is given up, and its autosave with it.
 
         saved:         False if it was never saved in this form, so it stays marked as
                        unsaved until it is
@@ -517,6 +523,7 @@ class MainWindow(QMainWindow):
         """
         self._end_run()
         self._pointer_message.vanish()
+        self._add_box.close_box()
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
@@ -532,6 +539,9 @@ class MainWindow(QMainWindow):
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
         self._scene.sync(graph)
+        self._to_be_fitted = not self.isVisible()       # until then the canvas does not have its size
+        if not self._to_be_fitted:
+            self._canvas.show_model()
         self.set_simulation_running(False)
         self._on_clear_results()
         self._check()
@@ -1047,7 +1057,17 @@ class MainWindow(QMainWindow):
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
         """User dropped an element on the canvas: add it there."""
-        element = self._create_element_of_type(type_name, (scene_pos.x(), scene_pos.y()))
+        self._add_at(type_name, scene_pos)
+
+    def _on_empty_double_clicked(self, scene_pos: QPointF) -> None:
+        """User double-clicked where nothing is: ask there which element to add."""
+        self._add_place = scene_pos
+        self._add_box.open_at(self._canvas.viewport().mapTo(self, self._canvas.mapFromScene(scene_pos)))
+
+    def _add_at(self, type_name: str, scene_pos: QPointF) -> None:
+        """Add an element with its upper left corner at the place of the grid that is nearest."""
+        place   = on_grid(scene_pos)
+        element = self._create_element_of_type(type_name, (place.x(), place.y()))
         if element is not None:
             self._add_element(element)
 
@@ -1061,7 +1081,7 @@ class MainWindow(QMainWindow):
         self._add_element(element, show=True)
 
     def _add_element(self, element: "ElementBase", show: bool = False) -> None:  # type: ignore
-        """Add a new element, select it alone and open its dialog. `show` moves the view if it cannot be seen."""
+        """Add a new element and select it alone. `show` moves the view if it cannot be seen."""
         editing.add(self._graph, element)
         self._after_edit()
         card = self._scene.element_items[element.id]
@@ -1069,8 +1089,7 @@ class MainWindow(QMainWindow):
         card.setSelected(True)
         if show:
             self._canvas.bring_into_view(card, self._behind_the_list())
-        self._canvas.setFocus()     # so that Delete removes the element when the dialog is closed
-        self._open_property_dialog(element)
+        self._canvas.setFocus()     # so that Delete removes the element
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
@@ -1335,7 +1354,14 @@ class MainWindow(QMainWindow):
         # does not hear of the mouse until it is closed
         if event.type() == QEvent.Type.WindowBlocked:
             self._scene.end_drag()
+            self._canvas.let_go()       # of a selection box
         return super().event(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._to_be_fitted:
+            self._to_be_fitted = False
+            self._canvas.show_model()
 
     def closeEvent(self, event) -> None:
         self._closing = True

@@ -19,8 +19,8 @@ from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.elements import ELEMENT_TYPES, Constant, Pool, Switch
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, click_in_menu, element, element_button, in_dialog, item,
-    move_mouse_to, open_example, place, press, run_state, state, text_field,
+    LEFT, add_by_click, assert_in_step, click_in_menu, edit, element, element_button, item,
+    move_mouse_to, no_dialog, open_example, place, press, run_state, state, text_field,
 )
 from tests.test_gui.test_look import colour_of
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
@@ -163,15 +163,10 @@ def test_a_click_adds_the_element(wide, qtbot):
     wide._canvas.zoom_in()
     wide._canvas.centerOn(300, -200)
     middle, before = middle_of_view(wide), state(wide)
-    during = []
-
-    def act(dialog):
-        during.append((dialog.element, [card.element for card in wide._scene.selectedItems()]))
-        dialog.reject()
-
-    in_dialog(lambda: click(element_button(wide, "Constant")), act)
+    with no_dialog():
+        click(element_button(wide, "Constant"))
     (card,) = cards(wide)
-    assert during == [(card.element, [card.element])] and card.element.name == "Constant_1"
+    assert wide._scene.selectedItems() == [card] and card.element.name == "Constant_1"
     centre = outline(card).center()
     assert abs(centre.x() - middle.x()) <= 10 and abs(centre.y() - middle.y()) <= 10
     assert card.x() % 20 == card.y() % 20 == 0
@@ -185,11 +180,9 @@ def test_a_click_adds_the_element(wide, qtbot):
 
 
 def test_ok_in_the_dialog_is_a_step_of_its_own(usual, qtbot):
-    def change(dialog):
-        dialog._value_spin.setValue(7.0)
-        qtbot.mouseClick(dialog._ok_btn, LEFT)
-
-    assert add_by_click(usual, "Constant", change).value == 7.0
+    new = add_by_click(usual, "Constant")
+    edit(usual, new.name, lambda dialog: dialog._value_spin.setValue(7.0))
+    assert new.value == 7.0
     undo(usual, qtbot)
     assert element(usual, "Constant_1").value != 7.0
     undo(usual, qtbot)
@@ -277,7 +270,7 @@ def dialogs_opened_by(act):
 
 def test_a_double_click_adds_one_element(wide):
     """As it was needed in the list that the tab has replaced."""
-    assert dialogs_opened_by(lambda: click(element_button(wide, "Sum"), double=True)) == 1
+    assert dialogs_opened_by(lambda: click(element_button(wide, "Sum"), double=True)) == 0
     assert [card.element.name for card in cards(wide)] == ["Sum_1"]
     add_by_click(wide, "Sum")       # the next click counts again
     assert len(cards(wide)) == 2
@@ -286,7 +279,8 @@ def test_a_double_click_adds_one_element(wide):
 def test_the_space_bar_adds_the_element(wide, qtbot):
     element_button(wide, "Reservoir").setFocus()
     assert QApplication.focusWidget() is element_button(wide, "Reservoir")
-    in_dialog(lambda: qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space), lambda dialog: dialog.reject())
+    with no_dialog():
+        qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
     assert [card.element.name for card in wide._scene.selectedItems()] == ["Reservoir_1"]
     assert QApplication.focusWidget() is wide._canvas
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
@@ -344,7 +338,8 @@ def test_a_click_in_the_menu_of_a_folded_group(narrow):
     middle = middle_of_view(narrow)
     group.setFocus()        # as after a way with the Tab key
     assert group.hasFocus()
-    in_dialog(lambda: click_in_menu(group, switch), lambda dialog: dialog.reject())
+    with no_dialog():
+        click_in_menu(group, switch)
     (card,) = cards(narrow)
     assert card.element.name == "Switch_1" and card.isSelected()
     centre = outline(card).center()
@@ -400,6 +395,7 @@ def drag_away(button, by=QPoint(4, 40)):
 
 @pytest.mark.parametrize("on_a_card", [False, True])
 def test_a_drop_puts_the_element_where_the_mouse_lets_go(wide, qtbot, drags, on_a_card):
+    """At the nearest place of the grid."""
     if on_a_card:
         editing.add(wide._graph, Constant("Rain", position=(-300.0, -100.0)))
         wide._after_edit()
@@ -411,9 +407,11 @@ def test_a_drop_puts_the_element_where_the_mouse_lets_go(wide, qtbot, drags, on_
     assert wide._canvas.viewport().rect().contains(drags.goal)
     place = wide._canvas.mapToScene(drags.goal)
     text_field(wide)        # it has the keyboard until the drop
-    in_dialog(lambda: drag_away(element_button(wide, "Pool")), lambda dialog: dialog.reject())
+    with no_dialog():
+        drag_away(element_button(wide, "Pool"))
     new = item(wide, "Pool_1")
-    assert new.pos() == place and len(cards(wide)) == 1 + on_a_card
+    assert abs(new.x() - place.x()) <= 10 and abs(new.y() - place.y()) <= 10
+    assert new.x() % 20 == new.y() % 20 == 0 and len(cards(wide)) == 1 + on_a_card
     assert wide._scene.selectedItems() == [new]
     assert QApplication.focusWidget() is wide._canvas
     assert_in_step(wide)
@@ -450,7 +448,8 @@ def test_a_hand_that_shakes_makes_a_click(wide, drags):
         QTest.mouseMove(button, start + QPoint(2, 3))
         QTest.mouseRelease(button, LEFT, pos=start + QPoint(2, 3))
 
-    in_dialog(click_with_a_move, lambda dialog: dialog.reject())
+    with no_dialog():
+        click_with_a_move()
     assert len(cards(wide)) == 1 and drags.seen == []
 
 
@@ -563,7 +562,8 @@ def test_a_new_card_keeps_away_from_one_that_is_being_dragged(wide):
     button = element_button(wide, "Constant")
     button.setFocus()
     assert button.hasFocus()
-    in_dialog(lambda: QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space), lambda dialog: dialog.reject())
+    with no_dialog():
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
     QTest.mouseRelease(viewport, LEFT, pos=start + QPoint(400, 0))
     assert item(wide, "Rain").x() == middle.x() - 100 and len(cards(wide)) == 2
     assert not touching(map(outline, cards(wide)))

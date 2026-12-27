@@ -419,21 +419,21 @@ def _any_element_button(window: MainWindow, type_name: str) -> ElementButton:
                 if button.entry.type_name == type_name)
 
 
-def add_by_click(window: MainWindow, type_name: str,
-                 act: Callable[[QDialog], None] = lambda dialog: dialog.reject()) -> ElementBase:
+def add_by_click(window: MainWindow, type_name: str) -> ElementBase:
     """
     Click an element in the Build tab, as a user does: its button or, if that has no room, the
-    button of its group and then the element in the menu. Runs act on the dialog that opens.
-    Returns the new element.
+    button of its group and then the element in the menu. Returns the new element. Fails if a
+    dialog opens.
     """
     known, button = set(window._graph.elements), _any_element_button(window, type_name)
-    if button.isVisible():
-        in_dialog(lambda: QTest.mouseClick(button, LEFT), act)
-    else:
-        group = next(shown for shown in window._ribbon._rows["Build"].widgets
-                     if shown.isVisible() and shown.action.menu() is not None
-                     and button.action in shown.action.menu().actions())
-        in_dialog(lambda: click_in_menu(group, button.action), act)
+    with no_dialog():
+        if button.isVisible():
+            QTest.mouseClick(button, LEFT)
+        else:
+            group = next(shown for shown in window._ribbon._rows["Build"].widgets
+                         if shown.isVisible() and shown.action.menu() is not None
+                         and button.action in shown.action.menu().actions())
+            click_in_menu(group, button.action)
     (new,) = set(window._graph.elements) - known
     return window._graph.get_element(new)
 
@@ -554,6 +554,31 @@ def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> No
         raise errors[0]
     if not dialogs:
         pytest.fail("No dialog was opened")
+
+
+@contextmanager
+def no_dialog() -> Iterator[None]:
+    """Fails if a dialog opens within this block. It is cancelled, or the block would never end."""
+    opened: list[str] = []
+
+    def cancel() -> None:
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None:
+            opened.append(dialog.windowTitle())
+            dialog.reject()
+
+    window, timer = QApplication.activeWindow(), QTimer()
+    timer.timeout.connect(cancel)
+    timer.start(0)
+    try:
+        yield
+        QApplication.processEvents()
+    finally:
+        timer.stop()
+        if window is not None:      # as in in_dialog(), also after a menu
+            window.activateWindow()
+            QApplication.processEvents()
+    assert opened == [], "A dialog was opened"
 
 
 # ── In a process of its own ───────────────────────────────────────────────────
