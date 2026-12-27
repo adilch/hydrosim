@@ -14,14 +14,14 @@ from __future__ import annotations
 from typing import Optional
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_INVALID_PARAMETER,
     RunInfo,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import amount_errors, is_finite
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, amount_errors, is_finite
 from hydrosim.model.rounding import is_on, without_rounding
 
 # Common unit presets shown in the dialog dropdowns
@@ -29,7 +29,7 @@ VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
 FLOW_UNITS   = ["m3/day", "ML/day", "GL/day", "m3/s", "ML/s", "cfs"]
 
 
-class Reservoir(ElementBase):
+class Reservoir(PlainElement):
     """
     Bounded reservoir with optional bathymetry-based level and area computation.
 
@@ -47,6 +47,20 @@ class Reservoir(ElementBase):
     """
 
     LEVEL_PORTS = frozenset({"volume", "level", "area"})
+
+    FIELDS = (
+        Field("volume_units", "Volume units", "choice", "m3",
+              options=tuple((units, units) for units in VOLUME_UNITS)),
+        Field("flow_units", "Flow units", "choice", "m3/day",
+              options=tuple((units, units) for units in FLOW_UNITS)),
+        Field("initial_volume", "Initial volume", "number", 0.0),
+        Field("min_volume", "Minimum volume", "number", 0.0),
+        Field("max_volume", "Maximum volume", "number", None, optional=True),
+        Field("bathymetry", "Bathymetry", "table", (), columns=(
+            Field("elevation", "Elevation", "number", 0.0),
+            Field("volume", "Volume", "number", 0.0),
+            Field("area", "Area", "number", None, optional=True))),
+    )
 
     def __init__(
         self,
@@ -110,16 +124,24 @@ class Reservoir(ElementBase):
             self._add_output_port("level", "m",  "Water surface elevation (E-V curve)")
         if self._has_ea_data():
             self._add_output_port("area",  "m2", "Water surface area (E-A curve)")
+        self._forget_run()
+
+    def _forget_run(self) -> None:
         self._prepared  = False
         self._ev_interp = None
         self._ea_interp = None
 
     # ── Data helpers ──────────────────────────────────────────────────────────
 
+    def _rows(self) -> list[list]:
+        """The rows of the table, which can be anything while it is being changed."""
+        table = self.bathymetry if isinstance(self.bathymetry, (list, tuple)) else []
+        return [row for row in table if isinstance(row, (list, tuple))]
+
     def _valid_ev_rows(self) -> list[tuple[float, float]]:
         """Return [(elevation, volume)] from non-empty rows, sorted by elevation."""
         rows = []
-        for r in self.bathymetry:
+        for r in self._rows():
             if len(r) >= 2 and r[0] is not None and r[1] is not None:
                 try:
                     rows.append((float(r[0]), float(r[1])))
@@ -130,7 +152,7 @@ class Reservoir(ElementBase):
     def _valid_ea_rows(self) -> list[tuple[float, float]]:
         """Return [(elevation, area)] from rows that have a non-None area value."""
         rows = []
-        for r in self.bathymetry:
+        for r in self._rows():
             if len(r) >= 3 and r[0] is not None and r[2] is not None:
                 try:
                     rows.append((float(r[0]), float(r[2])))

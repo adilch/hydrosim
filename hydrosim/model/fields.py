@@ -39,6 +39,7 @@ class Field:
     row_labels: tuple[str, ...] = ()               # table with fixed rows, such as the months
     when: tuple[str, tuple] | None = None          # applies only when that field has one of these values
     help: str = ""
+    empty: str = "No limit"         # what None is called in a form
 
     def stored(self, value: object) -> object:
         """

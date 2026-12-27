@@ -17,6 +17,7 @@ from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser, spelling_p
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase, ModelFileError, SimulationSettings
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
+from hydrosim.model.elements.plain_element import PlainElement
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 
@@ -285,8 +286,8 @@ def set_parameters(
     graph: ModelGraph, element_id: str, values: Mapping, rows: Sequence[int | None] | None = None
 ) -> list[str]:
     """
-    Change values of a FieldElement, and its links with them, if it has other inputs or
-    outputs then.
+    Change values of an element of any kind, by the keys of its FIELDS, and its links with
+    them, if it has other inputs or outputs then.
 
     `rows` tells which outlet is which: for each row of the new table of outlets the number
     of the present row that it was, or None for one that was added. An outlet whose row is
@@ -367,9 +368,12 @@ def set_parameters(
 
 def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> str:
     """
-    Why a FieldElement cannot get the values, without its name, or "" if it can. A formula is
+    Why an element cannot get the values, without its name, or "" if it can. A formula is
     named with its place: "Cases, row 2, If: …". One that would make a loop is no reason if
     the element has it already, in any place: it came from a file, or before what it names.
+
+    For the older elements see _problem_of_plain(). The formula of an Expression has no place
+    in the reason, and must not name what does not exist.
     """
     return _problem_after(
         graph, graph.get_element(element_id), _with_parameters(graph, element_id, values))
@@ -671,18 +675,24 @@ def _remove_link(graph: ModelGraph, conn: Connection) -> str:
     return _describe_link(graph, conn)
 
 
-def _with_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> FieldElement:
+def _with_parameters(
+    graph: ModelGraph, element_id: str, values: Mapping
+) -> FieldElement | PlainElement:
     """A copy of an element, which is not in the model, with these values."""
     changed = deepcopy(graph.get_element(element_id))
     changed.set_parameters(values)
     return changed
 
 
-def _problem_after(graph: ModelGraph, element: FieldElement, changed: FieldElement) -> str:
+def _problem_after(
+    graph: ModelGraph, element: FieldElement | PlainElement, changed: FieldElement | PlainElement
+) -> str:
     """Why an element cannot become like its changed copy, see parameters_problem()."""
-    errors = changed.validate()
-    if errors:
-        return errors[0].message.removeprefix(f"'{element.name}': ")
+    if isinstance(element, PlainElement):
+        return _problem_of_plain(graph, element, changed)
+    problem = _first_error(changed)
+    if problem:
+        return problem
     present = element.formulas()
     kept = _links_to_keep(_links_by_input(graph, element), changed.input_ports)
     for place, formula in changed.formulas_by_place():
@@ -692,7 +702,36 @@ def _problem_after(graph: ModelGraph, element: FieldElement, changed: FieldEleme
     return ""
 
 
-def _outlet_table(element: FieldElement) -> list:
+def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainElement) -> str:
+    """
+    The same for an older element. Its validate() can only check values of the right kind, and
+    lets some pass that no file may be refused for now, such as an elevation without a volume.
+    So the new values are looked at before and after it. Those that stay are no reason here.
+
+    A formula that is left alone is none either, so that the units can be set before it.
+    """
+    new = changed.new_values(element)
+    problem = _first(field.wrong_kind(value) for field, value in new)
+    if problem:
+        return problem
+    if isinstance(changed, Expression):
+        formula = changed.formula
+        return "" if formula == element.formula else (
+            formula_problem(graph, element.id, formula) or unknown_names(graph, formula))
+    return _first_error(changed) or _first(field.problem(value) for field, value in new)
+
+
+def _first(problems: Iterable[str]) -> str:
+    return next(filter(None, problems), "")
+
+
+def _first_error(element: ElementBase) -> str:
+    """The first reason that validate() gives, without the name of the element, or ""."""
+    errors = element.validate()
+    return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
+
+
+def _outlet_table(element: FieldElement | PlainElement) -> list:
     """Its rows, which can be anything in a damaged table. [] for an element without outlets."""
     table = getattr(element, element.OUTLETS) if element.OUTLETS else []
     return table if isinstance(table, list) else []

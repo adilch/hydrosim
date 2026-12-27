@@ -4,13 +4,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_INVALID_FORMULA,
     RunInfo,
     SimState,
     ValidationError,
 )
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field
 from hydrosim.model.troubles import THERE
 
 if TYPE_CHECKING:
@@ -34,12 +35,17 @@ def value_or_zero(
         return 0.0
 
 
-class Expression(ElementBase):
+class Expression(PlainElement):
     """
     Computes a scalar output from a formula referencing other elements.
     Input ports are dynamic — rebuilt whenever the formula changes.
     Call prepare() once before the simulation loop.
     """
+
+    FIELDS = (
+        Field("formula", "Formula", "formula", ""),
+        Field("output_units", "Output units", "text", "-"),
+    )
 
     def __init__(
         self,
@@ -79,10 +85,18 @@ class Expression(ElementBase):
 
     def set_formula(self, formula: str) -> None:
         """Update the formula and rebuild dynamic input ports."""
-        self.formula   = formula
+        self.formula = formula
+        self._forget_run()
+        self.rebuild_input_ports()
+
+    def _forget_run(self) -> None:
         self._prepared = False
         self._parser   = None
-        self.rebuild_input_ports()
+
+    def _rebuild_ports(self) -> None:
+        super()._rebuild_ports()
+        if isinstance(self.formula, str):   # not while it is only checked, see PlainElement
+            self.rebuild_input_ports()
 
     def rebuild_input_ports(self) -> None:
         """

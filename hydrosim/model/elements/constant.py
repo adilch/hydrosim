@@ -2,17 +2,22 @@
 from __future__ import annotations
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_INVALID_PARAMETER,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import is_finite
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, is_finite
 
 
-class Constant(ElementBase):
+class Constant(PlainElement):
     """A single fixed scalar value. No inputs; one output port 'value'."""
+
+    FIELDS = (
+        Field("value", "Value", "number", 0.0),
+        Field("units", "Units", "text", "-"),
+    )
 
     def __init__(
         self,

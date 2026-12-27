@@ -8,7 +8,6 @@ import numpy as np
 from scipy.interpolate import interp1d
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_EMPTY_TIMESERIES,
     ERR_INVALID_PARAMETER,
@@ -20,15 +19,28 @@ from hydrosim.model.base import (
     TimeSeriesType,
     ValidationError,
 )
-from hydrosim.model.fields import is_finite
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, is_finite
 
 
-class TimeSeries(ElementBase):
+class TimeSeries(PlainElement):
     """
     Provides a time-varying scalar from a user-supplied table.
     Call prepare() once before the simulation loop; compute() uses the
     pre-built interpolator for O(log n) lookup each timestep.
+
+    data_type has no effect on a run. It is no field, and only kept for the file.
     """
+
+    FIELDS = (
+        Field("units", "Units", "text", "-"),
+        Field("interpolation", "Interpolation", "choice", "step",
+              options=(("linear", "Linear"), ("step", "Step"))),
+        Field("data", "Data", "table", (), columns=(
+            Field("time", "Time [days]", "number", 0.0),
+            Field("value", "Value", "number", 0.0))),
+    )
+    ENUMS = {"interpolation": InterpolationType}
 
     def __init__(
         self,
@@ -59,6 +71,10 @@ class TimeSeries(ElementBase):
     def _define_ports(self) -> None:
         self._add_output_port("value", self.units,
                               "Interpolated value at the current timestep")
+
+    def _forget_run(self) -> None:
+        self._prepared     = False
+        self._interpolator = None
 
     def validate(self) -> list[ValidationError]:
         code, problem = ERR_INVALID_PARAMETER, self._row_problem()

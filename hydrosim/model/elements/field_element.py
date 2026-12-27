@@ -204,14 +204,6 @@ class FieldElement(ElementBase):
                         if column.kind == "formula" and isinstance(cell, str):
                             yield f"{field.row_name(n)}, {column.label}", row, c
 
-    def _rebuild_ports(self) -> None:
-        count = len(self.growing_inputs())
-        self._input_ports.clear()
-        self._output_ports.clear()
-        self._define_ports()
-        if count:
-            self.set_input_count(count)
-
     def _outlet_problems(self) -> list[str]:
         """The first thing wrong with the names of the outlets, if there is one."""
         if self.OUTLETS is None:
