@@ -37,7 +37,7 @@ Inputs the design implies but does not spell out. Each has a test in the task na
 2. Undo and redo with the panel open: after each the panel shows what the model has, also when the element shown is gone or comes back, and a field that is left afterwards sets nothing old (Tasks 3 and 4).
 3. Odd values from old files: a number that its box cannot show, a formula with a line break, a name of 60 characters, a series of 3,650 rows. The panel shows them and changes nothing until the user does (Tasks 4, 6 and 7).
 4. The narrowest panel (260 px) in the smallest window (1024 px) for all 20 kinds, with the list of problems and the log open: nothing is cut, nothing scrolls sideways, and the list stays on the canvas (Tasks 2 and 3).
-5. The keys in a field: Escape, Enter, Tab, Delete, Backspace, Ctrl+Z, Ctrl+C and Ctrl+V work on the field, and not on the model or the run. With the keyboard on the canvas they work as before (Task 4).
+5. The keys in a field: Escape, Enter, Tab, Delete, Backspace, Ctrl+C and Ctrl+V work on the field, and not on the model or the run. Ctrl+Z and Ctrl+Y work on what is typed in the field as long as it has something to take back or to bring again, and are the Undo and Redo of the window when it has not, so that neither key is ever dead. With the keyboard on the canvas all of them work as before (Tasks 2 and 4).
 
 ---
 
@@ -168,14 +168,15 @@ Setting a value: the name by `editing.rename()`, the description by `editing.des
 **Interfaces:**
 - Produces: `DetailsPanel.apply_pending() -> None`: what is typed in the field that has the keyboard is set as if the field were left. `MainWindow` calls it before every command except Undo and Redo, before another model is shown and before the window closes. The panel calls it itself before it shows anything else.
 
-A text that is typed belongs to the element it was typed for. Escape in a field puts back the value of the model and gives the keyboard to the canvas; it stops no run and does not close the list of problems. Undo and Redo drop what is typed.
+A text that is typed belongs to the element it was typed for. Escape in a field puts back the value of the model and gives the keyboard to the canvas; it stops no run and does not close the list of problems. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in a field take back and bring again what is typed there; when the field has nothing of its own for the key, the key is the Undo or Redo of the window, as in the description of the model since Task 2. Undo and Redo of the window drop what is typed.
 
 - [ ] **Step 1: Write the failing tests**:
   - `test_a_typed_value_goes_to_its_own_element`: typed for A, then a press on the card of B: A has it, in one step, and the panel shows B. The same after a click on a line of the list of problems
   - `test_f5_and_ctrl_s_take_what_is_typed`: the run and the file have the value. `test_a_typed_value_that_is_not_allowed_does_not_stop_save`: the file has the old one and the field is red
   - `test_closing_and_another_model_take_it_before_they_ask_about_unsaved_changes`
   - `test_escape_puts_the_old_value_back`: the canvas has the keyboard, a run that is going on goes on, and the list of problems stays open
-  - `test_keys_in_a_field_work_on_its_text`: Ctrl+Z, Ctrl+C, Ctrl+V, Delete and Backspace leave the model and the copy of elements as they are; Tab sets the value and goes to the next field. With the keyboard on the canvas each works as before
+  - `test_keys_in_a_field_work_on_its_text`: with something typed, Ctrl+Z, Ctrl+C, Ctrl+V, Delete and Backspace leave the model and the copy of elements as they are; Tab sets the value and goes to the next field. With the keyboard on the canvas each works as before
+  - `test_undo_and_redo_are_never_dead_in_a_field`: a value is set with Enter; Ctrl+Z in the same field takes the step back, and Ctrl+Y and Ctrl+Shift+Z there bring it again, for a line of text, a number and the description of the model
   - `test_a_click_on_undo_while_typing_drops_the_text`: the field shows the value of the model, and leaving it sets nothing
   - `test_an_odd_value_from_a_file_stays`: a number that its box cannot show, and a name of 60 characters: selecting, tabbing through all fields and selecting something else makes no step
 - [ ] **Step 2: Run them.** Expected: fail, the first with "has no attribute 'apply_pending'".
