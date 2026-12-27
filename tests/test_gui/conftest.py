@@ -271,10 +271,19 @@ def drop_on(window: MainWindow, qtbot, source: str, target: str) -> None:
 
 def draw_link(window: MainWindow, qtbot, source: str, output: str,
               target: str, input_name: str) -> None:
-    """Zoom to fit, then link two elements by a drop. If a menu asks which link is meant, it is this one."""
+    """
+    Zoom to fit, then link two elements by a drop. If a menu asks which link is meant, it is this one.
+    Fails if the drop did not make this link. An input that comes from a formula has the name used there.
+    """
     window._canvas.zoom_to_fit()
+    before = set(window._graph.connections)
     with _in_the_link_menu(f"{output} → {input_name}"):
         drop_on(window, qtbot, source, target)
+    names = {element_id: one.name for element_id, one in window._graph.elements.items()}
+    made  = [f"{names[link.from_element_id]}.{link.from_port_name} → {names[link.to_element_id]}.{link.to_port_name}"
+             for link_id, link in window._graph.connections.items() if link_id not in before]
+    wanted = f"{source}.{output} → {target}.{input_name}"
+    assert wanted in made, f"The drop did not make {wanted}. It made: {made}"
 
 
 @contextmanager

@@ -37,6 +37,7 @@ from tests.test_gui.conftest import (
     LEFT, WITHOUT_A_CHANGE, add_by_click, assert_in_step, draw_link, edit, element, in_dialog, item, listed, place,
     press, state,
 )
+from tests.test_gui.test_cards import bar_of
 from tests.test_gui.test_editing import sources
 from tests.test_gui.test_undo import results, undo
 
@@ -166,16 +167,16 @@ def picture_of_card(window, name):
     lambda name, low, high, now: Reservoir(name, now, low, high)], ids=["WaterStore", "Reservoir"])
 def test_the_bar_on_the_card_of_a_store(window, make):
     """How full it is at the start, between its lowest and its highest amount."""
-    def picture(*amounts):
+    def bar(*amounts):
         editing.delete(window._graph, [e for e in list(window._graph.elements)], [])
         editing.add(window._graph, make("Dam", *amounts))
         window._after_edit()
-        return picture_of_card(window, "Dam")
+        return bar_of(item(window, "Dam"))
 
-    empty, half, full = picture(0, 100, 0), picture(0, 100, 50), picture(0, 100, 100)
+    empty, half, full = bar(0, 100, 0), bar(0, 100, 50), bar(0, 100, 100)
     assert empty != half != full != empty
-    assert picture(50, 150, 100) == half and picture(50, 150, 50) == empty
-    assert picture(0, None, 50) == empty        # how full it is cannot be said
+    assert bar(50, 150, 100) == half and bar(50, 150, 50) == empty
+    assert bar(0, None, 50) == empty        # how full it is cannot be said
 
 
 def test_canvas_shows_the_summary(real_font, window):

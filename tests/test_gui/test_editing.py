@@ -15,7 +15,7 @@ from hydrosim.model.elements import (
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, edit, element, in_dialog, item,
+    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, drop_on, edit, element, in_dialog, item,
     listed, open_example, place, press, repaint, run_alone, state,
 )
 
@@ -374,7 +374,7 @@ def test_a_link_that_is_refused(window, qtbot, boxes):
     editing.set_formula(window._graph, element(window, "A").id, "Rain * Missing")
     window._scene.sync(window._graph)
     before = state(window)
-    draw_link(window, qtbot, "B", "value", "A", "Missing")
+    drop_on(window, qtbot, "B", "A")
     text = window._pointer_message.text()
     assert window._pointer_message.isVisible() and "'B'" in text and "'A'" in text and boxes.shown == []
     boxes.replies = [QMessageBox.StandardButton.Ok]

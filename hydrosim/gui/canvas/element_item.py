@@ -4,8 +4,9 @@ Subclass of QGraphicsItem; draws entirely via QPainter.
 """
 from __future__ import annotations
 
+import re
 import textwrap
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
@@ -35,18 +36,29 @@ from hydrosim.model.fields import number_text
 CARD_MARGIN = PORT_DIAMETER
 # Where the name and the second line begin
 _TEXT_X = CARD_PADDING_H + CARD_TILE + CARD_PADDING_H
+# What the bar of a store takes from the second line
+_BESIDE_BAR = CARD_BAR_W + CARD_LINE_GAP
 
 # A line of the tooltip has so many letters, and one text in it so many lines
 _TIP_LETTERS = 90
 _TIP_LINES   = 5
 
+# With its separators, decimal point, sign and exponent
+_NUMBER = r"[+-]?\.?\d+(?:[.,]\d+)*\.?(?:[eE][+-]?\d+)?"
+
 
 # ── What a card says ──────────────────────────────────────────────────────────
 
 def card_size(element: ElementBase) -> QSizeF:
-    """How large the card of an element is, without its margin. It is wider for a longer name."""
+    """
+    How large the card of an element is, without its margin: as wide as its name and its second line
+    need. A formula does not count, and a chart is as wide as without series, however many it has.
+    """
     needed = QFontMetrics(_name_font()).horizontalAdvance(element.name)
-    width  = next((width for width in CARD_WIDTHS if needed <= _text_width(width)), CARD_WIDTHS[-1])
+    if not _shows_formula(element):
+        line = QFontMetrics(_line_font()).horizontalAdvance(second_line(element))
+        needed = max(needed, line if _fullness(element) is None else _BESIDE_BAR + line)
+    width = next((width for width in CARD_WIDTHS if needed <= _text_width(width)), CARD_WIDTHS[-1])
     return QSizeF(width, CARD_HEIGHT)
 
 
@@ -70,6 +82,28 @@ def second_line(element: ElementBase, series: int = 0) -> str:
     return element.summary() or _kind(element)
 
 
+def shortened(text: str, room: float, width_of: Callable[[str], float], in_words: bool = False) -> str:
+    """
+    The text, or as many of its pieces as have room with "…" after them. It is cut at a space and,
+    with `in_words`, also between two letters, but never within a number: 2000 must not look like 200.
+    """
+    if width_of(text) <= room:
+        return text
+    kept, short = "", "…"
+    for piece in re.findall(rf"{_NUMBER}|." if in_words else r"\s*\S+", text):
+        kept += piece
+        longer = kept.rstrip(" ,") + "…"
+        if width_of(longer) > room:
+            break
+        short = longer
+    return short
+
+
+def _shows_formula(element: ElementBase) -> bool:
+    """Whether the second line is a formula, as there are no units."""
+    return isinstance(element, Expression) and not _units(element.output_units)
+
+
 def _fullness(element: ElementBase) -> float | None:
     """How full a store is at the start, from 0 to 1, or None for an element that is none."""
     if isinstance(element, WaterStore):
@@ -83,8 +117,11 @@ def _fullness(element: ElementBase) -> float | None:
     return max(0.0, min(1.0, (start - lowest) / (highest - lowest)))
 
 
-def _tooltip(element: ElementBase) -> str:
-    """All of the name, the kind, the description, the formulas, and the inputs and outputs with their units."""
+def _tooltip(element: ElementBase, series: int) -> str:
+    """
+    All of the name, the kind, the second line, the description, the formulas, and the inputs and
+    outputs with their units.
+    """
     formulas = [formula for formula in element.formulas() if formula.strip()]
     texts = [
         element.description,
@@ -93,6 +130,11 @@ def _tooltip(element: ElementBase) -> str:
         _listed("Output", "Outputs", map(_with_units, element.output_ports.values()), ", "),
     ]
     lines = [element.name, _kind(element)]
+    line = second_line(element, series)
+    if _fullness(element) is not None:
+        lines.append(f"Starts at {line}")
+    elif not isinstance(element, Expression) and line != _kind(element):    # its units and formula follow
+        lines.append(line)
     for text in texts:
         lines += textwrap.wrap(text, _TIP_LETTERS, max_lines=_TIP_LINES, placeholder=" …")
     return "\n".join(lines)
@@ -133,8 +175,12 @@ def _name_font() -> QFont:
     return theme.font(CARD_NAME_SIZE, bold=True)
 
 
+def _line_font() -> QFont:
+    return theme.font(CARD_LINE_SIZE)
+
+
 def _text_width(card_width: float) -> int:
-    """The room for the name on a card of this width."""
+    """The room for the name, and for the second line, on a card of this width."""
     return int(card_width) - _TEXT_X - CARD_PADDING_H
 
 
@@ -185,7 +231,9 @@ class ElementItem(QGraphicsItem):
 
     def set_links(self, inputs: int, outputs: int) -> None:
         """How many links come in and go out. A dot with a link is filled, and a chart shows how many it has."""
-        self._series = inputs
+        if inputs != self._series:
+            self._series = inputs
+            self.setToolTip(_tooltip(self.element, inputs))
         for side, count in ((PortType.INPUT, inputs), (PortType.OUTPUT, outputs)):
             if side in self._dots:
                 self._dots[side].set_connected(count > 0)
@@ -265,24 +313,31 @@ class ElementItem(QGraphicsItem):
 
     def _paint_name(self, painter: QPainter) -> None:
         room = QRectF(_TEXT_X, CARD_NAME_Y, _text_width(self._size.width()), CARD_NAME_H)
-        self._paint_text(painter, room, self.element.name, _name_font(), TEXT_PRIMARY)
+        font = _name_font()
+        name = QFontMetrics(font).elidedText(self.element.name, Qt.TextElideMode.ElideRight, int(room.width()))
+        self._paint_text(painter, room, name, font, TEXT_PRIMARY)
 
     def _paint_second_line(self, painter: QPainter) -> None:
-        """With a small bar before it for a store, and a green dot at its end for a chart with results."""
+        """
+        With a small bar before it for a store, if both have room, and a green dot at its end for
+        a chart with results.
+        """
         room = QRectF(_TEXT_X, CARD_LINE_Y, _text_width(self._size.width()), CARD_LINE_H)
-        full = _fullness(self.element)
-        if full is not None:
+        text, font = second_line(self.element, self._series), _line_font()
+        width_of   = QFontMetrics(font).horizontalAdvance
+        full       = _fullness(self.element)
+        if full is not None and _BESIDE_BAR + width_of(text) <= room.width():
             bar = QRectF(room.left(), room.center().y() - CARD_BAR_H / 2, CARD_BAR_W, CARD_BAR_H)
             self._paint_bar(painter, bar, full)
-            room.setLeft(bar.right() + CARD_LINE_GAP)
+            room.setLeft(room.left() + _BESIDE_BAR)
         if self._has_results:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(OK_GREEN))
             painter.drawEllipse(QPointF(room.right() - CARD_RESULTS_R, room.center().y()),
                                 CARD_RESULTS_R, CARD_RESULTS_R)
             room.setRight(room.right() - 2 * CARD_RESULTS_R - CARD_LINE_GAP)
-        self._paint_text(painter, room, second_line(self.element, self._series),
-                         theme.font(CARD_LINE_SIZE), TEXT_SECONDARY)
+        text = shortened(text, room.width(), width_of, in_words=_shows_formula(self.element))
+        self._paint_text(painter, room, text, font, TEXT_SECONDARY)
 
     @staticmethod
     def _paint_bar(painter: QPainter, bar: QRectF, full: float) -> None:
@@ -294,12 +349,9 @@ class ElementItem(QGraphicsItem):
 
     @staticmethod
     def _paint_text(painter: QPainter, room: QRectF, text: str, font: QFont, colour: str) -> None:
-        """On one line, and with "…" at the end if it has no room."""
         painter.setFont(font)
         painter.setPen(QColor(colour))
-        painter.drawText(
-            room, Qt.TextFlag.TextSingleLine | Qt.AlignmentFlag.AlignVCenter,
-            QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(room.width())))
+        painter.drawText(room, Qt.TextFlag.TextSingleLine | Qt.AlignmentFlag.AlignVCenter, text)
 
     # ── State setters ─────────────────────────────────────────────────────────
 
@@ -329,7 +381,7 @@ class ElementItem(QGraphicsItem):
         self.prepareGeometryChange()
         self._size = card_size(self.element)
         self._place_dots()
-        self.setToolTip(_tooltip(self.element))
+        self.setToolTip(_tooltip(self.element, self._series))
         self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────

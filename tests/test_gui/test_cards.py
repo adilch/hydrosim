@@ -1,4 +1,5 @@
 """The cards on the canvas, their two dots, and the links that a drop of one on another makes."""
+import random
 import re
 
 import pytest
@@ -10,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QStyleOpt
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.connection_item import TempConnectionItem
-from hydrosim.gui.canvas.element_item import ElementItem, card_size, second_line
+from hydrosim.gui.canvas.element_item import ElementItem, card_size, second_line, shortened
 from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -72,6 +73,12 @@ def places_of(image, colour, scale=4):
     xs, ys = zip(*found)
     return QRectF(min(xs) / scale, min(ys) / scale,
                   (max(xs) - min(xs) + 1) / scale, (max(ys) - min(ys) + 1) / scale)
+
+
+def bar_of(card):
+    """Where the filled part of the bar of a store is, or None. The icon has the same colour."""
+    beside_the_tile = drawn(card).copy(QRect(37 * 4, 22 * 4, 34 * 4, 14 * 4))      # and below the name
+    return places_of(beside_the_tile, theme.CAT_STOCK)
 
 
 def is_filled(dot):
@@ -142,6 +149,45 @@ def test_the_outline_does_not_depend_on_the_inputs(window):
     assert_in_step(window)
 
 
+def test_a_card_is_as_wide_as_its_second_line_needs(real_font):
+    """With the bar of a store. All that is needed can be read, and no wider card is taken."""
+    path = next(path for path in EXAMPLES if "water_supply" in path.stem.lower())
+    dam = ModelSerialiser.load(path)[0].get_element_by_name("Dam")
+    for shown, line in ((dam, "starts at 2000 of 4000"),
+                        (Reservoir("Dam", 50_000.0, max_volume=100_000.0, volume_units="ML"), "50,000 ML"),
+                        (WaterStore("Lake", 1_500.0, 0.0, 3_000.0, "mm"), "1,500 mm")):
+        card = ElementItem(shown)
+        assert drawn_texts(card) == [shown.name, line]
+        assert card_size(shown).width() > 120
+        assert (bar_of(card) is not None) == (shown is not dam)
+    assert card_size(Constant("C", 1.0, "mm")).width() == 120
+
+
+def test_a_formula_does_not_widen_the_card(real_font):
+    assert card_size(Expression("E", "Rain * 0.25 + Snow * 0.75 + Hail")).width() == 120
+    assert card_size(Expression("E", "Rain", "thousand cubic metres")).width() > 120       # its units do
+
+
+def test_the_width_of_a_chart_does_not_depend_on_its_series(window, qtbot, real_font):
+    show(window, Constant("Rain"), TimeHistoryResult("Chart"))
+    widths = [item(window, "Chart")._card_rect().width()]
+    for n in range(1, 9):
+        draw_link(window, qtbot, "Rain", "value", "Chart", f"series_{n}")
+        widths.append(item(window, "Chart")._card_rect().width())
+    assert widths == [120] * 9
+
+
+def test_a_longer_second_line_widens_the_card(window, real_font):
+    show(window, Constant("Rain", 1.0, "mm/day"), WaterStore("Lake", 1.0, units="mm"), TimeHistoryResult("Chart"))
+    for source, output, target, name in (("Rain", "value", "Lake", "inflow"), ("Lake", "storage", "Chart", "series_1")):
+        window._link(element(window, source).id, output, element(window, target).id, name)
+    assert card_size(element(window, "Lake")).width() == 120
+    edit(window, "Lake", lambda dialog: dialog._initial_spin.setValue(1_500_000))
+    assert item(window, "Lake")._card_rect().width() > 120
+    assert drawn_texts(item(window, "Lake")) == ["Lake", "1,500,000 mm"]
+    assert_in_step(window)
+
+
 # ── What stands on it ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("shown, text", [
@@ -201,10 +247,87 @@ def test_only_the_name_and_one_line_are_on_a_card(qapp, real_font):
     (Reservoir("R", 75.0), 0),
 ])
 def test_the_bar_shows_how_full_a_store_is(qapp, store, share):
-    image = drawn(ElementItem(store))
-    below = image.copy(QRect(37 * 4, 22 * 4, 34 * 4, 14 * 4))       # beside the tile, below the name
-    filled = places_of(below, theme.CAT_STOCK)
+    filled = bar_of(ElementItem(store))
     assert (0 if filled is None else filled.width()) == pytest.approx(share * theme.CARD_BAR_W, abs=1)
+
+
+def test_a_store_loses_its_bar_before_a_letter(real_font):
+    def shown(units):
+        card = ElementItem(WaterStore("Lake", 1_234_567_890.0, 0.0, 2_000_000_000.0, units))
+        assert card_size(card.element).width() == 180
+        return drawn_texts(card)[1], bar_of(card) is not None
+
+    assert shown("m") == ("1,234,567,890 m", True)
+    assert shown("ML in all") == ("1,234,567,890 ML in all", False)
+    assert shown("cubic metres of water") == ("1,234,567,890 cubic…", False)
+
+
+NUMBER = r"-?\d+(?:,\d+)*(?:\.\d+)?(?:e[+-]\d+)?"
+
+
+def random_line(rng):
+    def amount():
+        value = rng.choice([1, -1]) * 10 ** rng.uniform(-8, 14)
+        return f"{value:,.{rng.randint(1, 12)}g}"
+    return rng.choice([
+        "{0} ML", "starts at {0} of {1}", "on at {0}, off at {1}", "{0}", "{0} m3 per day", "{0}, 3 reservoirs",
+    ]).format(amount(), amount())
+
+
+def assert_no_number_is_cut(text, cut):
+    """`cut` is all of `text`, or ends in "…" right after one of its pieces."""
+    if cut == text:
+        return
+    assert cut.endswith("…")
+    kept = cut[:-1]
+    assert text.startswith(kept)
+    assert not any(number.start() < len(kept) < number.end() for number in re.finditer(NUMBER, text)), (text, cut)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_line_is_shortened_between_its_pieces(seed):
+    """At a space. A formula can have none, and is also shortened within a word."""
+    rng = random.Random(seed)
+    for _ in range(200):
+        text, room = random_line(rng), rng.randint(1, 40)
+        cut = shortened(text, room, len)
+        assert_no_number_is_cut(text, cut)
+        assert (cut == text) == (len(text) <= room)
+        assert len(cut) <= room
+        assert cut in (text, "…") or re.match(r",? ", text[len(cut) - 1:]), (text, cut)
+
+        formula = text.replace(" ", "*")
+        cut = shortened(formula, room, len, in_words=True)
+        assert_no_number_is_cut(formula, cut)
+        assert (cut == formula) == (len(formula) <= room) and len(cut) <= room
+
+
+@pytest.mark.parametrize("text, room, cut", [
+    ("starts at 2000 of 4000", 22, "starts at 2000 of 4000"),
+    ("starts at 2000 of 4000", 21, "starts at 2000 of…"),
+    ("starts at 2000 of 4000", 14, "starts at…"),
+    ("on at 5, off at 10", 9, "on at 5…"),
+    ("50,000 ML", 6, "…"),
+    ("1.5e+12 ML", 8, "1.5e+12…"),
+    ("", 0, ""),
+])
+def test_where_a_line_is_shortened(text, room, cut):
+    assert shortened(text, room, len) == cut
+
+
+def test_no_number_is_cut_on_a_card(real_font):
+    rng = random.Random(1)
+    n_cut = 0
+    for _ in range(300):
+        units = rng.choice(["mm", "ML", "m3 per day", "thousand cubic metres", "-"])
+        value = round(10 ** rng.uniform(0, 12), rng.randint(0, 3))
+        store = rng.choice([
+            WaterStore("S", value, 0.0, value * 2, units), Constant("C", -value, units), Pool("P", initial=value),
+            Expression("E", f"Rain*{value}+Snow*{value}")])
+        text, (_, painted) = second_line(store), drawn_texts(ElementItem(store))
+        assert_no_number_is_cut(text, painted)
+        n_cut += painted != text
+    assert 0 < n_cut < 300
 
 
 def test_the_tile_has_the_tint_of_its_kind(qapp):
@@ -232,13 +355,43 @@ def test_the_tooltip_of_a_card(window):
     show(window, WaterStore("Soil", 1.0, units="mm", description="Root zone"),
          Expression("Loss", "Soil * 0.1 + Soil.overflow", "mm/day"), TimeHistoryResult("Chart"))
     assert item(window, "Soil").toolTip().split("\n") == [
-        "Soil", "Water Store", "Root zone",
+        "Soil", "Water Store", "Starts at 1 mm", "Root zone",
         "Inputs: inflow (mm/day), outflow (mm/day)",
         "Outputs: storage (mm), overflow (mm/day), deficit (mm/day)"]
     assert item(window, "Loss").toolTip().split("\n") == [
         "Loss", "Expression", "Formula: Soil * 0.1 + Soil.overflow",
         "Inputs: Soil, Soil.overflow", "Output: value (mm/day)"]
-    assert item(window, "Chart").toolTip().split("\n") == ["Chart", "Time History", "Input: series_1"]
+    assert item(window, "Chart").toolTip().split("\n") == [
+        "Chart", "Time History", "No series", "Input: series_1"]
+
+
+def test_the_tooltip_has_the_whole_second_line(qapp):
+    for kind, made in ELEMENT_TYPES.items():
+        if kind == "Expression":
+            continue        # its units and its formula are there already
+        shown = made("New")
+        line = second_line(shown)
+        second, third = ElementItem(shown).toolTip().split("\n")[1:3]
+        if line == second:
+            continue        # it is the kind
+        assert third == (f"Starts at {line}" if kind in ("WaterStore", "Reservoir") else line), kind
+    for shown in (Expression("E", "2 * 3", "mm/day"), Expression("E", "2 * 3")):
+        assert second_line(shown) in ElementItem(shown).toolTip()
+    lines = ElementItem(Reservoir("Dam", 1_234_567_890.0, volume_units="cubic metres of water")).toolTip().split("\n")
+    assert lines[1:3] == ["Reservoir", "Starts at 1,234,567,890 cubic metres of water"]
+
+
+def test_the_tooltip_says_the_kind_once(qapp, monkeypatch):
+    monkeypatch.setattr(Lag, "summary", lambda lag: "")
+    assert ElementItem(Lag("L")).toolTip().split("\n").count("Lag") == 1
+
+
+def test_the_tooltip_of_a_chart_counts_its_series(window, qtbot):
+    show(window, Constant("Rain"), TimeHistoryResult("Chart"))
+    draw_link(window, qtbot, "Rain", "value", "Chart", "series_1")
+    assert item(window, "Chart").toolTip().split("\n")[2] == "1 series"
+    undo(window, qtbot)
+    assert item(window, "Chart").toolTip().split("\n")[2] == "No series"
 
 
 def test_the_tooltip_has_all_formulas(qapp):
@@ -348,7 +501,7 @@ def test_a_drop_on_a_chart_links_it(window, qtbot):
 
 
 @pytest.mark.parametrize("x, y", [(2, 2), (118, 38), (0, 20), (-4, 20), (123, 20)])
-def test_a_drop_anywhere_on_a_card_counts(window, qtbot, x, y):
+def test_a_drop_anywhere_on_a_card_counts(window, qtbot, real_font, x, y):
     """In its corners, and on its dots, which are half outside."""
     show(window, Constant("Rain"), total := ELEMENT_TYPES["RunningTotal"]("Sum"))
     assert card_size(total).width() == 120
@@ -393,6 +546,35 @@ def test_the_menu_opens_at_the_pointer(window, qtbot, monkeypatch):
     middle = place(window, item(window, "Lake"), size.width() / 2, size.height() / 2)
     assert places == [window._canvas.viewport().mapToGlobal(middle)]
     assert not window._graph.connections
+
+
+# ── The helper that other tests draw links with ───────────────────────────────
+
+def test_draw_link_fails_if_it_makes_another_link(window, qtbot):
+    show(window, Constant("Rain"), WaterStore("Lake"), TimeHistoryResult("Chart"), Expression("Loss", "Rain * 2"))
+    with pytest.raises(AssertionError, match="series_2"):
+        draw_link(window, qtbot, "Rain", "value", "Chart", "series_2")      # there is only series_1 yet
+    draw_link(window, qtbot, "Rain", "value", "Lake", "inflow")
+    with pytest.raises(AssertionError, match="Lake.inflow"):
+        draw_link(window, qtbot, "Rain", "value", "Lake", "inflow")         # only outflow is left
+
+
+def test_draw_link_fails_if_the_drop_is_refused(window, qtbot):
+    show(window, Constant("Rain"), Constant("Snow"), WaterStore("Lake"))
+    with pytest.raises(AssertionError, match="Snow.value"):
+        draw_link(window, qtbot, "Rain", "value", "Snow", "value")
+    for name in ("inflow", "outflow"):
+        draw_link(window, qtbot, "Rain", "value", "Lake", name)
+    with pytest.raises(AssertionError, match="Lake.inflow"):
+        draw_link(window, qtbot, "Rain", "value", "Lake", "inflow")         # it was there before
+
+
+def test_draw_link_to_an_input_that_a_formula_names(window, qtbot):
+    show(window, Constant("Rain"), Expression("Loss", "Rain * 2"))
+    (link,) = window._graph.connections
+    editing.delete(window._graph, [], [link])
+    window._after_edit()
+    draw_link(window, qtbot, "Rain", "value", "Loss", "Rain")
 
 
 # ── A drop that makes none ────────────────────────────────────────────────────
