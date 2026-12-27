@@ -220,9 +220,8 @@ def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
         return original(pixels, *args, **kwargs)
 
     monkeypatch.setattr(theme, "font", noted)
-    open_example(window, HAWKESBURY)
+    open_example(window, HAWKESBURY)      # from here on, as a card keeps its fonts once it is drawn
     run(window, qtbot)
-    painted.clear()
     repaint(window)
     assert painted and min(painted) >= 11
 

@@ -7,9 +7,11 @@ from __future__ import annotations
 import re
 import textwrap
 from collections.abc import Callable, Iterable, Sequence
+from functools import lru_cache
+from typing import NamedTuple
 
 from PyQt6.QtCore import QPointF, QRectF, QSizeF, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QApplication, QGraphicsItem, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
 )
@@ -194,6 +196,54 @@ def _text_width(card_width: float) -> int:
     return int(card_width) - _TEXT_X - CARD_PADDING_H
 
 
+# ── What is drawn again and again ─────────────────────────────────────────────
+
+class _Texts(NamedTuple):
+    """The texts of a card as they are drawn, with their places, and what stands beside the second line."""
+    name:      str
+    name_font: QFont
+    name_room: QRectF
+    line:      str
+    line_font: QFont
+    line_room: QRectF
+    bar:       tuple[QPainterPath, QPainterPath] | None     # of a store: all of it, and the part that is full
+    results:   QPointF | None                               # the middle of the green dot of a chart
+
+
+def _rounded(rect: QRectF, radius: float) -> QPainterPath:
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    return path
+
+
+@lru_cache(maxsize=None)
+def _outline(width: float) -> QPainterPath:
+    """Of all cards of this width. Do not change it."""
+    return _rounded(QRectF(0, 0, width, CARD_HEIGHT), CARD_CORNER_R)
+
+
+@lru_cache(maxsize=None)
+def _shadow(width: float) -> list[tuple[QPainterPath, QBrush]]:
+    """The layers of the shadow of all cards of this width. Do not change them."""
+    layers = []
+    for larger_by, opacity in CARD_SHADOW_LAYERS.items():
+        rect   = QRectF(0, 0, width, CARD_HEIGHT).adjusted(-larger_by, -larger_by, larger_by, larger_by)
+        colour = QColor(CARD_SHADOW)
+        colour.setAlpha(opacity)
+        layers.append((_rounded(rect.translated(0, CARD_SHADOW_DROP), CARD_CORNER_R + larger_by), QBrush(colour)))
+    return layers
+
+
+_TILE = _rounded(QRectF(CARD_PADDING_H, (CARD_HEIGHT - CARD_TILE) / 2, CARD_TILE, CARD_TILE), CARD_TILE_R)
+_ICON_AT = QPointF(CARD_PADDING_H + (CARD_TILE - CARD_ICON) / 2, (CARD_HEIGHT - CARD_ICON) / 2)
+_BACKGROUND    = QBrush(QColor(PANEL_BG))
+_BORDER        = QPen(QColor(BORDER_SUBTLE), CARD_BORDER_W)
+_SELECTED      = QPen(QColor(SEL_BLUE), CARD_SELECTED_W)
+_NAME_PEN      = QPen(QColor(TEXT_PRIMARY))
+_LINE_PEN      = QPen(QColor(TEXT_SECONDARY))
+_IN_THE_MIDDLE = Qt.TextFlag.TextSingleLine | Qt.AlignmentFlag.AlignVCenter
+
+
 # ── The card ──────────────────────────────────────────────────────────────────
 
 class ElementItem(QGraphicsItem):
@@ -208,10 +258,12 @@ class ElementItem(QGraphicsItem):
         self.element    = element
         self._entry     = catalogue.entry(type(element).__name__)
         self._colour    = QColor(self._entry.colour)
+        self._tile      = QBrush(QColor(DIALOG_ICON_BG[element.category.value]))
         self._dots: dict[PortType, PortItem] = {}
         self._size        = card_size(element)
         self._series      = 0
         self._has_results = False
+        self._texts: _Texts | None = None   # as they are drawn, until something in them changes
         self._mark: Level | None  = None    # of the worst problem of the element
         self._wrong: tuple[str, ...] = ()   # the texts of those that give the mark
         self._dragged     = False       # since the mouse was pressed on this card
@@ -228,7 +280,7 @@ class ElementItem(QGraphicsItem):
     # ── Geometry ──────────────────────────────────────────────────────────────
 
     def boundingRect(self) -> QRectF:
-        return self._card_rect().adjusted(-CARD_MARGIN, -CARD_MARGIN, CARD_MARGIN, CARD_MARGIN)
+        return self._bounds
 
     def _card_rect(self) -> QRectF:
         return QRectF(QPointF(), self._size)
@@ -261,6 +313,7 @@ class ElementItem(QGraphicsItem):
         """How many links come in and go out. A dot with a link is filled, and a chart shows how many it has."""
         if inputs != self._series:
             self._series = inputs
+            self._texts  = None
             self._write_tooltip()
         for side, count in ((PortType.INPUT, inputs), (PortType.OUTPUT, outputs)):
             if side in self._dots:
@@ -292,17 +345,18 @@ class ElementItem(QGraphicsItem):
         option:   QStyleOptionGraphicsItem,
         widget=None,
     ) -> None:
+        """Many cards are drawn at each move of the mouse, so what stays the same is not worked out here."""
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = self._card_rect()
+        if self._texts is None:
+            self._texts = self._lay_out()
 
-        self._paint_shadow(painter, r)
-        self._paint_background(painter, r)
+        self._paint_shadow(painter)
+        self._paint_background(painter)
         self._paint_icon(painter)
-        self._paint_name(painter)
-        self._paint_second_line(painter)
+        self._paint_texts(painter, self._texts)
         self._paint_mark(painter)
 
-    def _paint_shadow(self, painter: QPainter, r: QRectF) -> None:
+    def _paint_shadow(self, painter: QPainter) -> None:
         """
         A soft shadow, within boundingRect(). It must not become a
         QGraphicsDropShadowEffect again: the scene then files the card and its dots
@@ -310,63 +364,65 @@ class ElementItem(QGraphicsItem):
         the card is taken off the scene. So a deleted card could be left behind in
         the scene, which aborts the app as soon as that part is drawn.
         """
-        colour = QColor(CARD_SHADOW)
-        for larger_by, opacity in CARD_SHADOW_LAYERS.items():
-            layer = r.adjusted(-larger_by, -larger_by, larger_by, larger_by)
-            path  = QPainterPath()
-            path.addRoundedRect(layer.translated(0, CARD_SHADOW_DROP),
-                                CARD_CORNER_R + larger_by, CARD_CORNER_R + larger_by)
-            colour.setAlpha(opacity)
-            painter.fillPath(path, colour)
+        for layer, brush in _shadow(self._size.width()):
+            painter.fillPath(layer, brush)
 
-    def _paint_background(self, painter: QPainter, r: QRectF) -> None:
-        path = QPainterPath()
-        path.addRoundedRect(r, CARD_CORNER_R, CARD_CORNER_R)
-
-        painter.fillPath(path, QColor(PANEL_BG))
-
-        if self.isSelected():
-            pen = QPen(QColor(SEL_BLUE), CARD_SELECTED_W)
-        else:
-            pen = QPen(QColor(BORDER_SUBTLE), CARD_BORDER_W)
-        painter.strokePath(path, pen)
+    def _paint_background(self, painter: QPainter) -> None:
+        outline = _outline(self._size.width())
+        painter.fillPath(outline, _BACKGROUND)
+        painter.strokePath(outline, _SELECTED if self.isSelected() else _BORDER)
 
     def _paint_icon(self, painter: QPainter) -> None:
         """The icon on a small tile in a tint of its colour."""
-        top  = (CARD_HEIGHT - CARD_TILE) / 2
-        tile = QPainterPath()
-        tile.addRoundedRect(QRectF(CARD_PADDING_H, top, CARD_TILE, CARD_TILE), CARD_TILE_R, CARD_TILE_R)
-        painter.fillPath(tile, QColor(DIALOG_ICON_BG[self.element.category.value]))
-        inside = (CARD_TILE - CARD_ICON) / 2
-        painter.drawPixmap(QPointF(CARD_PADDING_H + inside, top + inside), self._entry.pixmap(CARD_ICON))
+        painter.fillPath(_TILE, self._tile)
+        painter.drawPixmap(_ICON_AT, self._entry.pixmap(CARD_ICON))
 
-    def _paint_name(self, painter: QPainter) -> None:
-        room = QRectF(_TEXT_X, CARD_NAME_Y, _text_width(self._size.width()), CARD_NAME_H)
-        font = _name_font()
-        name = QFontMetrics(font).elidedText(self.element.name, Qt.TextElideMode.ElideRight, int(room.width()))
-        self._paint_text(painter, room, name, font, TEXT_PRIMARY)
+    def _lay_out(self) -> _Texts:
+        """
+        The name and the second line, as much of them as has room. The second line has a small bar
+        before it for a store, if both have room, and a green dot at its end for a chart with results.
+        """
+        width     = _text_width(self._size.width())
+        name_font = _name_font()
+        name      = QFontMetrics(name_font).elidedText(self.element.name, Qt.TextElideMode.ElideRight, width)
+        name_room = QRectF(_TEXT_X, CARD_NAME_Y, width, CARD_NAME_H)
 
-    def _paint_second_line(self, painter: QPainter) -> None:
-        """
-        With a small bar before it for a store, if both have room, and a green dot at its end for
-        a chart with results.
-        """
-        room = QRectF(_TEXT_X, CARD_LINE_Y, _text_width(self._size.width()), CARD_LINE_H)
+        room = QRectF(_TEXT_X, CARD_LINE_Y, width, CARD_LINE_H)
         text, font = second_line(self.element, self._series), _line_font()
         width_of   = QFontMetrics(font).horizontalAdvance
         full       = _fullness(self.element)
+        bar = results = None
         if full is not None and _BESIDE_BAR + width_of(text) <= room.width():
-            bar = QRectF(room.left(), room.center().y() - CARD_BAR_H / 2, CARD_BAR_W, CARD_BAR_H)
-            self._paint_bar(painter, bar, full)
+            bar = self._bar(QRectF(room.left(), room.center().y() - CARD_BAR_H / 2, CARD_BAR_W, CARD_BAR_H), full)
             room.setLeft(room.left() + _BESIDE_BAR)
         if self._has_results:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(OK_GREEN))
-            painter.drawEllipse(QPointF(room.right() - CARD_RESULTS_R, room.center().y()),
-                                CARD_RESULTS_R, CARD_RESULTS_R)
+            results = QPointF(room.right() - CARD_RESULTS_R, room.center().y())
             room.setRight(room.right() - 2 * CARD_RESULTS_R - CARD_LINE_GAP)
         text = shortened(text, room.width(), width_of, in_words=_shows_formula(self.element))
-        self._paint_text(painter, room, text, font, TEXT_SECONDARY)
+        return _Texts(name, name_font, name_room, text, font, room, bar, results)
+
+    @staticmethod
+    def _bar(bar: QRectF, full: float) -> tuple[QPainterPath, QPainterPath]:
+        track, filled = _rounded(bar, CARD_BAR_H / 2), QPainterPath()
+        filled.addRect(QRectF(bar.left(), bar.top(), bar.width() * full, bar.height()))
+        return track, track.intersected(filled)
+
+    @staticmethod
+    def _paint_texts(painter: QPainter, texts: _Texts) -> None:
+        painter.setFont(texts.name_font)
+        painter.setPen(_NAME_PEN)
+        painter.drawText(texts.name_room, _IN_THE_MIDDLE, texts.name)
+        if texts.bar is not None:
+            track, filled = texts.bar
+            painter.fillPath(track, QColor(SURFACE_ACTIVE))
+            painter.fillPath(filled, QColor(CAT_STOCK))
+        if texts.results is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(OK_GREEN))
+            painter.drawEllipse(texts.results, CARD_RESULTS_R, CARD_RESULTS_R)
+        painter.setFont(texts.line_font)
+        painter.setPen(_LINE_PEN)
+        painter.drawText(texts.line_room, _IN_THE_MIDDLE, texts.line)
 
     def _paint_mark(self, painter: QPainter) -> None:
         """Red if a problem of the element stops the run, else amber."""
@@ -377,20 +433,6 @@ class ElementItem(QGraphicsItem):
                                (ERR_RED if self._mark is Level.ERROR else WARN_AMBER, CARD_MARK_R)):
             painter.setBrush(QColor(colour))
             painter.drawEllipse(self._mark_middle(), radius, radius)
-
-    @staticmethod
-    def _paint_bar(painter: QPainter, bar: QRectF, full: float) -> None:
-        track, filled = QPainterPath(), QPainterPath()
-        track.addRoundedRect(bar, CARD_BAR_H / 2, CARD_BAR_H / 2)
-        filled.addRect(QRectF(bar.left(), bar.top(), bar.width() * full, bar.height()))
-        painter.fillPath(track, QColor(SURFACE_ACTIVE))
-        painter.fillPath(track.intersected(filled), QColor(CAT_STOCK))
-
-    @staticmethod
-    def _paint_text(painter: QPainter, room: QRectF, text: str, font: QFont, colour: str) -> None:
-        painter.setFont(font)
-        painter.setPen(QColor(colour))
-        painter.drawText(room, Qt.TextFlag.TextSingleLine | Qt.AlignmentFlag.AlignVCenter, text)
 
     # ── State setters ─────────────────────────────────────────────────────────
 
@@ -409,7 +451,9 @@ class ElementItem(QGraphicsItem):
         self.refresh()
 
     def set_has_results(self, v: bool) -> None:
-        self._has_results = v
+        if v != self._has_results:
+            self._has_results = v
+            self._texts       = None
         self.update()
 
     def set_mark(self, level: Level | None, texts: Sequence[str] = ()) -> None:
@@ -432,7 +476,9 @@ class ElementItem(QGraphicsItem):
         be told before it changes, or a deleted card can crash the app.
         """
         self.prepareGeometryChange()
-        self._size = card_size(self.element)
+        self._size   = card_size(self.element)
+        self._bounds = self._card_rect().adjusted(-CARD_MARGIN, -CARD_MARGIN, CARD_MARGIN, CARD_MARGIN)
+        self._texts  = None
         self._place_dots()
         self._write_tooltip()
         self.update()
