@@ -90,10 +90,10 @@ def test_the_hawkesbury_model():
     assert tidied(graph) == {
         "Daily_Rainfall": (60, 200), "RunoffCoeff": (60, 260), "PET": (60, 320), "GW_Baseflow": (60, 380),
         "RunoffRate": (300, 260), "ActualET": (300, 320),
-        "NetSoilInflow": (540, 280),
-        "SoilMoisture": (780, 280),
-        "ShallowGroundwater": (1020, 280),
-        "Groundwater_Plot": (1260, 260), "SoilMoisture_Plot": (1260, 320),
+        "NetSoilInflow": (540, 300),
+        "SoilMoisture": (780, 300),
+        "ShallowGroundwater": (1020, 360),
+        "SoilMoisture_Plot": (1260, 260), "Groundwater_Plot": (1260, 320),
     }
 
 
@@ -141,8 +141,11 @@ def test_a_loop_is_walked_from_the_element_that_was_added_first():
 
 
 def test_charts_stand_in_one_last_column():
-    """Also one that shows an element of the first column, and one without a link."""
-    assert letters(model("aXbcYZ", "ab bc aX cY")) == "a b c XYZ"
+    """
+    Also X, which shows an element of the first column, and Z, which has no link. The lane of a
+    runs below b and c, so X stands below Y.
+    """
+    assert letters(model("aXbcYZ", "ab bc aX cY")) == "a b c YXZ"
     assert letters(model("XY")) == "XY"
     assert letters(model("aX")) == "a X"
 
@@ -198,6 +201,49 @@ def test_with_the_same_height_the_one_added_first_is_above():
     assert letters(model("cab", "", at)) == "cab"
 
 
+# ── Lanes: room for links that pass a column ──────────────────────────────────
+
+def test_a_link_that_passes_a_column_runs_clear_of_its_card():
+    """From a to c it is a straight line, between b and the lane below b."""
+    places = tidied(model("abc", "ab bc ac"))
+    assert places == {"a": (0, 40), "b": (240, 0), "c": (480, 40)}
+    middle, top = places["a"][1] + 20, places["b"][1]
+    assert middle == places["c"][1] + 20
+    assert middle <= top - 10 or middle >= top + 40 + 10
+
+
+def test_a_source_has_one_lane_in_a_column_for_all_its_links():
+    """With three lanes, the column of a would be the highest, and a at its top."""
+    places = tidied(model("saXYZ", "sa sX sY sZ"))
+    assert {name: y for name, (_, y) in places.items()} == {"s": 60, "a": 40, "X": 0, "Y": 60, "Z": 120}
+
+
+def test_a_lane_makes_no_column_wider_and_has_no_place():
+    graph = model("abcd", "ab bc cd ad")
+    sizes = {id_: (width, 40.0) for id_, width in zip(graph.elements, (180.0, 120.0, 140.0, 160.0))}
+    places = tidy(graph, sizes)
+    assert list(places) == list(graph.elements)
+    assert [x for x, _ in places.values()] == [0, 260, 460, 680]
+
+
+def test_a_link_that_closes_a_loop_has_no_lane():
+    assert tidied(model("abcd", "ab bc cd da")) == tidied(model("abcd", "ab bc cd"))
+
+
+def test_a_card_is_in_the_order_of_the_lane_beside_it():
+    """The lane of p runs below t, so u, from x and p, stands below v, though p itself is above t."""
+    graph = model("apxyzwtuv", "ax ay az aw at xu pu zv")
+    assert letters(graph) == "ap xyzwt vu"
+    places = tidied(graph)
+    assert places["p"][1] < places["t"][1]
+
+
+def test_the_corner_stays_also_below_a_lane():
+    """The lane of p is the top of the highest column."""
+    places = tidied(model("paxyzu", "ax ay az xu pu"))
+    assert places == {"p": (0, 0), "a": (0, 60), "x": (240, 0), "y": (240, 60), "z": (240, 120), "u": (480, 20)}
+
+
 # ── Places ────────────────────────────────────────────────────────────────────
 
 def test_the_distances():
@@ -208,7 +254,7 @@ def test_the_distances():
 
 
 def test_the_columns_are_centred_on_the_highest():
-    places = tidied(model("abcdexyz", "ax bx cy dy ez xz"))
+    places = tidied(model("abcdexyz", "ax bx cy dy ey xz"))
     assert [places[name][1] for name in "abcde"] == [0, 60, 120, 180, 240]
     assert [places[name][1] for name in "xy"] == [80, 140]      # 90 and 150 are not on the grid
     assert places["z"] == (480, 120)
@@ -225,20 +271,8 @@ def test_cards_of_any_size():
     assert places == {"a": (0, 0), "b": (0, 80), "c": (220, 40)}
 
 
-@pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: path.stem)
-@pytest.mark.parametrize("width", [120.0, 180.0])
-def test_no_two_cards_touch_in_the_examples(path, width):
-    graph, _, _ = ModelSerialiser.load(path)
-    sizes  = same_sizes(graph, width)
-    places = tidy(graph, sizes)
-    assert_no_two_touch(places, sizes)
-    assert all(x % 20 == y % 20 == 0 for x, y in places.values())
-
-
-@pytest.mark.parametrize("seed", range(50))
-def test_any_model(seed):
+def assert_the_rules_hold(graph, sizes):
     """On the grid, apart, at the old corner, the same the second time, and the model is not changed by it."""
-    graph, sizes = random_model(seed)
     before = [(one.id, one.position) for one in graph.elements.values()], list(graph.connections)
     places = tidy(graph, sizes)
     assert ([(one.id, one.position) for one in graph.elements.values()], list(graph.connections)) == before
@@ -249,6 +283,18 @@ def test_any_model(seed):
     assert abs(now[0] - was[0]) <= 10 and abs(now[1] - was[1]) <= 10
     editing.move(graph, places)
     assert tidy(graph, sizes) == places
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: path.stem)
+@pytest.mark.parametrize("width", [120.0, 180.0])
+def test_the_examples(path, width):
+    graph, _, _ = ModelSerialiser.load(path)
+    assert_the_rules_hold(graph, same_sizes(graph, width))
+
+
+@pytest.mark.parametrize("seed", range(50))
+def test_any_model(seed):
+    assert_the_rules_hold(*random_model(seed))
 
 
 def test_the_graph_is_not_changed():

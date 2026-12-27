@@ -11,10 +11,11 @@ from hydrosim.model.base import ElementCategory
 from hydrosim.model.graph import ModelGraph
 
 # Distances on the canvas, in pixels at 100 %. They stand here as the places are worked out here,
-# without the window. The look takes the grid from here, see GRID_SPACING in theme.py
+# without the window. The look takes the grid and the height of a card from here, see theme.py
 GRID            = 20
 BETWEEN_COLUMNS = 80    # both are whole steps of the grid
 BETWEEN_CARDS   = 20
+CARD_HEIGHT     = 40    # a lane is as high as a card, see tidy()
 
 
 def tidy(graph: ModelGraph, sizes: Mapping[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
@@ -23,6 +24,9 @@ def tidy(graph: ModelGraph, sizes: Mapping[str, tuple[float, float]]) -> dict[st
     of the last of its sources, and the charts in a column of their own at the right end. The upper
     left corner of the whole stays where it is. All places are on the grid, and no two cards touch.
     The graph is not changed.
+
+    An element with links that reach further than the next column has a lane in every column between:
+    free room as high as a card, which stands in the order of the column like one.
     """
     elements = graph.elements
     if not elements:
@@ -37,29 +41,49 @@ def tidy(graph: ModelGraph, sizes: Mapping[str, tuple[float, float]]) -> dict[st
         sources[target].append(source)
     with_links = {element_id for ends in linked for element_id in ends}
 
-    middles: dict[str, float] = {}      # of the cards that have their place, from the top of the whole
+    columns = _columns(graph, linked)
+    number  = {element_id: n for n, column in enumerate(columns) for element_id in column}
+    last    = dict(number)      # the last column that the links of each element reach
+    for source, target in linked:
+        last[source] = max(last[source], number[target])
+    lanes   = [[element_id for element_id in elements if number[element_id] < n < last[element_id]]
+               for n in range(len(columns))]
 
-    def rank(element_id: str) -> tuple:
+    middles: dict[str, float] = {}      # in the column to the left: of each card, and of each lane by its element
+
+    def rank(element_id: str, is_lane: bool) -> tuple:
         """What decides the order in a column, the first of these before the next."""
+        if is_lane:
+            return False, middles[element_id], True, False, 0.0, added[element_id]
         placed = [middles[source] for source in sources[element_id] if source in middles]
-        return (not placed, sum(placed) / len(placed) if placed else 0.0, element_id not in with_links,
+        return (not placed, sum(placed) / len(placed) if placed else 0.0, False, element_id not in with_links,
                 elements[element_id].position[1], added[element_id])
 
-    columns = _columns(graph, linked)
-    room    = {element_id: _up_to_grid(sizes[element_id][1]) + BETWEEN_CARDS for element_id in elements}
-    heights = [sum(room[element_id] for element_id in column) - BETWEEN_CARDS for column in columns]
+    def room(element_id: str) -> int:
+        return _up_to_grid(sizes[element_id][1]) + BETWEEN_CARDS
+
+    heights = [sum(map(room, column)) + len(passing) * (CARD_HEIGHT + BETWEEN_CARDS) - BETWEEN_CARDS
+               for column, passing in zip(columns, lanes)]
     highest = max(heights)
     left    = _on_grid(min(element.position[0] for element in elements.values()))
     top     = _on_grid(min(element.position[1] for element in elements.values()))
     places  = {}
-    for column, height in zip(columns, heights):
-        down = _on_grid((highest - height) / 2)
-        for element_id in sorted(column, key=rank):
-            places[element_id]  = (float(left), float(top + down))
-            middles[element_id] = down + sizes[element_id][1] / 2
-            down += room[element_id]
-        left += _up_to_grid(max(sizes[element_id][0] for element_id in column)) + BETWEEN_COLUMNS
-    return places
+    for column, passing, height in zip(columns, lanes, heights):
+        slots = [(element_id, False) for element_id in column] + [(element_id, True) for element_id in passing]
+        slots.sort(key=lambda slot: rank(*slot))
+        down, here = _on_grid((highest - height) / 2), {}
+        for element_id, is_lane in slots:
+            if is_lane:
+                here[element_id] = down + CARD_HEIGHT / 2
+                down += CARD_HEIGHT + BETWEEN_CARDS
+            else:
+                places[element_id] = (float(left), down)
+                here[element_id]   = down + sizes[element_id][1] / 2
+                down += room(element_id)
+        middles = here
+        left   += _up_to_grid(max(sizes[element_id][0] for element_id in column)) + BETWEEN_COLUMNS
+    first = min(down for _, down in places.values())        # above it can be a lane
+    return {element_id: (x, float(top + down - first)) for element_id, (x, down) in places.items()}
 
 
 def all_in_one_place(graph: ModelGraph) -> bool:

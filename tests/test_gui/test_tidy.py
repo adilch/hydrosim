@@ -220,6 +220,36 @@ def test_while_a_card_is_dragged(window, qtbot):
     assert_in_step(window)
 
 
+def links_behind_cards(window):
+    """The links that pass behind a card, without its shadow, that is neither their source nor their target."""
+    cards, found = window._scene.element_items.values(), []
+    for shown in window._scene.connection_items.values():
+        link = shown.connection
+        path = shown.mapToScene(shown.path())
+        line = [path.pointAtPercent(n / 500) for n in range(501)]
+        others = [card.mapRectToScene(card._card_rect()) for card in cards
+                  if card.element.id not in (link.from_element_id, link.to_element_id)]
+        if any(card.contains(point) for card in others for point in line):
+            found.append(tuple(dot.parentItem().element.name for dot in (shown.from_port_item, shown.to_port_item)))
+    return found
+
+
+# Without lanes there were 4, 0, 7 and 5. None is not possible: a link is one curve from dot to dot
+@pytest.mark.parametrize("name, most", [
+    (HAWKESBURY, 2), ("simple_water_balance", 0), ("water_supply_system", 5), (BLUE_MOUNTAINS, 0)])
+def test_few_links_pass_behind_cards(real_font, window, name, most):
+    open_example(window, name)
+    window._act_tidy.trigger()
+    assert len(links_behind_cards(window)) <= most
+
+
+def test_the_links_of_a_store_do_not_look_like_those_of_the_next(real_font, window):
+    """Those to its chart came out from behind the other store."""
+    open_example(window, HAWKESBURY)
+    window._act_tidy.trigger()
+    assert ("SoilMoisture", "SoilMoisture_Plot") not in links_behind_cards(window)
+
+
 # ── Files with all elements in one place ──────────────────────────────────────
 
 def test_a_file_with_all_in_one_place_opens_tidied(window):
@@ -275,8 +305,8 @@ def test_the_charts_of_the_model_are_those_of_the_catalogue():
     assert charts == {entry.type_name for entry in catalogue.ENTRIES if entry.group == catalogue.RESULTS}
 
 
-def test_there_is_one_grid():
-    assert theme.GRID_SPACING == layout.GRID
+def test_the_window_has_the_measures_of_the_layout():
+    assert theme.GRID_SPACING == layout.GRID and theme.CARD_HEIGHT == layout.CARD_HEIGHT
 
 
 def test_the_icon_has_the_form_of_the_others(qapp):
