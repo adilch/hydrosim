@@ -4,16 +4,19 @@ ConnectionItem — bezier curve arrow from the right dot of one card to the left
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
     QBrush, QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF,
+    QTransform,
 )
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
-    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_STROKE_OPACITY, CONN_STROKE_W,
+    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_GROUP_BEND, CONN_GROUP_LEAN,
+    CONN_STROKE_OPACITY, CONN_STROKE_W,
     CONN_SELECTED_W, CONN_ENDPOINT_R, SEL_BLUE, ARROW_SIZE,
 )
 from hydrosim.model.base import Connection
@@ -30,17 +33,24 @@ def _adaptive_offset(start: QPointF, end: QPointF) -> float:
     return max(50.0, min(dx * 0.45, 200.0))
 
 
-def _bezier_path(start: QPointF, end: QPointF, offset: float | None = None) -> tuple:
+def _bezier_path(start: QPointF, end: QPointF, aside: float = 0, reach: float = 0) -> tuple:
     """
     Cubic bezier departing rightward from start, arriving leftward at end.
     P0 = start,  P1 = start + (offset, 0),
     P2 = end - (offset, 0),  P3 = end.
-    offset is adaptive by default.
+
+    For links side by side, `aside` is how far below the middle of the dots this one ends, and
+    `reach` how far the outermost does. Where they run steeply they would nearly touch if they were
+    only one below the other, so P1 and P2 move sideways too. The bends are wider then, or the
+    links would come together there. Links that turn back to the left are only one below the other.
     """
-    if offset is None:
-        offset = _adaptive_offset(start, end)
-    ctrl1 = QPointF(start.x() + offset, start.y())
-    ctrl2 = QPointF(end.x()   - offset, end.y())
+    offset, lean = _adaptive_offset(start, end), 0.0
+    if reach and end.x() > start.x():
+        down   = end.y() - start.y()
+        offset = reach + max(offset, CONN_GROUP_BEND * math.sqrt(abs(down)), CONN_GROUP_LEAN * reach)
+        lean   = -CONN_GROUP_LEAN * aside * ((down > 0) - (down < 0))
+    ctrl1 = QPointF(start.x() + offset + lean, start.y())
+    ctrl2 = QPointF(end.x()   - offset + lean, end.y())
     path  = QPainterPath()
     path.moveTo(start)
     path.cubicTo(ctrl1, ctrl2, end)
@@ -69,7 +79,7 @@ class ConnectionItem(QGraphicsPathItem):
     Visual representation of one Connection between two elements.
     Renders as a cubic bezier with a filled arrowhead at the destination.
     `aside` is how far below the middle of the two dots it begins and ends, for
-    links side by side.
+    links side by side, and `reach` how far the outermost of them does.
     """
 
     def __init__(
@@ -79,13 +89,15 @@ class ConnectionItem(QGraphicsPathItem):
         to_port_item:    "PortItem",   # type: ignore
         category:        str,          # source element category
         aside:           float = 0,
+        reach:           float = 0,
     ):
         super().__init__()
         self.connection     = connection
         self.from_port_item = from_port_item
         self.to_port_item   = to_port_item
         self._category      = category
-        self._aside         = QPointF(0, aside)
+        self._aside         = aside
+        self._reach         = reach
 
         # Cached geometry — updated by update_path(), read by paint()
         # so paint() never calls mapToScene() independently (avoids drag glitch)
@@ -113,9 +125,10 @@ class ConnectionItem(QGraphicsPathItem):
         at the outer edge of the port dot, not its hidden centre.
         Called whenever either connected element moves.
         """
-        self._start = self.from_port_item.scene_connection_point() + self._aside
-        self._end   = self.to_port_item.scene_connection_point() + self._aside
-        path, self._ctrl2 = _bezier_path(self._start, self._end)
+        beside = QPointF(0, self._aside)
+        self._start = self.from_port_item.scene_connection_point() + beside
+        self._end   = self.to_port_item.scene_connection_point() + beside
+        path, self._ctrl2 = _bezier_path(self._start, self._end, self._aside, self._reach)
         self.setPath(path)
         self.update()
 
@@ -124,6 +137,19 @@ class ConnectionItem(QGraphicsPathItem):
         around = QPainterPathStroker()
         around.setWidth(2 * CONN_CLICK_REACH)
         return around.createStroke(self.path())
+
+    def distance_to(self, place: QPointF) -> float:
+        """How far a place of the scene is from the line."""
+        finer = 8       # Qt makes straight pieces of the curve, which are shorter if it is enlarged
+        line, = self.path().toSubpathPolygons(QTransform.fromScale(finer, finer))
+        x, y  = place.x() * finer, place.y() * finer
+        nearest = math.inf
+        for a, b in pairwise(line):
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            length = dx * dx + dy * dy
+            along  = max(0, min(1, ((x - a.x()) * dx + (y - a.y()) * dy) / length)) if length else 0
+            nearest = min(nearest, math.hypot(a.x() + along * dx - x, a.y() + along * dy - y))
+        return nearest / finer
 
     # ── Style ─────────────────────────────────────────────────────────────────
 
@@ -170,6 +196,18 @@ class ConnectionItem(QGraphicsPathItem):
         # ── Arrowhead at destination ─────────────────────────────────────
         arrow = _arrowhead(self._end, self._ctrl2)
         painter.drawPolygon(arrow)
+
+    # ── Mouse ─────────────────────────────────────────────────────────────────
+
+    def mousePressEvent(self, event) -> None:
+        """Leave the click to another link under the pointer whose line is nearer."""
+        place  = event.scenePos()
+        others = [shown for shown in self.scene().items(place)
+                  if isinstance(shown, ConnectionItem) and shown is not self]
+        if any(other.distance_to(place) < self.distance_to(place) for other in others):
+            event.ignore()      # Qt then asks the next one under the pointer
+            return
+        super().mousePressEvent(event)
 
     # ── Hover ─────────────────────────────────────────────────────────────────
 

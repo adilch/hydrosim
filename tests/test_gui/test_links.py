@@ -1,10 +1,12 @@
 """Links that can be told apart: side by side, faded beside a selection, and easy to click. And the grid behind them."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter
 
+from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.scene import HydroScene, grid_step
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -139,6 +141,75 @@ def test_links_from_one_output_are_in_the_order_of_the_inputs(window):
     assert places == {"inflow": middle - 3, "outflow": middle + 3}
 
 
+def corners(link):
+    """The four points that make the curve of a link."""
+    path = link.path()
+    assert path.elementCount() == 4
+    return [QPointF(path.elementAt(n).x, path.elementAt(n).y) for n in range(4)]
+
+
+def nearest(first, second):
+    """The smallest distance between two links, along all of their length."""
+    def points(link, count):
+        t = np.linspace(0, 1, count)[:, None]
+        a, b, c, d = (np.array([corner.x(), corner.y()]) for corner in corners(link))
+        return (1 - t)**3 * a + 3 * (1 - t)**2 * t * b + 3 * (1 - t) * t**2 * c + t**3 * d
+
+    places, line = points(first, 201), points(second, 401)
+    begins, steps = line[:-1], line[1:] - line[:-1]
+    along = np.clip(((places[:, None] - begins) * steps).sum(2) / (steps**2).sum(1), 0, 1)
+    return np.sqrt(((places[:, None] - begins - along[..., None] * steps)**2).sum(2).min())
+
+
+def put_chart(window, right, below):
+    """Move the chart until its dot is so far to the right of the dot of the store, and below it."""
+    start = item(window, "Store").dot(PortType.OUTPUT).scene_connection_point()
+    end   = item(window, "Chart").dot(PortType.INPUT).scene_connection_point()
+    away  = start + QPointF(right, below) - end
+    item(window, "Chart").moveBy(away.x(), away.y())
+
+
+@pytest.mark.parametrize("right", [80, 150, 300, 600])
+@pytest.mark.parametrize("count", [2, 3, 8])
+def test_links_of_a_group_are_apart_along_their_whole_length(window, count, right):
+    outputs = sorted((OUTPUTS * 3)[:count], key=OUTPUTS.index)
+    store_and_chart(window, outputs)
+    group = sorted(window._scene.connection_items.values(), key=lambda link: link.connection.to_port_name)
+    assert [link.connection.from_port_name for link in group] == outputs
+    too_near = {}
+    for below in (0, 150, 300, 600, -150, -300, -600):
+        put_chart(window, right, below)
+        for end in (0, 3):
+            heights = [corners(link)[end].y() for link in group]
+            assert np.diff(heights) == pytest.approx(6)
+        distance = min(nearest(*pair) for pair in zip(group, group[1:]))
+        if distance < 4:
+            too_near[below] = round(float(distance), 2)
+    assert not too_near
+
+
+def test_one_link_alone_keeps_its_curve(window):
+    store_and_chart(window, outputs=("storage",))
+    link, = window._scene.connection_items.values()
+    for right, reach in ((80, 50), (300, 135), (600, 200), (-200, 90)):
+        for below in (0, 150, -600):
+            put_chart(window, right, below)
+            start, first, second, end = corners(link)
+            assert end - start == QPointF(right, below)
+            assert (first - start, end - second) == (QPointF(reach, 0), QPointF(reach, 0))
+
+
+def test_links_that_turn_back_are_one_below_the_other(window):
+    """They would come together in the middle if they moved sideways like the others."""
+    store_and_chart(window)
+    group = links(window, "Store", "Chart")
+    for below in (150, -300):
+        put_chart(window, -200, below)
+        middle = corners(group["overflow"])
+        for output, beside in (("storage", -6), ("deficit", 6)):
+            assert corners(group[output]) == [corner + QPointF(0, beside) for corner in middle]
+
+
 # ── The links of the selection ────────────────────────────────────────────────
 
 def test_the_links_of_a_selected_card_stand_out(window):
@@ -196,6 +267,21 @@ def test_a_selected_link_stays_blue_beside_a_selected_card(window):
     assert faded(window) == links_of(window, "Store")
 
 
+def test_links_are_faded_once_when_the_model_is_drawn(window, monkeypatch):
+    """Not again for each selected link that is taken off the canvas."""
+    open_example(window, HAWKESBURY)
+    for shown in (*window._scene.element_items.values(), *window._scene.connection_items.values()):
+        shown.setSelected(True)
+    calls, original = [], ConnectionItem.set_faded
+    monkeypatch.setattr(ConnectionItem, "set_faded", lambda link, faded: (calls.append(link), original(link, faded)))
+    window._scene.sync(window._graph)
+    assert len(window._scene.connection_items) == 14
+    assert len(calls) == 14
+    calls.clear()
+    window._scene.clearSelection()      # it goes on as before afterwards
+    assert len(calls) == 14
+
+
 # ── A click on a link ─────────────────────────────────────────────────────────
 
 def test_a_click_near_a_link_selects_it(window, qtbot):
@@ -206,6 +292,64 @@ def test_a_click_near_a_link_selects_it(window, qtbot):
     assert click(window, qtbot, 300, 26 + 8) == []
     for y, output in ((14, "storage"), (20, "overflow"), (26, "deficit")):
         assert click(window, qtbot, 300, y) == [output]
+
+
+def click_on(window, qtbot, link, part, modifier=Qt.KeyboardModifier.NoModifier):
+    """Click exactly on the line of a link, at this part of its length, and give what is selected then."""
+    place = link.path().pointAtPercent(part)
+    window._canvas.centerOn(place)
+    qtbot.mouseClick(window._canvas.viewport(), LEFT, modifier, window._canvas.mapFromScene(place))
+    return set(window._scene.selectedItems())
+
+
+def wrong_clicks(window, qtbot, group):
+    """The links of which a click on their own line does not select them alone, and where."""
+    return [(link.toolTip(), part) for link in group for part in (0.25, 0.5, 0.75)
+            if click_on(window, qtbot, link, part) != {link}]
+
+
+@pytest.mark.parametrize("chart_at", [(300.0, 150.0), (300.0, 300.0), (260.0, 600.0), (300.0, -300.0)])
+def test_a_click_on_a_sloping_link_selects_it(window, qtbot, chart_at):
+    store_and_chart(window, chart_at=chart_at)
+    assert wrong_clicks(window, qtbot, links(window, "Store", "Chart").values()) == []
+
+
+@pytest.mark.parametrize("name, count", [(HAWKESBURY, 2), ("BlueMountains_Reservoir_2020", 2),
+                                         ("water_supply_system", 4)])
+def test_a_click_on_a_link_in_the_examples(window, qtbot, name, count):
+    open_example(window, name)
+    window._canvas.zoom_reset()
+    ends = [(link.from_port_item, link.to_port_item) for link in window._scene.connection_items.values()]
+    group = [link for link in window._scene.connection_items.values()
+             if ends.count((link.from_port_item, link.to_port_item)) > 1]
+    assert len(group) == count
+    assert wrong_clicks(window, qtbot, group) == []
+
+
+def test_a_click_between_two_links_takes_the_nearer(window, qtbot):
+    store_and_chart(window)         # three level lines, at 14, 20 and 26
+    assert click(window, qtbot, 300, 16) == ["storage"]
+    assert click(window, qtbot, 300, 18) == ["overflow"]
+    assert click(window, qtbot, 300, 22) == ["overflow"]
+    assert click(window, qtbot, 300, 24) == ["deficit"]
+
+
+def test_ctrl_click_adds_a_link_and_takes_it_away(window, qtbot):
+    store_and_chart(window, chart_at=(300.0, 300.0))
+    group, ctrl = links(window, "Store", "Chart"), Qt.KeyboardModifier.ControlModifier
+    first, second = group["storage"], group["overflow"]
+    assert click_on(window, qtbot, first, 0.5) == {first}
+    assert click_on(window, qtbot, second, 0.5, ctrl) == {first, second}
+    assert click_on(window, qtbot, first, 0.5, ctrl) == {second}
+
+
+def test_delete_after_a_click_on_a_sloping_link(window, qtbot):
+    store_and_chart(window, chart_at=(300.0, 300.0))
+    chosen = links(window, "Store", "Chart")["overflow"]
+    click_on(window, qtbot, chosen, 0.5)
+    press(window, qtbot, Qt.Key.Key_Delete)
+    assert set(links(window, "Store", "Chart")) == {"storage", "deficit"}
+    assert_in_step(window)
 
 
 def test_a_click_in_the_bend_of_a_link_does_not_select_it(window, qtbot):

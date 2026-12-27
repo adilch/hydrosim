@@ -62,7 +62,8 @@ class HydroScene(QGraphicsScene):
         self._drag_from_port:  PortItem | None   = None
         self._temp_line:       "TempConnectionItem | None" = None  # type: ignore
 
-        self.selectionChanged.connect(self._fade_links)
+        self._syncing = False
+        self.selectionChanged.connect(self._on_selection_changed)
 
     # ── Background dot grid ───────────────────────────────────────────────────
 
@@ -90,6 +91,14 @@ class HydroScene(QGraphicsScene):
         selected, also when graph and elements are new objects, as after an undo.
         All links are redrawn. A drag in progress is ended, see end_drag().
         """
+        self._syncing = True
+        try:
+            self._show(graph)
+        finally:
+            self._syncing = False
+        self._fade_links()
+
+    def _show(self, graph: ModelGraph) -> None:
         self.end_drag()
 
         for link_item in self.connection_items.values():
@@ -108,8 +117,7 @@ class HydroScene(QGraphicsScene):
         drawn = [connection for connection in graph.connections.values() if self._has_both_ends(connection)]
         aside = self._side_by_side(drawn)
         for connection in drawn:
-            self._draw_link(connection, aside[connection.id])
-        self._fade_links()
+            self._draw_link(connection, *aside[connection.id])
         into   = Counter(connection.to_element_id for connection in drawn)
         out_of = Counter(connection.from_element_id for connection in drawn)
         for element_id, element_item in self.element_items.items():
@@ -121,10 +129,11 @@ class HydroScene(QGraphicsScene):
         target = self.element_items[connection.to_element_id].element
         return connection.from_port_name in source.output_ports and connection.to_port_name in target.input_ports
 
-    def _side_by_side(self, connections: Iterable[Connection]) -> dict[str, float]:
+    def _side_by_side(self, connections: Iterable[Connection]) -> dict[str, tuple[float, float]]:
         """
-        How far below the middle of the dots each link ends, by its id. Those from one element to
-        the same other one lie around the middle, in the order of the outputs, then of the inputs.
+        How far below the middle of the dots each link ends, and how far the outermost beside it
+        does, by its id. Those from one element to the same other one lie around the middle, in the
+        order of the outputs, then of the inputs.
         """
         together = defaultdict(list)
         for connection in connections:
@@ -134,18 +143,23 @@ class HydroScene(QGraphicsScene):
             outputs = list(self.element_items[from_id].element.output_ports)
             inputs  = list(self.element_items[to_id].element.input_ports)
             group.sort(key=lambda link: (outputs.index(link.from_port_name), inputs.index(link.to_port_name)))
+            reach = (len(group) - 1) / 2 * CONN_GAP
             for n, connection in enumerate(group):
-                aside[connection.id] = (n - (len(group) - 1) / 2) * CONN_GAP
+                aside[connection.id] = n * CONN_GAP - reach, reach
         return aside
 
-    def _draw_link(self, connection: Connection, aside: float) -> None:
+    def _draw_link(self, connection: Connection, aside: float, reach: float) -> None:
         from_item = self.element_items[connection.from_element_id]
         to_item   = self.element_items[connection.to_element_id]
         link_item = ConnectionItem(
             connection, from_item.dot(PortType.OUTPUT), to_item.dot(PortType.INPUT),
-            from_item.element.category.value, aside)
+            from_item.element.category.value, aside, reach)
         self.connection_items[connection.id] = link_item
         self.addItem(link_item)
+
+    def _on_selection_changed(self) -> None:
+        if not self._syncing:       # else each selected link that is taken off would count as a change
+            self._fade_links()
 
     def _fade_links(self) -> None:
         """While cards are selected, fade the links that neither belong to one of them nor are selected."""
