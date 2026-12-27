@@ -5,7 +5,7 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QCheckBox
 
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -14,12 +14,12 @@ from hydrosim.model.elements import (
 )
 from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, contrast, draw_link, element, item, move_mouse_to, open_example, press, state,
+    LEFT, assert_in_step, contrast, draw_link, element, item, move_mouse_to, open_example, press, repeat, state,
 )
 from tests.test_gui.test_cards import show
 from tests.test_gui.test_details_panel import drag_edge, pages, rect_in, select, small  # noqa: F401 (a fixture)
 from tests.test_gui.test_details_typing import steps
-from tests.test_gui.test_details_values import box, fill, reason, values
+from tests.test_gui.test_details_values import box, editor, fill, reason, values
 from tests.test_gui.test_undo import HAWKESBURY
 
 TAB, ENTER, SPACE = Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Space
@@ -54,6 +54,16 @@ def click(window, button) -> None:
     middle = window.mapFromGlobal(button.mapToGlobal(button.rect().center()))
     assert window.childAt(middle) is button
     QTest.mouseClick(button, LEFT)
+    QApplication.processEvents()
+
+
+def second_press(window, place) -> None:
+    """The second press of a double click at a place of the window, as Qt sends it, and its release."""
+    handle = window.windowHandle()
+    for kind, held in ((QEvent.Type.MouseButtonDblClick, LEFT),
+                       (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+        QApplication.sendEvent(handle, QMouseEvent(
+            kind, QPointF(place), handle.mapToGlobal(QPointF(place)), LEFT, held, Qt.KeyboardModifier.NoModifier))
     QApplication.processEvents()
 
 
@@ -231,6 +241,71 @@ def test_a_click_on_a_name_shows_that_element(window):
     assert rows(window) == ([("series_1", "Lake.overflow"), ("series_2", "Lake.storage")], [])
 
 
+def no_limit(window):
+    return rect_in(window, editor(window, "upper_bound").findChild(QCheckBox)).center()
+
+
+def arrow_up(window):
+    number = rect_in(window, box(window, "upper_bound"))
+    return QPoint(number.right() - 9, number.top() + number.height() // 4)
+
+
+@pytest.mark.parametrize("target", [no_limit, arrow_up])
+@pytest.mark.parametrize("at_once", [True, False])
+def test_a_double_click_on_a_name_changes_nothing_there(small, target, at_once):  # noqa: F811
+    """At once, or when the new page has long been drawn. What stands under the mouse there would take a click."""
+    window, lake = small, "L" * 60
+    show(window, Constant("Rain"), WaterStore(lake, 10.0, 5.0, 100.0),
+         *(Expression(f"Z{n:02}", "Rain") for n in range(40)))
+    editing.link(window._graph, element(window, "Rain").id, "value", element(window, lake).id, "inflow")
+    window._after_edit()
+    select(window, (lake,))
+    rows(window)
+    place = target(window)
+    before, count, number = state(window), steps(window), box(window, "upper_bound").text()
+
+    def turn_to_rain():
+        """With the name of the store where that part of its page was."""
+        select(window, ("Rain",))
+        rows(window)
+        name, bar = row_of(window, "value", f"{lake}.inflow").other, window._details._scroll.verticalScrollBar()
+        bar.setValue(bar.value() + rect_in(window, name).center().y() - place.y())
+        QApplication.processEvents()
+        assert window.childAt(place) is name
+
+    turn_to_rain()
+    window._canvas.setFocus()
+    if at_once:
+        QTest.mouseDClick(window.windowHandle(), LEFT, pos=place)
+        QApplication.processEvents()
+    else:
+        QTest.mouseClick(window.windowHandle(), LEFT, pos=place)
+        rows(window)
+        assert target(window) == place
+        second_press(window, place)
+    assert values(window).name_box.text() == lake
+    assert state(window) == before and steps(window) == count
+    assert box(window, "upper_bound").text() == number and window._canvas.hasFocus()
+
+    # A click that is not the second one of these works
+    QTest.mouseClick(window.windowHandle(), LEFT, pos=place)
+    assert state(window) != before or box(window, "upper_bound").hasFocus()
+
+
+def test_a_double_click_elsewhere_works_after_a_row(small):  # noqa: F811
+    window = small
+    basin(window)
+    editing.describe(window._graph, element(window, "Runoff").id, "Steep hills")
+    window._after_edit()
+    select(window, ("Lake",))
+    click(window, row_of(window, "inflow", "Runoff").other)
+    rows(window)
+    text = values(window).description_box
+    place = text.viewport().mapTo(window, text.cursorRect(text.textCursor()).center() + QPoint(8, 0))
+    QTest.mouseDClick(window.windowHandle(), LEFT, pos=place)
+    assert text.textCursor().selectedText() == "Steep"
+
+
 # ── The button ────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("of, here, other", [
@@ -279,11 +354,7 @@ def test_a_double_click_removes_one_link(small, qtbot):  # noqa: F811
     place, count = rect_in(window, upper), steps(window)
     click(window, upper)
     qtbot.waitUntil(lambda: rect_in(window, lower) == place)
-    middle = QPointF(lower.rect().center())
-    for kind, held in ((QEvent.Type.MouseButtonDblClick, LEFT),
-                       (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
-        QApplication.sendEvent(lower, QMouseEvent(
-            kind, middle, lower.mapToGlobal(middle), LEFT, held, Qt.KeyboardModifier.NoModifier))
+    second_press(window, place.center())
     assert rows(window)[1] == [("overflow", "Chart.series_1")] and steps(window) == count + 1
     click(window, lower)
     assert rows(window)[1] == []
@@ -365,6 +436,26 @@ def test_the_keys_of_a_row(window, key):
     QTest.keyClick(name, key)
     QApplication.processEvents()
     assert values(window).name_box.text() == "Chart" and window._canvas.hasFocus()
+
+
+@pytest.mark.parametrize("part", ["other", "remove"])
+@pytest.mark.parametrize("key", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
+def test_delete_on_a_row_removes_its_link_and_not_the_element(window, part, key):
+    basin(window)
+    select(window, ("Lake",))
+    coming, going = rows(window)
+    fill(box(window, "initial_storage"), "42")
+    count, elements = steps(window), set(window._graph.elements)
+    holder = getattr(row_of(window, "inflow", "Runoff"), part)
+    holder.setFocus()
+    QTest.keyClick(window.windowHandle(), key)      # through the shortcuts of the window
+    assert rows(window) == ([], going) and set(window._graph.elements) == elements
+    assert steps(window) == count + 1 and window._canvas.hasFocus()
+    assert window._selected_elements() == [element(window, "Lake").id]
+    repeat(window, key)     # the key is still held
+    assert set(window._graph.elements) == elements and steps(window) == count + 1
+    window._act_undo.trigger()
+    assert rows(window) == (coming, going)
 
 
 # ── It follows the model ──────────────────────────────────────────────────────

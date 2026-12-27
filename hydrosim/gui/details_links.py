@@ -7,8 +7,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QWindow
 from PyQt6.QtWidgets import QAbstractButton, QFrame, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from hydrosim.gui import icons
@@ -57,20 +57,39 @@ def _in_order(lines: list[LinkLine], names: Sequence[str]) -> list[LinkLine]:
     return sorted(lines, key=lambda line: (place.get(line.here, len(place)), line.other.lower()))
 
 
+class _SecondPress(QObject):
+    """
+    Keeps the second press of a double click from the window. A click in a row can put another row or
+    another page under the mouse, and the second press would reach whatever stands there.
+    """
+
+    def wait_in(self, window: QWindow) -> None:
+        """To call at the first press."""
+        self._is_dropped = False
+        window.installEventFilter(self)
+
+    def eventFilter(self, window: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonDblClick:
+            self._is_dropped = True
+            return True
+        # Qt sends the second press as a usual one too, before it sends it as that of a double click
+        is_other = (kind == QEvent.Type.MouseButtonPress
+                    and not event.flags() & Qt.MouseEventFlag.MouseEventCreatedDoubleClick)
+        is_over  = kind == QEvent.Type.MouseButtonRelease and self._is_dropped
+        if is_other or is_over:
+            window.removeEventFilter(self)
+        return is_over
+
+
 class _InRow:
-    """
-    For a button in a row. The Enter key clicks it too, and not only the space bar. The second press of
-    a double click does not: after the first one the button of another row can be under the mouse.
-    """
+    """For a button in a row, which the Enter key clicks too, and not only the space bar."""
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.click()
         else:
             super().keyPressEvent(event)
-
-    def mouseDoubleClickEvent(self, event) -> None:
-        event.accept()
 
 
 class ElementName(_InRow, QAbstractButton):
@@ -137,7 +156,8 @@ class RemoveButton(_InRow, QToolButton):
 class LinkRow(QWidget):
     """
     [input or output of this element]    [other element] [button]. Without room for both names the one
-    of the other element is shortened first, down to half of the row.
+    of the other element is shortened first, down to half of the row. With the keyboard on the name or
+    on the button, Delete and Backspace are about the link, and not about what is selected.
     """
 
     def __init__(self, parent: QWidget):
@@ -161,6 +181,13 @@ class LinkRow(QWidget):
         super().resizeEvent(event)
         self._divide()
 
+    def keyPressEvent(self, event) -> None:
+        """The name and the button leave the keys to the row that they do not know."""
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.remove.click()
+        else:
+            super().keyPressEvent(event)
+
     def _divide(self) -> None:
         """Give each part its place."""
         height, gap = self.height(), theme.DETAILS_LINK_GAP
@@ -178,6 +205,7 @@ class LinkList(QWidget):
 
     element_requested = pyqtSignal(str)
     removal_requested = pyqtSignal(str)
+    pressed           = pyqtSignal()        # a name or a button
 
     def __init__(self, heading: str):
         super().__init__()
@@ -219,6 +247,8 @@ class LinkList(QWidget):
 
     def _new_row(self) -> LinkRow:
         row = LinkRow(self)
+        row.other.pressed.connect(self.pressed)
+        row.remove.pressed.connect(self.pressed)
         row.other.clicked.connect(lambda: self.element_requested.emit(row.line.other_id))
         row.remove.clicked.connect(lambda: self.removal_requested.emit(row.line.link_id))
         return row
@@ -245,6 +275,8 @@ class ElementLinks(QWidget):
             layout.addWidget(one)
             one.element_requested.connect(self.element_requested)
             one.removal_requested.connect(self.removal_requested)
+            one.pressed.connect(lambda: self._second_press.wait_in(self.window().windowHandle()))
+        self._second_press = _SecondPress(self)
 
     def show_element(self, graph: ModelGraph, element: ElementBase) -> bool:
         """Show its links as they are now. Returns whether the Tab key has other rows to go through."""
