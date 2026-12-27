@@ -160,7 +160,7 @@ A copy keeps its name where that is free, as it can be in another model. Otherwi
 
 **Opening a model** fits it to the window, at no more than 100 %.
 
-**Marks.** An element with a problem that is counted has a mark at its upper right corner, red if the problem stops the run and amber if not. See section 5.
+**Marks.** An element with a problem that is counted has a mark at its upper right corner: a red circle if the problem stops the run, an amber triangle if not. See section 5.
 
 ### 4. Details panel
 
@@ -244,6 +244,20 @@ For the plans of the next stages. None gives a wrong result or loses work.
 - **After a failed run**, which is rare: "Saved" can stand beside the reason of the failure, and after an edit and an undo "Finished" beside a red "1 problem", if the same model ran before and then failed.
 - **Tests:** "FigureCanvasQTAgg has been deleted" is printed by `test_statistics_view.py` without a failure, and `repeat()` in `tests/test_gui/conftest.py` calls a private function of Qt.
 - **By hand, not tried yet:** a real drag with the mouse from the Build tab, Escape during it, and a drop outside the window.
+
+## Found while stage 3 was built
+
+For the plans of the next stages. None gives a wrong result or loses work.
+
+- **Stage 4, details panel:** a name dropped on a formula that has something already goes to its end (`2` becomes `2 Rain`), and OK stays off until the formula is completed; the panel should take it where the cursor is, and without a second space where the formula ends in one. The name of a new element is typed there too: until then a new Time History is "Result_1". A double click of the middle button on a card during a selection box opens that card's dialog.
+- **Links:** leading links around cards is not built, so after Tidy up a link can still pass behind a card that is not its own (2 in the Hawkesbury model, 5 in the water supply example). Where the two dots of a group are 0 to 2 px apart sideways its links lie nearer than elsewhere, and the group changes its shape when a card is dragged past that point. A link let go on the outer edge of a card's mark makes no link and gives no reason.
+- **Tidy up:** one very long column (60 values are 3,600 px) could be broken into several.
+- **Cards:** amounts of more than 10 digits are shown as `1.23456789e+11`. At 125 % scaling a part of the canvas that is drawn again differs slightly from a full drawing, which is older than this stage.
+- **Add box and paste:** the sentence for no match has room for about ten typed letters, and the wheel over the edge of the box does not scroll its list. After the undo of a paste, the next copy lies two steps of the grid away. A pasted block that is too big for the free part of the canvas shows its first copy, but not always as many as could be seen. A formula that is pasted after its source was renamed, and after another element got the old name, reads that other element; nothing says so.
+- **Reasons:** a Selector whose formula names the element with an output that does not exist is told that its formulas "do not use" the element.
+- **Window:** a window that is shown maximized from its first moment is fitted to its old size. The app does not start that way today. After a card was moved far out and the move undone, the view can still be moved over the empty canvas out there, until *Fit* is used.
+- **Tests:** "FigureCanvasQTAgg has been deleted" is still printed without a failure. The random edits of `test_undo.py` link through the window and not through the canvas. `tidy()` in `layout.py` does five things in one function.
+- **By hand, not tried yet:** moving a card freely with Alt held, with real key presses; and a pan with the middle button whose release goes to another window, which now ends at the next move of the mouse.
 
 ## Constraints
 
