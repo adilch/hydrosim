@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
-    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_GROUP_BEND, CONN_GROUP_LEAN,
+    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_GROUP_BEND, CONN_GROUP_LEAN, CONN_GROUP_ROOM, CONN_HOVER_W,
     CONN_STROKE_OPACITY, CONN_STROKE_W,
     CONN_SELECTED_W, CONN_ENDPOINT_R, SEL_BLUE, ARROW_SIZE,
 )
@@ -45,16 +45,29 @@ def _bezier_path(start: QPointF, end: QPointF, aside: float = 0, reach: float = 
     links would come together there. Links that turn back to the left are only one below the other.
     """
     offset, lean = _adaptive_offset(start, end), 0.0
-    if reach and end.x() > start.x():
-        down   = end.y() - start.y()
-        offset = reach + max(offset, CONN_GROUP_BEND * math.sqrt(abs(down)), CONN_GROUP_LEAN * reach)
-        lean   = -CONN_GROUP_LEAN * aside * ((down > 0) - (down < 0))
+    right, down = end.x() - start.x(), end.y() - start.y()
+    if reach and right >= 0:
+        offset  = reach + max(offset, CONN_GROUP_BEND * math.sqrt(abs(down)), CONN_GROUP_LEAN * reach)
+        offset *= _room_to_bend(right, abs(down), reach)
+        lean    = -aside * min(CONN_GROUP_LEAN, 0.7 * offset / reach) * ((down > 0) - (down < 0))
     ctrl1 = QPointF(start.x() + offset + lean, start.y())
     ctrl2 = QPointF(end.x()   - offset + lean, end.y())
     path  = QPainterPath()
     path.moveTo(start)
     path.cubicTo(ctrl1, ctrl2, end)
     return path, ctrl2
+
+
+def _room_to_bend(right: float, height: float, reach: float) -> float:
+    """
+    How much of its full bend a group of links gets, from 0 to 1, by how far apart the dots are.
+    With little room sideways the bends of the links would go through each other, unless the
+    links are much higher than the group. The numbers were found by trying: with them no links
+    cross, though with one dot straight below the other they can lie on each other.
+    """
+    sideways = (right / CONN_GROUP_ROOM) ** 2
+    upright  = max(0.0, (height - 3 * reach) / (2 * reach + 30))
+    return min(1.0, sideways + upright)
 
 
 def _arrowhead(end: QPointF, ctrl2: QPointF) -> QPolygonF:
@@ -98,6 +111,7 @@ class ConnectionItem(QGraphicsPathItem):
         self._category      = category
         self._aside         = aside
         self._reach         = reach
+        self._hovered       = False
 
         # Cached geometry — updated by update_path(), read by paint()
         # so paint() never calls mapToScene() independently (avoids drag glitch)
@@ -113,7 +127,7 @@ class ConnectionItem(QGraphicsPathItem):
             f"{from_port_item.parentItem().element.name}.{connection.from_port_name} → "
             f"{to_port_item.parentItem().element.name}.{connection.to_port_name}"
         )
-        self._update_style(selected=False)
+        self._update_style()
         self.update_path()
 
     # ── Geometry ──────────────────────────────────────────────────────────────
@@ -157,33 +171,33 @@ class ConnectionItem(QGraphicsPathItem):
         """Draw all of the link weakly, so that others stand out."""
         self.setOpacity(CONN_FADED_OPACITY if faded else 1)
 
-    def _update_style(self, selected: bool) -> None:
+    def set_hovered(self, hovered: bool) -> None:
+        """Whether this is the link that the pointer is at, see HydroScene.hover_link."""
+        self._hovered = hovered
+        self._update_style()
+
+    def _update_style(self) -> None:
         col   = QColor(CAT_COLOURS[self._category])
-        if selected:
+        width = CONN_STROKE_W
+        if self.isSelected():
             col   = QColor(SEL_BLUE)
             width = CONN_SELECTED_W
+        elif self._hovered:
+            width = CONN_HOVER_W
         else:
             col.setAlphaF(CONN_STROKE_OPACITY)
-            width = CONN_STROKE_W
-        self.setPen(QPen(col, width))
-        self._selected_style = selected
+        self.setPen(QPen(col, width, Qt.PenStyle.SolidLine,
+                         Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
 
     # ── Paint ─────────────────────────────────────────────────────────────────
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        selected  = self.isSelected()
-        base_col  = QColor(SEL_BLUE) if selected \
-                    else QColor(CAT_COLOURS[self._category])
-        wire_col  = QColor(base_col)
-        if not selected:
-            wire_col.setAlphaF(CONN_STROKE_OPACITY)
-        width = CONN_SELECTED_W if selected else CONN_STROKE_W
+        base_col = QColor(SEL_BLUE if self.isSelected() else CAT_COLOURS[self._category])
 
         # ── Wire ────────────────────────────────────────────────────────
-        painter.setPen(QPen(wire_col, width, Qt.PenStyle.SolidLine,
-                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setPen(self.pen())
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self.path())
 
@@ -201,10 +215,7 @@ class ConnectionItem(QGraphicsPathItem):
 
     def mousePressEvent(self, event) -> None:
         """Leave the click to another link under the pointer whose line is nearer."""
-        place  = event.scenePos()
-        others = [shown for shown in self.scene().items(place)
-                  if isinstance(shown, ConnectionItem) and shown is not self]
-        if any(other.distance_to(place) < self.distance_to(place) for other in others):
+        if self.scene().nearest_link(event.scenePos()) not in (self, None):
             event.ignore()      # Qt then asks the next one under the pointer
             return
         super().mousePressEvent(event)
@@ -212,17 +223,20 @@ class ConnectionItem(QGraphicsPathItem):
     # ── Hover ─────────────────────────────────────────────────────────────────
 
     def hoverEnterEvent(self, event) -> None:
-        col = QColor(CAT_COLOURS[self._category])
-        self.setPen(QPen(col, CONN_STROKE_W + 0.5))
+        self.scene().hover_link(self.scene().nearest_link(event.scenePos()))
         super().hoverEnterEvent(event)
 
+    def hoverMoveEvent(self, event) -> None:
+        self.scene().hover_link(self.scene().nearest_link(event.scenePos()))
+        super().hoverMoveEvent(event)
+
     def hoverLeaveEvent(self, event) -> None:
-        self._update_style(self.isSelected())
+        self.scene().hover_link(None)
         super().hoverLeaveEvent(event)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
-            self._update_style(bool(value))
+            self._update_style()
             self.update()
         return super().itemChange(change, value)
 

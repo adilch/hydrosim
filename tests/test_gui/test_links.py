@@ -3,10 +3,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QHelpEvent, QImage, QPainter
+from PyQt6.QtWidgets import QApplication, QToolTip
 
-from hydrosim.gui.canvas.connection_item import ConnectionItem
+from hydrosim.gui.canvas.connection_item import ConnectionItem, _bezier_path
 from hydrosim.gui.canvas.scene import HydroScene, grid_step
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -144,21 +145,43 @@ def test_links_from_one_output_are_in_the_order_of_the_inputs(window):
 def corners(link):
     """The four points that make the curve of a link."""
     path = link.path()
+    if path.elementCount() == 1:        # its ends are at the same place
+        return 4 * [QPointF(path.elementAt(0).x, path.elementAt(0).y)]
     assert path.elementCount() == 4
     return [QPointF(path.elementAt(n).x, path.elementAt(n).y) for n in range(4)]
 
 
 def nearest(first, second):
     """The smallest distance between two links, along all of their length."""
-    def points(link, count):
-        t = np.linspace(0, 1, count)[:, None]
-        a, b, c, d = (np.array([corner.x(), corner.y()]) for corner in corners(link))
-        return (1 - t)**3 * a + 3 * (1 - t)**2 * t * b + 3 * (1 - t) * t**2 * c + t**3 * d
+    return distance(curve(corners(first), 201), curve(corners(second), 401))
 
-    places, line = points(first, 201), points(second, 401)
+
+def curve(four, count=161):
+    """So many places along the curve that these four points make, one row for each."""
+    t = np.linspace(0, 1, count)[:, None]
+    a, b, c, d = (np.array([corner.x(), corner.y()]) for corner in four)
+    return (1 - t)**3 * a + 3 * (1 - t)**2 * t * b + 3 * (1 - t) * t**2 * c + t**3 * d
+
+
+def distance(places, line):
     begins, steps = line[:-1], line[1:] - line[:-1]
-    along = np.clip(((places[:, None] - begins) * steps).sum(2) / (steps**2).sum(1), 0, 1)
+    along = np.clip(((places[:, None] - begins) * steps).sum(2) / np.maximum((steps**2).sum(1), 1e-12), 0, 1)
     return np.sqrt(((places[:, None] - begins - along[..., None] * steps)**2).sum(2).min())
+
+
+def cross(first, second):
+    """
+    Whether two lines of places go through each other. Lines that lie on each other do not: with
+    one dot exactly below the other that cannot be avoided, and there only the rounding differs.
+    """
+    def side(a, b, place):
+        """On which side of the line from a to b."""
+        along, away = b - a, place - a
+        product = along[..., 0] * away[..., 1] - along[..., 1] * away[..., 0]
+        return np.where(np.abs(product) < 1e-6, 0, np.sign(product))
+
+    a, b, c, d = first[:-1, None], first[1:, None], second[None, :-1], second[None, 1:]
+    return bool(((side(a, b, c) * side(a, b, d) < 0) & (side(c, d, a) * side(c, d, b) < 0)).any())
 
 
 def put_chart(window, right, below):
@@ -186,6 +209,44 @@ def test_links_of_a_group_are_apart_along_their_whole_length(window, count, righ
         if distance < 4:
             too_near[below] = round(float(distance), 2)
     assert not too_near
+
+
+@pytest.mark.parametrize("right", [0, 10, 20, 30, 40, 50, 60, 70])
+@pytest.mark.parametrize("count", [2, 3, 8])
+def test_links_of_a_group_do_not_cross_where_the_dots_are_close(window, count, right):
+    """And they are nowhere nearer to each other than one curve moved straight down would be to itself."""
+    outputs = sorted((OUTPUTS * 3)[:count], key=OUTPUTS.index)
+    store_and_chart(window, outputs)
+    group = sorted(window._scene.connection_items.values(), key=lambda link: link.connection.to_port_name)
+    wrong = {}
+    for below in (0, 5, -5, 15, -15, 40, -40, 150, -150, 600, -600):
+        put_chart(window, right, below)
+        path, _ = _bezier_path(QPointF(0, 0), QPointF(right, below))       # of one link alone
+        alone = curve([QPointF(path.elementAt(n).x, path.elementAt(n).y) for n in range(4)])
+        moved = alone + [0, 6]
+        needed = 0 if cross(alone, moved) else distance(alone, moved)
+        lines = [curve(corners(link)) for link in group]
+        for end in (0, -1):
+            assert np.diff([line[end][1] for line in lines]) == pytest.approx(6)
+        pairs = list(zip(lines, lines[1:]))
+        crossing, smallest = sum(cross(*pair) for pair in pairs), min(distance(*pair) for pair in pairs)
+        if crossing or smallest < needed - 0.05:
+            wrong[below] = crossing, round(float(smallest), 2), round(float(needed), 2)
+    assert not wrong
+
+
+@pytest.mark.parametrize("below", [5, 40, 150, -600])
+@pytest.mark.parametrize("count", [2, 8])
+def test_links_do_not_jump_when_the_dots_come_close(window, count, below):
+    store_and_chart(window, sorted((OUTPUTS * 3)[:count], key=OUTPUTS.index))
+    group = list(window._scene.connection_items.values())
+    before = None
+    for right in range(100, 59, -1):
+        put_chart(window, right, below)
+        lines = np.array([curve(corners(link)) for link in group])
+        if before is not None:
+            assert np.abs(lines - before).max() <= 3, right
+        before = lines
 
 
 def test_one_link_alone_keeps_its_curve(window):
@@ -332,6 +393,90 @@ def test_a_click_between_two_links_takes_the_nearer(window, qtbot):
     assert click(window, qtbot, 300, 18) == ["overflow"]
     assert click(window, qtbot, 300, 22) == ["overflow"]
     assert click(window, qtbot, 300, 24) == ["deficit"]
+
+
+def point_at(window, qtbot, place):
+    """Move the pointer to this place of the scene. Gives the links that are shown as hovered."""
+    qtbot.mouseMove(window._canvas.viewport(), window._canvas.mapFromScene(place))
+    QApplication.processEvents()
+    return [link for link in window._scene.connection_items.values()
+            if link.pen().widthF() == theme.CONN_HOVER_W]
+
+
+def tooltip_at(window, place):
+    """The tooltip that comes up when the pointer rests at this place of the scene."""
+    viewport = window._canvas.viewport()
+    pixel = window._canvas.mapFromScene(place)
+    QToolTip.hideText()
+    QApplication.sendEvent(viewport, QHelpEvent(QEvent.Type.ToolTip, pixel, viewport.mapToGlobal(pixel)))
+    return QToolTip.text()
+
+
+@pytest.mark.parametrize("chart_at", [(500.0, 0.0), (300.0, 150.0), (260.0, 600.0), (300.0, -300.0)])
+def test_the_link_that_is_named_is_the_one_that_a_click_takes(window, qtbot, chart_at):
+    store_and_chart(window, chart_at=chart_at)
+    group = list(links(window, "Store", "Chart").values())
+    wrong = []
+    for link in group:
+        middle = link.path().pointAtPercent(0.5)
+        angle  = np.radians(link.path().angleAtPercent(0.5))
+        across = QPointF(np.sin(angle), np.cos(angle))
+        window._canvas.centerOn(middle)
+        for beside in (-3, -2, -1, 0, 1, 2, 3):
+            pixel = window._canvas.mapFromScene(middle + across * beside)
+            place = window._canvas.mapToScene(pixel)        # the pointer is at whole pixels
+            least = min(link.distance_to(place) for link in group)
+            hovered, named = point_at(window, qtbot, place), tooltip_at(window, place)
+            qtbot.mouseClick(window._canvas.viewport(), LEFT, pos=pixel)
+            chosen, = window._scene.selectedItems()
+            window._scene.clearSelection()
+            if (hovered, named, chosen.distance_to(place)) != ([chosen], chosen.toolTip(), least):
+                wrong.append((chosen.toolTip(), beside, [link.toolTip() for link in hovered], named))
+    assert not wrong
+
+
+def test_the_pointer_hovers_one_link_after_the_other(window, qtbot):
+    store_and_chart(window)         # three level lines, at 14, 20 and 26
+    group = links(window, "Store", "Chart")
+    found = [point_at(window, qtbot, QPointF(300, y)) for y in range(4, 37)]
+    assert all(len(hovered) <= 1 for hovered in found)
+    assert found[0] == found[-1] == []
+    in_turn = [hovered[0] for hovered in found if hovered]
+    assert list(dict.fromkeys(in_turn)) == [group[output] for output in OUTPUTS]
+    assert in_turn == sorted(in_turn, key=list(group.values()).index)
+    assert [found[y - 4] for y in (14, 16, 18, 22, 24, 26)] == [
+        [group[output]] for output in ("storage", "storage", "overflow", "overflow", "deficit", "deficit")]
+
+
+def test_a_hovered_link_is_drawn_stronger(window, qtbot):
+    store_and_chart(window, outputs=("storage",))
+    link, = window._scene.connection_items.values()
+    middle = link.path().pointAtPercent(0.5)
+    usual = colour_at(window, middle)
+    assert point_at(window, qtbot, middle) == [link]
+    assert colour_at(window, middle) == QColor(theme.CAT_STOCK) != usual
+    link.setSelected(True)
+    assert colour_at(window, middle) == QColor(theme.SEL_BLUE)
+    link.setSelected(False)
+    assert colour_at(window, middle) == QColor(theme.CAT_STOCK)      # the pointer is still there
+    point_at(window, qtbot, middle + QPointF(0, 60))
+    assert colour_at(window, middle) == usual
+
+
+def test_a_redraw_forgets_the_hovered_link(window, qtbot):
+    store_and_chart(window)
+    old, = point_at(window, qtbot, QPointF(300, 14))
+    window._after_edit()
+    new, = point_at(window, qtbot, QPointF(301, 14))
+    assert new is not old and new is links(window, "Store", "Chart")["storage"]
+
+
+def test_the_tooltip_of_a_card_over_a_link(window):
+    store_and_chart(window)
+    editing.add(window._graph, Constant("Between", position=(200.0, 0.0)))
+    window._after_edit()
+    window._canvas.centerOn(250, 20)
+    assert tooltip_at(window, QPointF(250, 20)) == item(window, "Between").toolTip()
 
 
 def test_ctrl_click_adds_a_link_and_takes_it_away(window, qtbot):

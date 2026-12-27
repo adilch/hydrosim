@@ -146,11 +146,13 @@ PORT_OPEN_OPACITY = 0.5   # of a dot on the right without a link
 # ── Connections ────────────────────────────────────────────────────────────────
 CONN_STROKE_W      = 2.2
 CONN_STROKE_OPACITY = 0.92
+CONN_HOVER_W       = 2.7
 CONN_SELECTED_W    = 3.2
 CONN_FADED_OPACITY = 0.25  # of a link that does not belong to a selected card
 CONN_GAP           = 6     # between links side by side
 CONN_GROUP_BEND    = 4     # how wide they bend, times the square root of the height between their ends
 CONN_GROUP_LEAN    = 2     # how far aside they are in the bend, times how far aside they end
+CONN_GROUP_ROOM    = 80    # between the dots sideways: nearer, they bend and lean less
 CONN_CLICK_REACH   = 4     # a click this far beside a link still selects it
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end

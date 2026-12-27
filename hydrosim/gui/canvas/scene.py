@@ -11,7 +11,7 @@ from math import ceil, floor
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPolygonF
-from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
+from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView, QToolTip
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import CARD_MARGIN, ElementItem
@@ -56,6 +56,8 @@ class HydroScene(QGraphicsScene):
         self.element_items:    dict[str, ElementItem]      = {}
         # connection_id → ConnectionItem
         self.connection_items: dict[str, "ConnectionItem"] = {}  # type: ignore
+
+        self._hovered_link: ConnectionItem | None = None
 
         # Connection-drag state
         self._dragging:        bool              = False
@@ -104,6 +106,7 @@ class HydroScene(QGraphicsScene):
         for link_item in self.connection_items.values():
             self.removeItem(link_item)
         self.connection_items.clear()
+        self._hovered_link = None
 
         elements = graph.elements
         for element_id in self.element_items.keys() - elements.keys():
@@ -245,6 +248,36 @@ class HydroScene(QGraphicsScene):
             ):
                 if hasattr(ci, "update_path"):
                     ci.update_path()
+
+    # ── The link at the pointer ───────────────────────────────────────────────
+
+    def nearest_link(self, place: QPointF) -> ConnectionItem | None:
+        """
+        Of the links that can be clicked at this place, the one whose line is nearest. Qt itself
+        takes the one drawn last, for the click as for the pointer and the tooltip.
+        """
+        here = [shown for shown in self.items(place) if isinstance(shown, ConnectionItem)]
+        return min(here, key=lambda link: link.distance_to(place), default=None)
+
+    def hover_link(self, link: ConnectionItem | None) -> None:
+        """Show that the pointer is at this link, and at no other."""
+        if link is self._hovered_link:
+            return
+        if self._hovered_link is not None:
+            self._hovered_link.set_hovered(False)
+        self._hovered_link = link
+        if link is not None:
+            link.set_hovered(True)
+
+    def helpEvent(self, event) -> None:
+        """Show the tooltip of what is at the pointer: of several links the nearest."""
+        in_front = next(iter(self.items(event.scenePos())), None)
+        if isinstance(in_front, ConnectionItem):
+            link = self.nearest_link(event.scenePos())
+            QToolTip.showText(event.screenPos(), link.toolTip(), event.widget())
+            event.accept()
+            return
+        super().helpEvent(event)
 
     # ── Ending a drag ─────────────────────────────────────────────────────────
 
