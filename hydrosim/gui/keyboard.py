@@ -1,8 +1,21 @@
-"""Who gets the keyboard when the part of the window that has it goes away."""
+"""Who gets the keyboard when the part of the window that has it goes away, and who gets a key."""
 from __future__ import annotations
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QEvent, pyqtSignal
+from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QWidget
+
+
+def is_undo_of_window(event: QEvent, can_undo: bool, can_redo: bool) -> bool:
+    """
+    Whether a key in a field is the Undo or Redo of the window, as the field has nothing typed to take
+    back or to bring again with it. Qt asks the field first, with an event of the type ShortcutOverride:
+    if the field ignores that, the key goes to the window.
+    """
+    if event.type() != QEvent.Type.ShortcutOverride:
+        return False
+    return (event.matches(QKeySequence.StandardKey.Undo) and not can_undo
+            or event.matches(QKeySequence.StandardKey.Redo) and not can_redo)
 
 
 class LeavesKeyboard(QWidget):

@@ -9,14 +9,14 @@ from datetime import datetime, time, timedelta
 from math import ceil
 
 from PyQt6.QtCore import QEvent, QLocale, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QFontMetricsF, QKeySequence, QTextLayout, QTextOption
+from PyQt6.QtGui import QAction, QFontMetricsF, QTextLayout, QTextOption
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
-from hydrosim.gui.keyboard import LeavesKeyboard
+from hydrosim.gui.keyboard import LeavesKeyboard, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.model.base import ElementBase, SimulationSettings
 from hydrosim.model.fields import number_text
@@ -94,9 +94,7 @@ class DescriptionBox(QPlainTextEdit):
             self.described.emit(text)
 
     def event(self, event: QEvent) -> bool:
-        # With nothing typed to take back, the key is the Undo of the window
-        if (event.type() == QEvent.Type.ShortcutOverride and event.matches(QKeySequence.StandardKey.Undo)
-                and not self.document().isUndoAvailable()):
+        if is_undo_of_window(event, self.document().isUndoAvailable(), self.document().isRedoAvailable()):
             event.ignore()
             return False
         return super().event(event)

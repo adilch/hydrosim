@@ -311,6 +311,29 @@ def test_ctrl_z_in_the_box(window):
     assert box.toPlainText() == window._description == ""
 
 
+@pytest.mark.parametrize("key, modifiers", [
+    (Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier),
+    (Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier),
+])
+def test_redo_in_the_box(window, key, modifiers):
+    """It brings back what was typed. When there is nothing to bring back, it is the Redo of the window."""
+    box, ctrl = window._details._description, Qt.KeyboardModifier.ControlModifier
+    describe(window, "Two dams")
+    QTest.keyClick(box, Qt.Key.Key_Z, ctrl)
+    assert box.toPlainText() == window._description == ""
+    QTest.keyClick(box, key, modifiers)
+    assert box.toPlainText() == window._description == "Two dams"
+
+    state = window._history.current
+    QTest.keyClick(box, Qt.Key.Key_End, ctrl)
+    QTest.keyClicks(box, "!")
+    QTest.keyClick(box, Qt.Key.Key_Z, ctrl)
+    assert box.toPlainText() == "Two dams"
+    QTest.keyClick(box, key, modifiers)
+    assert box.toPlainText() == "Two dams!" and window._description == "Two dams"
+    assert window._history.current == state and not window._history.can_redo
+
+
 def test_a_description_with_several_lines_stays_as_it_is(window, home):
     path = open_example(window, HAWKESBURY)
     data = json.loads(path.read_text(encoding="utf-8"))
