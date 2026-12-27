@@ -388,16 +388,36 @@ def test_the_test_says_the_value_or_the_error(window, edits):  # noqa: F811
     text_box.setFocus()
     write("1")
     assert answer(formula) == ""        # it was about another text
-    for typed, said in (("t + dt / 4", "= 0.25  mm"), ("Rain +", "Error: "), ("", "Error: "), ("2 *", "Error: ")):
+    for typed, said in (("t + dt / 4", "= 0.25  mm"), ("2 * Rain", "= 0  mm"), ("Rain +", "Error: "), ("", "Error: "),
+                        ("2 *", "Error: "), ("2 * Nobody", "Unknown element(s): Nobody"),
+                        ("sqrt(Nobody - 1)", "Unknown element(s): Nobody"), ("2 * Lake.depth", "'Lake' has no output 'depth'"),
+                        ("Nobody +", "Error: "), ("sqrt() + Nobody", "Error: ")):
         fill(text_box, typed, leave_with=None)
         click(formula, "Test")
         assert answer(formula).startswith(said) and has_keyboard(text_box)
+        assert said == "Error: " or answer(formula) == said
         label = formula.findChild(QLabel, "answer")
-        assert (theme.ERR_DARK in label.styleSheet()) == (said == "Error: ")
+        assert (theme.ERR_DARK in label.styleSheet()) == (not said.startswith("="))
+        assert not text_box.property("wrong")       # that is for Enter
         assert label.height() >= label.heightForWidth(label.width()) and label.y() > help_of(formula, "Test").y()
         assert words_of_a_programmer(answer(formula)) == []
     assert state(window) == before and edits == [] and reason(window, "output_units") == ""
     assert contrast(theme.OK_DARK, theme.PANEL_BG) >= 4.5
+
+
+def test_the_test_in_the_window_knows_the_names_too(window):
+    runoff(window, "2 * Rain")
+
+    def act(dialog, typed):
+        for text, said in (("2 * Nobody", "Unknown element(s): Nobody"), ("2 * Rain", "= 0  mm")):
+            typed.selectAll()
+            write(text)
+            click(dialog, "Test")
+            assert answer(dialog) == said
+            is_red = theme.ERR_DARK in dialog.findChild(QLabel, "answer").styleSheet()
+            assert is_red == (not said.startswith("="))
+
+    in_larger(window, act)
 
 
 def test_an_answer_with_other_units_goes(window):

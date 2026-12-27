@@ -19,6 +19,7 @@ from hydrosim.engine.parser import MOST_CHARACTERS, SAFE_FUNCTIONS
 from hydrosim.gui.keyboard import is_key_of_field
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import SYNTAX_ELEM, SYNTAX_FN, SYNTAX_NUM, SYNTAX_OP
+from hydrosim.model import editing
 from hydrosim.model.base import ElementBase
 from hydrosim.model.graph import ModelGraph
 
@@ -30,6 +31,7 @@ class FormulaWords:
     """
 
     def __init__(self, graph: ModelGraph | None, element: ElementBase):
+        self._graph = graph
         others = [el for el in graph.elements.values() if el.id != element.id] if graph else []
         # As a formula names them: "Rain", but "Weir.Town" if there are several outputs
         self.references = [
@@ -46,6 +48,10 @@ class FormulaWords:
                 rf"\b({'|'.join(re.escape(el.name) for el in others)})\b",
                 QRegularExpression.PatternOption.CaseInsensitiveOption)
             self._rules.append((names, _format(SYNTAX_ELEM, bold=True)))
+
+    def unknown_names(self, formula: str) -> str:
+        """What a formula names that the model does not have, in words for the user, or ""."""
+        return editing.unknown_names(self._graph, formula) if self._graph else ""
 
     def coloured_parts(self, text: str) -> Iterator[tuple[int, int, QTextCharFormat]]:
         """

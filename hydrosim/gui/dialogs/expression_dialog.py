@@ -159,7 +159,7 @@ class ExpressionDialog(BaseElementDialog):
         formula = self._formula()
         if not formula:
             return
-        said, is_value = tested(formula, self._units_field.text())
+        said, is_value = tested(formula, self._units_field.text(), self._words)
         self._show_result(said, f"background: {OK_TINT}; color: {OK_DARK}; font-weight: 600;" if is_value
                           else f"background: {ERR_TINT}; color: {ERR_RED};")
 

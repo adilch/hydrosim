@@ -1037,7 +1037,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 - Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the list of problems says in how many steps, and why it was not possible the first time.
 - In the details panel the formula has a box that grows with it. While you type a name, a list offers those that begin like it. Enter sets the formula. A formula that is not allowed stays in the box in red, with the reason below it.
 - *Insert name* opens a list of all names at the cursor. Type to narrow it, then press Enter or click a name. *Larger* opens the box in a window with more room.
-- *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. In the window that a double click opens, it is *Test at t=0*.
+- *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. If the formula names an element that the model does not have, it says so and gives no value. In the window that a double click opens, it is *Test at t=0*.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
 **Example.** Runoff in ML/day from a catchment of 45 km2. The first 10 mm of a day soak in, and 60% of the rest runs off.

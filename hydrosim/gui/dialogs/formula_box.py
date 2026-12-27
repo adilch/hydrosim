@@ -26,11 +26,17 @@ _ENTER = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 _CTRL  = Qt.KeyboardModifier.ControlModifier
 
 
-def tested(formula: str, units: str) -> tuple[str, bool]:
-    """The value of a formula at t = 0 with 0 for every element, or its error, and whether it is a value."""
+def tested(formula: str, units: str, words: FormulaWords) -> tuple[str, bool]:
+    """
+    The value of a formula at t = 0 with 0 for every element, or why there is none, and whether it is a
+    value. A name that the model does not have gives none, or 0 would stand for it too.
+    """
     try:
         inputs = {name: 0.0 for name in ExpressionParser.extract_references(formula)}
         parser = ExpressionParser(formula, {name.lower(): name for name in inputs})
+        unknown = words.unknown_names(formula)
+        if unknown:
+            return unknown, False
         return f"= {parser.evaluate(inputs, t=0.0, dt=1.0):.6g}  {units}", True
     except Exception as exc:
         return f"Error: {exc}", False
@@ -241,7 +247,7 @@ class FormulaBox(QWidget):
 
     def __init__(self, text: str, words: FormulaWords, units: str = "", is_large: bool = False):
         super().__init__()
-        self._units = units
+        self._units, self._words = units, words
         self._text  = _FormulaText(words, None if is_large else theme.FORMULA_ROWS)
         self._text.show_text(text)
         self.setFocusProxy(self._text)
@@ -296,6 +302,7 @@ class FormulaBox(QWidget):
 
     def set_words(self, words: FormulaWords) -> None:
         """Take the names and colours of the model as it is now."""
+        self._words = words
         self._text.set_words(words)
         self._enable(words)
 
@@ -315,7 +322,7 @@ class FormulaBox(QWidget):
         self.changed.emit()
 
     def _test(self) -> None:
-        said, is_value = tested(self.text().strip(), self._units)
+        said, is_value = tested(self.text().strip(), self._units, self._words)
         self._answer.setStyleSheet(f"color: {theme.OK_DARK if is_value else theme.ERR_DARK};")
         self._answer.setText(RedReason.breakable(said))
         self._answer.show()
