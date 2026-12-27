@@ -9,9 +9,11 @@ import copy
 import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 from hydrosim.engine.parser import ExpressionParser, spelling_problem
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
+from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import ModelGraph
 
@@ -366,11 +368,83 @@ def refresh_links(
     return removed
 
 
+# ── What a drop of one element on another can mean ────────────────────────────
+
+@dataclass(frozen=True)
+class LinkChoice:
+    """One of the links that the user can mean by dropping an element on another."""
+    from_port: str      # an output of the source
+    to_port:   str      # an input of the target, or "" if its formula has to name the source first
+    names:     str = "" # only with to_port "": what to write into that formula, "Rain" or "S.overflow"
+
+    @property
+    def label(self) -> str:
+        return f"{self.from_port} → {self.to_port or 'formula'}"
+
+
+def link_choices(graph: ModelGraph, from_id: str, to_id: str) -> list[LinkChoice]:
+    """
+    The links that a drop of one element on another can mean, in the order to offer them.
+    If there are none, no_link_reason() tells why.
+    """
+    source, target = graph.get_element(from_id), graph.get_element(to_id)
+    if source is target or graph.would_loop(from_id, to_id):
+        return []
+    open_inputs = [name for name, conn in _links_by_input(graph, target).items() if conn is None]
+
+    if target.formulas():
+        named = _inputs_naming(graph, source, target)
+        if not named and isinstance(target, Expression):
+            main = main_output(source)
+            return [LinkChoice(output, "", source.name if output == main else f"{source.name}.{output}")
+                    for output in source.output_ports]
+        return [LinkChoice(output, name) for name, output in named.items() if name in open_inputs]
+
+    further = [name for name in target.growing_inputs() if name in open_inputs][1:]
+    return [LinkChoice(output, name)
+            for output in source.output_ports for name in open_inputs if name not in further]
+
+
+def no_link_reason(graph: ModelGraph, from_id: str, to_id: str) -> str:
+    """Why a drop of one element on another can mean no link, or "" if it can mean one."""
+    if link_choices(graph, from_id, to_id):
+        return ""
+    source, target = graph.get_element(from_id), graph.get_element(to_id)
+    if source is target:
+        return f"'{source.name}' cannot be linked to itself"
+    if not source.output_ports:
+        return f"'{source.name}' is a chart, which only shows values and gives none to other elements"
+    # Before the loop, as a Lag does not help here
+    if not target.input_ports and not target.formulas():
+        return f"'{target.name}' takes no input"
+    if graph.would_loop(from_id, to_id):
+        return (f"'{source.name}' cannot be linked to '{target.name}', because "
+                f"'{source.name}' is itself calculated from '{target.name}'. {BREAK_A_LOOP}")
+    if target.formulas():
+        if any(conn.from_element_id == from_id for conn in graph.get_connections_to(to_id)):
+            return f"'{target.name}' is linked to '{source.name}' already"
+        if _inputs_naming(graph, source, target):
+            return (f"The formulas of '{target.name}' use '{source.name}', "
+                    "but another element is linked there already")
+        return (f"The formulas of '{target.name}' do not use '{source.name}', "
+                f"so open '{target.name}' and write the name there")
+    if not target.output_ports:
+        return (f"'{target.name}' shows {len(target.growing_inputs())} series already, "
+                "and a chart can show no more")
+    return f"Every input of '{target.name}' has a link already"
+
+
 # ── Private helpers ───────────────────────────────────────────────────────────
 
 def _with_formulas(graph: ModelGraph) -> list[ElementBase]:
     """The elements whose inputs are the names in their formulas."""
     return [el for el in graph.elements.values() if el.formulas()]
+
+
+def _inputs_naming(graph: ModelGraph, source: ElementBase, target: ElementBase) -> dict[str, str]:
+    """The inputs of an element with formulas that name an output of the source, as {input: output}."""
+    named = {name: named_output(graph, name) for name in target.input_ports}
+    return {name: output for name, (element, output) in named.items() if element is source and output}
 
 
 def output_named(element: ElementBase, port: str) -> str | None:

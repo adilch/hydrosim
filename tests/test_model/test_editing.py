@@ -3,7 +3,7 @@ import pytest
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
-from hydrosim.model.base import Connection, SimulationSettings
+from hydrosim.model.base import BREAK_A_LOOP, Connection, SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
@@ -11,12 +11,13 @@ from hydrosim.model.elements.lag         import Lag
 from hydrosim.model.elements.reservoir   import Reservoir
 from hydrosim.model.elements.selector    import Selector
 from hydrosim.model.elements.splitter    import Splitter
+from hydrosim.model.elements.sum         import Sum
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.helpers import run_settings
+from tests.helpers import run_settings, words_of_a_programmer
 from tests.test_elements.test_field_element import Dam, Sample
 from tests.test_model.test_examples import EXAMPLES
 
@@ -1578,3 +1579,151 @@ def test_refresh_links_fills_only_what_names_an_added_output():
     reservoir.rebuild_output_ports()
     assert editing.refresh_links(g, reservoir.id, before) == []
     assert inputs(g, x) == {"R.level": ("R", "level")}
+
+
+# ── What a drop of one element on another can mean ────────────────────────────
+
+def dropped(g, source, target):
+    """The links that a drop can mean, as (output, input, name for the formula)."""
+    choices = editing.link_choices(g, by_name(g, source).id, by_name(g, target).id)
+    assert bool(choices) != bool(editing.no_link_reason(g, by_name(g, source).id, by_name(g, target).id))
+    return [(choice.from_port, choice.to_port, choice.names) for choice in choices]
+
+
+def why_not(g, source, target):
+    """The reason why a drop can mean no link, which must be one for people."""
+    assert dropped(g, source, target) == []
+    reason = editing.no_link_reason(g, by_name(g, source).id, by_name(g, target).id)
+    assert words_of_a_programmer(reason) == []
+    return reason
+
+
+def with_elements(*elements):
+    g = ModelGraph()
+    for element in elements:
+        editing.add(g, element)
+    return g
+
+
+def link_named(g, source, output, target, port):
+    editing.link(g, by_name(g, source).id, output, by_name(g, target).id, port)
+
+
+def test_a_drop_on_a_store_offers_its_open_inputs():
+    g = with_elements(Constant("Rain"), WaterStore("S"))
+    assert dropped(g, "Rain", "S") == [("value", "inflow", ""), ("value", "outflow", "")]
+    link_named(g, "Rain", "value", "S", "inflow")
+    assert dropped(g, "Rain", "S") == [("value", "outflow", "")]
+    link_named(g, "Rain", "value", "S", "outflow")
+    assert why_not(g, "Rain", "S") == "Every input of 'S' has a link already"
+
+
+def test_a_drop_offers_the_outputs_first():
+    g = with_elements(WaterStore("Upper"), WaterStore("Lower"))
+    assert dropped(g, "Upper", "Lower") == [
+        (output, port, "") for output in ("storage", "overflow", "deficit") for port in ("inflow", "outflow")]
+
+
+def test_a_drop_on_a_chart_offers_its_next_series():
+    g = with_elements(WaterStore("S"), TimeHistoryResult("Plot"))
+    for series in ("series_1", "series_2"):
+        assert dropped(g, "S", "Plot") == [
+            ("storage", series, ""), ("overflow", series, ""), ("deficit", series, "")]
+        link_named(g, "S", "storage", "Plot", series)
+
+
+def test_a_drop_on_a_chart_that_is_full():
+    g = with_elements(Constant("Rain"), TimeHistoryResult("Plot"))
+    for n in range(1, 9):
+        link_named(g, "Rain", "value", "Plot", f"series_{n}")
+    assert why_not(g, "Rain", "Plot") == "'Plot' shows 8 series already, and a chart can show no more"
+
+
+def test_of_the_inputs_that_grow_only_the_first_open_one_is_offered():
+    """A file can have several that are open, and each of them can be linked."""
+    g = with_elements(Constant("Rain"), Sum("Total"))
+    by_name(g, "Total").set_input_count(4)
+    link_named(g, "Rain", "value", "Total", "in_1")
+    assert dropped(g, "Rain", "Total") == [("value", "in_2", "")]
+
+
+def test_a_drop_on_a_formula_that_names_the_source():
+    x = Expression("X", "rain + S.Overflow + S")
+    g = with_elements(Constant("Rain"), WaterStore("S"), x)
+    unlink(g, x)
+    assert dropped(g, "Rain", "X") == [("value", "rain", "")]
+    assert dropped(g, "S", "X") == [("overflow", "S.Overflow", ""), ("storage", "S", "")]
+    link_named(g, "S", "storage", "X", "S")
+    assert dropped(g, "S", "X") == [("overflow", "S.Overflow", "")]
+
+
+@pytest.mark.parametrize("target", [Expression("X", "Rain * 2"), Selector("X", otherwise="Rain * 2")])
+def test_a_drop_on_a_formula_that_is_linked_already(target):
+    g = with_elements(Constant("Rain"), Constant("Snow"), target)
+    assert why_not(g, "Rain", "X") == "'X' is linked to 'Rain' already"
+    link_by_hand(g, target, "Rain", "Snow")
+    assert why_not(g, "Rain", "X") == "The formulas of 'X' use 'Rain', but another element is linked there already"
+
+
+def test_a_drop_on_an_expression_that_does_not_name_the_source():
+    g, x = model(X="Max * 2")
+    assert editing.link_choices(g, by_name(g, "Rain").id, x.id) == [editing.LinkChoice("value", "", "Rain")]
+    choices = dropped(g, "S", "X")
+    assert choices == [("storage", "", "S"), ("overflow", "", "S.overflow"), ("deficit", "", "S.deficit")]
+    for output, _, names in choices:    # and the formula reads that output then
+        editing.set_formula(g, x.id, names)
+        assert inputs(g, x) == {names: ("S", output)}
+
+
+def test_a_drop_on_an_expression_that_names_no_output_of_the_source():
+    g = with_elements(Constant("Rain"), Expression("X", "Rain.depth"))
+    assert dropped(g, "Rain", "X") == [("value", "", "Rain")]
+
+
+def test_a_drop_on_a_selector():
+    g, pick = picking()
+    unlink(g, pick, "Rain")
+    assert dropped(g, "Rain", "Pick") == [("value", "Rain", "")]
+    assert why_not(g, "Snow", "Pick") == (
+        "The formulas of 'Pick' do not use 'Snow', so open 'Pick' and write the name there")
+
+
+def test_a_drop_that_would_make_a_loop():
+    g, _ = model(X="Rain * 2", Y="X + 1")
+    assert why_not(g, "Y", "X") == (
+        f"'Y' cannot be linked to 'X', because 'Y' is itself calculated from 'X'. {BREAK_A_LOOP}")
+
+
+def test_a_drop_of_a_store_on_what_feeds_it():
+    g, _ = model(X="Rain * 2")
+    link_named(g, "X", "value", "S", "inflow")
+    assert dropped(g, "S", "X") == [
+        ("storage", "", "S"), ("overflow", "", "S.overflow"), ("deficit", "", "S.deficit")]
+
+
+def test_a_drop_that_can_never_be_a_link():
+    g = with_elements(Constant("Rain"), WaterStore("S"), TimeHistoryResult("Plot"), Expression("X", "Rain"))
+    for name in ("Rain", "S", "Plot", "X"):
+        assert why_not(g, name, name) == f"'{name}' cannot be linked to itself"
+    assert why_not(g, "Plot", "S") == "'Plot' is a chart, which only shows values and gives none to other elements"
+    # Not that it would make a loop, as a Lag would not help
+    assert why_not(g, "X", "Rain") == why_not(g, "S", "Rain") == "'Rain' takes no input"
+
+
+def test_the_labels_of_the_choices():
+    assert editing.LinkChoice("overflow", "inflow").label == "overflow → inflow"
+    assert editing.LinkChoice("overflow", "", "S.overflow").label == "overflow → formula"
+
+
+@pytest.mark.parametrize("target", ELEMENT_TYPES)
+@pytest.mark.parametrize("source", ELEMENT_TYPES)
+def test_a_drop_of_any_kind_of_element_on_any_other(source, target):
+    a, b = ELEMENT_TYPES[source]("A"), ELEMENT_TYPES[target]("B")
+    g = with_elements(a, b)
+    choices, reason = editing.link_choices(g, a.id, b.id), editing.no_link_reason(g, a.id, b.id)
+    assert bool(choices) != bool(reason)
+    assert words_of_a_programmer(reason) == []
+    for choice in choices:
+        if choice.to_port:
+            conn = editing.link(g, a.id, choice.from_port, b.id, choice.to_port)
+            editing.delete(g, [], [conn.id])
