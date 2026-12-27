@@ -608,15 +608,16 @@ def test_ctrl_adds_to_the_selection(window, real_font):
     assert selected(window) == ({"Rain", "Tank"}, 0)
 
 
-def pan(window, button):
-    """Drag over the first card, and return how far the view has moved."""
-    viewport, start = window._canvas.viewport(), in_view(window, -60, -60)
+def pan(window, button, by=QPoint(80, 80)):
+    """Drag over the first card, or as far as `by` says, and return how far the view has moved."""
+    viewport = window._canvas.viewport()
+    start = in_view(window, -60, -60) if by == QPoint(80, 80) else viewport.rect().center()
     before = seen(window).topLeft()
     QTest.mousePress(viewport, button, pos=start)
-    for step in (20, 80):
-        move(window, start + QPoint(step, step), buttons=button)
+    for part in (4, 1):
+        move(window, start + by / part, buttons=button)
     assert window._canvas.rubberBandRect().isNull()
-    QTest.mouseRelease(viewport, button, pos=start + QPoint(80, 80))
+    QTest.mouseRelease(viewport, button, pos=start + by)
     return before - seen(window).topLeft()
 
 
@@ -868,6 +869,22 @@ def all_cards(window):
     return whole
 
 
+def out_of_reach(window):
+    """The names of the cards that cannot be brought wholly into the view by scrolling, at the present zoom."""
+    canvas, found = window._canvas, set()
+    bars   = canvas.horizontalScrollBar(), canvas.verticalScrollBar()
+    before = [bar.value() for bar in bars]
+    for card in window._scene.element_items.values():
+        way = canvas.mapFromScene(card.sceneBoundingRect()).boundingRect().center() - canvas.viewport().rect().center()
+        for bar, by in zip(bars, (way.x(), way.y())):
+            bar.setValue(bar.value() + by)
+        if not seen(window).contains(card.sceneBoundingRect()):
+            found.add(card.element.name)
+    for bar, value in zip(bars, before):
+        bar.setValue(value)
+    return found
+
+
 @pytest.mark.parametrize("size", [(1024, 700), (1280, 768), (2400, 1300)])
 def test_a_model_opens_fitted(window, size):
     window.resize(*size)
@@ -919,6 +936,43 @@ def test_a_model_far_out_is_seen_too(window):
     """Also beyond the edge of the canvas."""
     show(window, Constant("Rain", position=(1950.0, 5000.0)), Constant("Loss", position=(2200.0, 5000.0)))
     assert seen(window).contains(all_cards(window)) and zoom_told(window) == "100%"
+
+
+@pytest.mark.parametrize("zoom", [0.4, 1.0])
+@pytest.mark.parametrize("size", [(1280, 768), (2400, 1300)])
+def test_every_card_can_be_reached_wherever_it_is(window, qtbot, size, zoom):
+    """And the view stays where it is, also if it showed more than all of the canvas before."""
+    window.resize(*size)
+    QApplication.processEvents()
+    show(window, Constant("Rain", position=(0.0, 0.0)), Constant("Loss", position=(200.0, 0.0)))
+    window._canvas._zoom_by(zoom)
+    view = view_place(window)
+    ids  = [element(window, name).id for name in ("Rain", "Loss")]
+    for places in ({ids[0]: (9000.0, 0.0)}, {ids[0]: (-9000.0, 7000.0)}, {ids[1]: (0.0, -7000.0)}):
+        window._on_moves_finished(places)
+        assert out_of_reach(window) == set() and view_place(window) == view
+    for step in (undo, undo, undo, redo, redo, redo):
+        step(window, qtbot)
+        assert out_of_reach(window) == set() and view_place(window) == view
+    item(window, "Rain").setSelected(True)
+    key(Qt.Key.Key_C, CTRL)
+    for _ in range(3):
+        key(Qt.Key.Key_V, CTRL)
+        assert out_of_reach(window) == set()
+    window._canvas.show_element(ids[1])
+    assert out_of_reach(window) == set()
+
+
+def test_a_card_dragged_to_the_edge_can_be_reached(window, qtbot):
+    rain_and_tank(window)
+    for bar in (window._canvas.horizontalScrollBar(), window._canvas.verticalScrollBar()):
+        bar.setValue(bar.maximum())
+    corner = seen(window).bottomRight()
+    window._on_moves_finished({element(window, "Rain").id: (corner.x() - 300, corner.y() - 300)})
+    drag(window, qtbot, item(window, "Rain"), 100, 280)
+    assert not seen(window).contains(item(window, "Rain").sceneBoundingRect())
+    assert out_of_reach(window) == set()
+    assert_in_step(window)
 
 
 def test_an_empty_model_opens_at_100_percent(window):

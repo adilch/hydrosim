@@ -176,6 +176,7 @@ ADD_BOX_GAP  = 6    # around the field and the list, and between them
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0
 ZOOM_STEP        = 0.1
+FIT_MARGIN       = 40    # around all cards, when they are fitted and where the view stops
 
 # ── Forms drawn from the fields of an element ──────────────────────────────────
 FORM_FIELD_GAP   = 10   # between two fields

@@ -87,7 +87,7 @@ Several links between the same two elements run side by side. Rest the mouse on 
 
 **Select and move.** Click a card, or click on a link or close beside it. A drag over the empty canvas draws a box, which selects all cards that it touches, but no links. With Ctrl held, a click or a box adds to what is selected. Drag a card to move it, and all selected ones move with it. Cards keep to a grid. Hold Alt to put them anywhere.
 
-To move the view, hold the middle button, or the space bar and the left button, and move the mouse. The mouse wheel zooms. A model that you open is fitted to the window, at 100 % at most.
+To move the view, hold the middle button, or the space bar and the left button, and move the mouse. The mouse wheel zooms. A model that you open is fitted to the window, at 100 % at most. One that is too large for the smallest zoom, 40 %, is shown from its middle: move the view to see the rest.
 
 **Delete** what is selected with Del. The links of a deleted element go with it.
 
@@ -98,7 +98,7 @@ To move the view, hold the middle button, or the space bar and the left button, 
 - Other links to elements that were not copied are left out, such as the one to the `inflow` of a store that is copied alone.
 - You can open another model in the same window and paste there. A formula then uses the elements that have the names in it. Pasting into another program is not possible.
 
-**Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. In a [loop](#loops), at least one link still leads back to the left. Then it shows the whole model. Some links can still pass behind a card. A file in which all elements lie at the same place is tidied when you open it.
+**Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. In a [loop](#loops), at least one link still leads back to the left. Some links can still pass behind a card. After that, the model is fitted to the window as when you open it. A file in which all elements lie at the same place is tidied when you open it.
 
 **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements, for changed settings and for *Tidy up* too.
 

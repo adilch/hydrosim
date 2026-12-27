@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.scene import HydroScene
-from hydrosim.gui.styles.theme import ZOOM_MIN, ZOOM_MAX, ZOOM_STEP
+from hydrosim.gui.styles.theme import FIT_MARGIN, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP
 
 # What the button of an element takes along in a drag: the type of the element
 ELEMENT_MIME = "application/x-hydrosim-element-type"
@@ -52,6 +52,7 @@ class HydroView(QGraphicsView):
         self.setAcceptDrops(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._apply_zoom()
+        scene.synced.connect(self._reach_all_cards)
 
     # ── Zoom ──────────────────────────────────────────────────────────────────
 
@@ -93,14 +94,17 @@ class HydroView(QGraphicsView):
             self._centre_on(self.scene().sceneRect().center())
 
     def zoom_to_fit(self, most: float = ZOOM_MAX) -> None:
-        """Show all that is on the canvas, in the middle and as large as it can be, up to the zoom `most`."""
+        """
+        Show all that is on the canvas, in the middle and as large as it can be, up to the zoom `most`.
+        Of what is too large for the smallest zoom it is the middle part.
+        """
         items = [i for i in self.scene().items() if i.isVisible()]
         if not items:
             return
         br = items[0].sceneBoundingRect()
         for item in items[1:]:
             br = br.united(item.sceneBoundingRect())
-        br = br.adjusted(-40, -40, 40, 40)
+        br = br.adjusted(-FIT_MARGIN, -FIT_MARGIN, FIT_MARGIN, FIT_MARGIN)
         room = self.viewport().size()
         self._zoom = max(ZOOM_MIN, min(most, room.width() / br.width(), room.height() / br.height()))
         self._apply_zoom()
@@ -147,7 +151,7 @@ class HydroView(QGraphicsView):
 
     def _show_card(self, card: ElementItem, covered: QRect) -> None:
         self.ensureVisible(self._part_to_see(card), 0, 0)
-        # The view cannot be scrolled beyond the edge of the canvas, where an old file can have cards
+        # It can be behind what is covered, of which ensureVisible() knows nothing
         if not self._count_seen([self._place_of(card)], QPoint(), covered):
             self._bring_to_middle(self._part_to_see(card), covered)
 
@@ -214,8 +218,26 @@ class HydroView(QGraphicsView):
         needed = QRectF(QPointF(), QSizeF(self.viewport().size()) / self.transform().m11())
         needed.moveCenter(middle)
         # Else the view would stop at the edge of the scene, before the place is there
-        self.setSceneRect(self.scene().sceneRect().united(needed))
+        self.setSceneRect(self._least_range().united(needed))
         self.centerOn(middle)
+
+    def _least_range(self) -> QRectF:
+        """What the view has to scroll over at least: the canvas, and all cards with a margin around them."""
+        cards = self.scene().place_of_cards()
+        if not cards.isEmpty():
+            cards.adjust(-FIT_MARGIN, -FIT_MARGIN, FIT_MARGIN, FIT_MARGIN)
+        return self.scene().sceneRect().united(cards)
+
+    def _reach_all_cards(self) -> None:
+        """Let the view scroll as far as there are cards now. What it shows stays where it is."""
+        needed = self._least_range()
+        if self.sceneRect().contains(needed):
+            return
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        at    = self.viewportTransform()
+        self.setSceneRect(self.sceneRect().united(needed).united(shown))
+        self.horizontalScrollBar().setValue(round(-at.dx()))
+        self.verticalScrollBar().setValue(round(-at.dy()))
 
     def _part_to_see(self, card: ElementItem) -> QRectF:
         """All of the card or, if that is higher than the view, the part with its name."""

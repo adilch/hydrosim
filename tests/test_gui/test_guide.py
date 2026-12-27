@@ -23,6 +23,7 @@ from hydrosim.engine.statistics import summarise
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.examples import EXAMPLES
+from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
@@ -264,6 +265,13 @@ def test_tidy_up_and_a_loop(window):
     assert back == {("Borehole", "Inflow"), ("Farm_need", "Dam")}
     text = only([line for line in section("Building a model").splitlines() if line.startswith("**Tidy up.**")], "Tidy up")
     assert "In a [loop](#loops), at least one link still leads back to the left." in text
+
+
+def test_what_is_shown_of_a_model_that_is_too_large():
+    """See test_every_card_of_a_large_model_can_be_reached for the rest of it."""
+    text = section("Building a model")
+    assert "the whole model" not in only([line for line in text.splitlines() if line.startswith("**Tidy up.**")], "Tidy up")
+    assert f"too large for the smallest zoom, {round(100 * theme.ZOOM_MIN)} %, is shown from its middle" in text
 
 
 # What was so before the cards were small: a dot for each input and output, links from dot to dot,

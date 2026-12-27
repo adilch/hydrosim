@@ -23,7 +23,10 @@ from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
     LEFT, assert_in_step, click_command, click_in_menu, item, open_example, place, press, run_state, state,
 )
-from tests.test_gui.test_adding import all_cards, assert_zooms_agree, rain_and_tank, seen, selected, zoom_told
+from tests.test_gui.test_adding import (
+    MIDDLE, all_cards, assert_zooms_agree, out_of_reach, pan, rain_and_tank, seen, selected, zoom_told,
+)
+from tests.test_gui.test_many_runs import many
 from tests.test_gui.test_ribbon import click, menu_opened_by
 from tests.test_gui.test_undo import BLUE_MOUNTAINS, HAWKESBURY, redo, results, run, starred, undo, view_place
 
@@ -248,6 +251,65 @@ def test_the_links_of_a_store_do_not_look_like_those_of_the_next(real_font, wind
     open_example(window, HAWKESBURY)
     window._act_tidy.trigger()
     assert ("SoilMoisture", "SoilMoisture_Plot") not in links_behind_cards(window)
+
+
+# ── Models that are too large for the smallest zoom ───────────────────────────
+
+def values_and_their_sum(count):
+    """As many values, in rows of six, a formula that adds them up and a chart."""
+    graph = ModelGraph()
+    for n in range(count):
+        editing.add(graph, Constant(f"In{n}", position=(200.0 * (n % 6), 80.0 * (n // 6))))
+    total = Expression("Total", " + ".join(f"In{n}" for n in range(count)), position=(1300.0, 0.0))
+    chart = TimeHistoryResult("Chart", position=(1500.0, 0.0))
+    editing.add(graph, total)
+    editing.add(graph, chart)
+    editing.link(graph, total.id, "value", chart.id, "series_1")
+    return graph
+
+
+def chain(count):
+    """Formulas that each use the one before."""
+    graph = ModelGraph()
+    for n in range(count):
+        editing.add(graph, Expression(f"E{n}", f"E{n - 1} + 1" if n else "1", position=(20.0 * (n % 7), 60.0 * (n // 7))))
+    return graph
+
+
+@pytest.mark.parametrize("make, count", [(values_and_their_sum, 36), (values_and_their_sum, 60), (chain, 40)])
+def test_every_card_of_a_large_model_can_be_reached(window, qtbot, make, count):
+    window.resize(1280, 800)
+    window._start_model(make(count), many(1), saved=True)
+    window._act_tidy.trigger()
+    assert zoom_told(window) == "40%" and not seen(window).contains(all_cards(window))
+    assert out_of_reach(window) == set()
+    undo(window, qtbot)
+    assert out_of_reach(window) == set()
+    redo(window, qtbot)
+    assert out_of_reach(window) == set()
+
+
+def test_the_last_card_of_a_chain_can_be_reached_by_panning(window):
+    window.resize(1280, 800)
+    window._start_model(chain(40), many(1), saved=True)
+    window._act_tidy.trigger()
+    last = item(window, "E39").sceneBoundingRect()
+    for _ in range(60):
+        pan(window, MIDDLE, QPoint(-200, 0))
+    assert seen(window).left() <= last.left() and last.right() <= seen(window).right()
+
+
+def test_every_card_of_a_large_file_that_opens_tidied_can_be_reached(window):
+    window.resize(1280, 800)
+    graph = ModelGraph()
+    for n in range(200):
+        editing.add(graph, Constant(f"C{n}", position=(0.0, 0.0)))
+    path = Path.home() / "Heap.hydrosim"
+    ModelSerialiser.save(graph, window._default_settings(), path)
+    window._load_file(path)
+    assert not starred(window) and not window._act_undo.isEnabled()
+    assert not seen(window).contains(all_cards(window))
+    assert out_of_reach(window) == set()
 
 
 # ── Files with all elements in one place ──────────────────────────────────────

@@ -40,6 +40,7 @@ class HydroScene(QGraphicsScene):
     element_double_clicked(element_id)
     link_dropped(from_id, to_id, place)   a drag from one card ended on another, at this place of the screen
     delete_requested(element_ids, connection_ids)
+    synced()                              sync() has drawn the model
     """
 
     element_moved          = pyqtSignal(str, float, float)
@@ -47,6 +48,7 @@ class HydroScene(QGraphicsScene):
     element_double_clicked = pyqtSignal(str)
     link_dropped           = pyqtSignal(str, str, QPoint)
     delete_requested       = pyqtSignal(list, list)
+    synced                 = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,6 +102,7 @@ class HydroScene(QGraphicsScene):
         finally:
             self._syncing = False
         self._fade_links()
+        self.synced.emit()
 
     def _show(self, graph: ModelGraph) -> None:
         self.end_drag()
@@ -186,6 +189,13 @@ class HydroScene(QGraphicsScene):
         self.addItem(item)
         self.element_items[element.id] = item
         return item
+
+    def place_of_cards(self) -> QRectF:
+        """The box around all cards with their shadows, empty if there are none."""
+        whole = QRectF()
+        for card in self.element_items.values():
+            whole = whole.united(card.sceneBoundingRect())
+        return whole
 
     def free_place(self, near: QPointF, size: QSizeF) -> QPointF:
         """
