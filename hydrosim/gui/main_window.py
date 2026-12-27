@@ -1205,7 +1205,6 @@ class MainWindow(QMainWindow):
         """User clicked the button of a link in the panel. It is a command like Delete, for this link alone."""
         self._set_what_is_typed()
         self._on_delete_requested([], [link_id])
-        self._canvas.setFocus()
 
     # ── Edits ─────────────────────────────────────────────────────────────────
 

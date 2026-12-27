@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QWindow
+from PyQt6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QWindow
 from PyQt6.QtWidgets import QAbstractButton, QFrame, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from hydrosim.gui import icons
@@ -57,29 +57,43 @@ def _in_order(lines: list[LinkLine], names: Sequence[str]) -> list[LinkLine]:
     return sorted(lines, key=lambda line: (place.get(line.here, len(place)), line.other.lower()))
 
 
+_DELETE = (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+_KEYS_OF_A_ROW = (*_DELETE, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+
+
 class _SecondPress(QObject):
     """
-    Keeps the second press of a double click from the window. A click in a row can put another row or
-    another page under the mouse, and the second press would reach whatever stands there.
+    Keeps the second press of a double click from the window, and those that follow it at once. A click
+    in a row can put another row or another page under the mouse, and they would reach what stands there.
     """
 
     def wait_in(self, window: QWindow) -> None:
         """To call at the first press."""
-        self._is_dropped = False
+        self._dropped = None        # when and where the last press was that did not get through
         window.installEventFilter(self)
 
     def eventFilter(self, window: QObject, event: QEvent) -> bool:
         kind = event.type()
-        if kind == QEvent.Type.MouseButtonDblClick:
-            self._is_dropped = True
-            return True
+        if kind == QEvent.Type.MouseButtonRelease:
+            return self._dropped is not None
         # Qt sends the second press as a usual one too, before it sends it as that of a double click
-        is_other = (kind == QEvent.Type.MouseButtonPress
-                    and not event.flags() & Qt.MouseEventFlag.MouseEventCreatedDoubleClick)
-        is_over  = kind == QEvent.Type.MouseButtonRelease and self._is_dropped
-        if is_other or is_over:
+        if kind == QEvent.Type.MouseButtonDblClick or (
+                kind == QEvent.Type.MouseButtonPress and self._follows_at_once(event)):
+            self._dropped = event.timestamp(), event.position()
+            return True
+        if (kind == QEvent.Type.MouseButtonPress
+                and not event.flags() & Qt.MouseEventFlag.MouseEventCreatedDoubleClick):
             window.removeEventFilter(self)
-        return is_over
+        return False
+
+    def _follows_at_once(self, press: QMouseEvent) -> bool:
+        """The third press of a triple click is a usual one for Qt."""
+        if self._dropped is None:
+            return False
+        time, place = self._dropped
+        hints = QGuiApplication.styleHints()
+        return (press.timestamp() - time <= hints.mouseDoubleClickInterval()
+                and (press.position() - place).manhattanLength() <= hints.mouseDoubleClickDistance())
 
 
 class _InRow:
@@ -87,7 +101,8 @@ class _InRow:
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.click()
+            if not event.isAutoRepeat():
+                self.click()
         else:
             super().keyPressEvent(event)
 
@@ -145,12 +160,44 @@ class RemoveButton(_InRow, QToolButton):
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
+        self.is_by_mouse = False        # the click that is told of now
         self.setIcon(icons.icon("delete", theme.TEXT_SECONDARY))
         self.setIconSize(QSize(theme.DETAILS_LINK_ICON, theme.DETAILS_LINK_ICON))
         self.setFixedSize(theme.DETAILS_LINK_H, theme.DETAILS_LINK_H)
         self.setToolTip("Remove this link")
         self.setAccessibleName("Remove this link")
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self.is_by_mouse = True
+        super().mouseReleaseEvent(event)
+        self.is_by_mouse = False
+
+
+class NothingLinked(QLabel):
+    """
+    Stands in place of the rows if there are none. It has the keyboard only after a key has removed the
+    last link: a key that is pressed once more must not reach anything else.
+    """
+
+    def __init__(self):
+        super().__init__("Nothing is linked here yet.")
+        self.setFont(theme.font(12))
+        self.setStyleSheet(f"QLabel {{ color: {theme.TEXT_SECONDARY}; }} "
+                           f"QLabel:focus {{ background: {theme.SEL_TINT}; }}")
+        self.setWordWrap(True)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() not in _KEYS_OF_A_ROW:
+            super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self.update()
 
 
 class LinkRow(QWidget):
@@ -159,6 +206,8 @@ class LinkRow(QWidget):
     of the other element is shortened first, down to half of the row. With the keyboard on the name or
     on the button, Delete and Backspace are about the link, and not about what is selected.
     """
+
+    delete_pressed = pyqtSignal()
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -183,8 +232,9 @@ class LinkRow(QWidget):
 
     def keyPressEvent(self, event) -> None:
         """The name and the button leave the keys to the row that they do not know."""
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.remove.click()
+        if event.key() in _DELETE:
+            if not event.isAutoRepeat():
+                self.delete_pressed.emit()
         else:
             super().keyPressEvent(event)
 
@@ -206,16 +256,15 @@ class LinkList(QWidget):
     element_requested = pyqtSignal(str)
     removal_requested = pyqtSignal(str)
     pressed           = pyqtSignal()        # a name or a button
+    keyboard_left     = pyqtSignal()        # as in LeavesKeyboard
+    keyboard_moved    = pyqtSignal(QWidget) # to this part of the list
 
     def __init__(self, heading: str):
         super().__init__()
         self.rows: list[LinkRow] = []
         self.heading = QLabel(heading)
         self.heading.setFont(theme.font(13, bold=True))
-        self.nothing = QLabel("Nothing is linked here yet.")
-        self.nothing.setFont(theme.font(12))
-        self.nothing.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
-        self.nothing.setWordWrap(True)
+        self.nothing = NothingLinked()
         self._in_rows = QVBoxLayout()
         self._in_rows.setSpacing(0)
         layout = QVBoxLayout(self)
@@ -250,8 +299,26 @@ class LinkList(QWidget):
         row.other.pressed.connect(self.pressed)
         row.remove.pressed.connect(self.pressed)
         row.other.clicked.connect(lambda: self.element_requested.emit(row.line.other_id))
-        row.remove.clicked.connect(lambda: self.removal_requested.emit(row.line.link_id))
+        row.remove.clicked.connect(lambda: self._remove(row, row.remove.is_by_mouse))
+        row.delete_pressed.connect(lambda: self._remove(row, False))
         return row
+
+    def _remove(self, row: LinkRow, is_by_mouse: bool) -> None:
+        """
+        Ask for the link to be removed, and give the keyboard on. After a key it stays in the list, or
+        the same key pressed again would delete the element.
+        """
+        place, is_on_name = self.rows.index(row), self.window().focusWidget() is row.other
+        self.removal_requested.emit(row.line.link_id)
+        if is_by_mouse:
+            self.keyboard_left.emit()
+        elif row not in self.rows and self.isVisible():
+            part = self.nothing
+            if self.rows:
+                then = self.rows[min(place, len(self.rows) - 1)]
+                part = then.other if is_on_name else then.remove
+            part.setFocus()
+            self.keyboard_moved.emit(part)
 
 
 class ElementLinks(QWidget):
@@ -259,6 +326,8 @@ class ElementLinks(QWidget):
 
     element_requested = pyqtSignal(str)     # the id of an element at the other end
     removal_requested = pyqtSignal(str)     # the id of a link
+    keyboard_left     = pyqtSignal()        # as in LinkList
+    keyboard_moved    = pyqtSignal(QWidget)
 
     def __init__(self):
         super().__init__()
@@ -275,6 +344,8 @@ class ElementLinks(QWidget):
             layout.addWidget(one)
             one.element_requested.connect(self.element_requested)
             one.removal_requested.connect(self.removal_requested)
+            one.keyboard_left.connect(self.keyboard_left)
+            one.keyboard_moved.connect(self.keyboard_moved)
             one.pressed.connect(lambda: self._second_press.wait_in(self.window().windowHandle()))
         self._second_press = _SecondPress(self)
 
@@ -284,6 +355,6 @@ class ElementLinks(QWidget):
         return self.going_out.show_lines(lines_out(graph, element)) or is_other
 
     def in_tab_order(self) -> list[QWidget]:
-        """What the Tab key goes to, row by row."""
-        return [part for one in (self.coming_in, self.going_out) for row in one.rows
-                for part in (row.other, row.remove)]
+        """What the Tab key goes to, row by row. A line in place of the rows has its place there too."""
+        return [part for one in (self.coming_in, self.going_out)
+                for part in ([part for row in one.rows for part in (row.other, row.remove)] or [one.nothing])]

@@ -354,8 +354,7 @@ class HydroScene(QGraphicsScene):
             self._cancel_drag()
             event.accept()
             return
-        # A key that is still held after it removed a link in the details panel must not delete the element too
-        if (event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not event.isAutoRepeat()
+        if (event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
                 and self.delete_selected()):
             event.accept()
             return

@@ -59,9 +59,13 @@ def click(window, button) -> None:
 
 def second_press(window, place) -> None:
     """The second press of a double click at a place of the window, as Qt sends it, and its release."""
+    press_at(window, place, QEvent.Type.MouseButtonDblClick)
+
+
+def press_at(window, place, kind=QEvent.Type.MouseButtonPress) -> None:
+    """A press that follows the one before at once, and its release. The third of a triple click is a usual one."""
     handle = window.windowHandle()
-    for kind, held in ((QEvent.Type.MouseButtonDblClick, LEFT),
-                       (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+    for kind, held in ((kind, LEFT), (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
         QApplication.sendEvent(handle, QMouseEvent(
             kind, QPointF(place), handle.mapToGlobal(QPointF(place)), LEFT, held, Qt.KeyboardModifier.NoModifier))
     QApplication.processEvents()
@@ -251,9 +255,12 @@ def arrow_up(window):
 
 
 @pytest.mark.parametrize("target", [no_limit, arrow_up])
-@pytest.mark.parametrize("at_once", [True, False])
-def test_a_double_click_on_a_name_changes_nothing_there(small, target, at_once):  # noqa: F811
-    """At once, or when the new page has long been drawn. What stands under the mouse there would take a click."""
+@pytest.mark.parametrize("at_once, further", [(True, 0), (False, 0), (False, 1), (False, 2)])
+def test_a_double_click_on_a_name_changes_nothing_there(small, target, at_once, further):  # noqa: F811
+    """
+    Nor does a triple click. The second press comes at once, or when the new page has been drawn. What
+    stands under the mouse there would take a click.
+    """
     window, lake = small, "L" * 60
     show(window, Constant("Rain"), WaterStore(lake, 10.0, 5.0, 100.0),
          *(Expression(f"Z{n:02}", "Rain") for n in range(40)))
@@ -283,6 +290,8 @@ def test_a_double_click_on_a_name_changes_nothing_there(small, target, at_once):
         rows(window)
         assert target(window) == place
         second_press(window, place)
+        for _ in range(further):
+            press_at(window, place)
     assert values(window).name_box.text() == lake
     assert state(window) == before and steps(window) == count
     assert box(window, "upper_bound").text() == number and window._canvas.hasFocus()
@@ -429,7 +438,8 @@ def test_the_keys_of_a_row(window, key):
     button = row_of(window, "storage", "Chart.series_2").remove
     button.setFocus()
     QTest.keyClick(button, key)
-    assert rows(window)[1] == [("overflow", "Chart.series_1")] and window._canvas.hasFocus()
+    assert rows(window)[1] == [("overflow", "Chart.series_1")]
+    assert row_of(window, "overflow", "Chart.series_1").remove.hasFocus()
 
     name = row_of(window, "overflow", "Chart.series_1").other
     name.setFocus()
@@ -450,12 +460,98 @@ def test_delete_on_a_row_removes_its_link_and_not_the_element(window, part, key)
     holder.setFocus()
     QTest.keyClick(window.windowHandle(), key)      # through the shortcuts of the window
     assert rows(window) == ([], going) and set(window._graph.elements) == elements
-    assert steps(window) == count + 1 and window._canvas.hasFocus()
+    assert steps(window) == count + 1 and lists(window)[0].nothing.hasFocus()
     assert window._selected_elements() == [element(window, "Lake").id]
     repeat(window, key)     # the key is still held
     assert set(window._graph.elements) == elements and steps(window) == count + 1
     window._act_undo.trigger()
     assert rows(window) == (coming, going)
+
+
+@pytest.mark.parametrize("part, key", [
+    ("remove", Qt.Key.Key_Delete), ("remove", Qt.Key.Key_Backspace), ("remove", ENTER), ("remove", SPACE),
+    ("other", Qt.Key.Key_Delete), ("other", Qt.Key.Key_Backspace),      # the others go to the element there
+])
+def test_the_keyboard_stays_in_the_list_after_a_key_removes_a_link(look, window, part, key):
+    """A key that is pressed again removes the next link at most, and never the element."""
+    basin(window)
+    editing.link(window._graph, element(window, "Lake").id, "deficit", element(window, "Chart").id, "series_3")
+    window._after_edit()
+    select(window, ("Lake",))
+
+    def outputs():
+        """The chart numbers its series anew when a link goes."""
+        return [here for here, _ in rows(window)[1]]
+
+    coming, going = rows(window)[0], outputs()
+    assert going == ["storage", "overflow", "deficit"]
+    count, held = steps(window), lists(window)[1]
+    getattr(held.rows[0], part).setFocus()
+    for n in (1, 2, 3):
+        QTest.keyClick(window.windowHandle(), key)
+        assert rows(window)[0] == coming and outputs() == going[n:] and steps(window) == count + n
+        assert window.focusWidget() is (getattr(held.rows[0], part) if held.rows else held.nothing)
+        if key != SPACE:        # which works when it is let go
+            repeat(window, key)
+            assert outputs() == going[n:]
+    before = state(window)
+    for again in (key, key, Qt.Key.Key_Delete, Qt.Key.Key_Backspace, ENTER, SPACE):
+        QTest.keyClick(window.windowHandle(), again)
+        repeat(window, again)
+        assert state(window) == before and steps(window) == count + 3
+        assert held.nothing.hasFocus() and element(window, "Lake") is not None
+        assert not window._canvas._space_held
+
+
+@pytest.mark.parametrize("part", ["remove", "other"])
+def test_after_the_last_row_the_one_before_it_has_the_keyboard(small, part):  # noqa: F811
+    window = small
+    crowded(window)
+    select(window, ("Middle",))
+    rows(window)
+    going = lists(window)[1]
+    getattr(going.rows[-1], part).setFocus()
+    before = going.rows[-2]
+    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Delete)
+    rows(window)
+    assert going.rows[-1] is before and window.focusWidget() is getattr(before, part)
+    assert rect_in(window, window._details._scroll).contains(rect_in(window, before))
+
+
+def test_the_grey_line_with_the_keyboard(look, window):
+    basin(window)
+    select(window, ("Lake",))
+    rows(window)
+    coming, going = lists(window)
+    line = coming.nothing
+    coming.rows[0].remove.setFocus()
+    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Delete)
+    rows(window)
+
+    def behind():
+        return line.grab().toImage().pixelColor(line.width() - 2, 2).name()
+
+    assert line.hasFocus() and behind() == theme.SEL_TINT.lower()
+    QTest.keyClick(line, TAB)
+    assert window.focusWidget() is going.rows[0].other and behind() != theme.SEL_TINT.lower()
+    QTest.keyClick(window.focusWidget(), TAB, BACK)     # it is not in the order of the Tab key
+    assert values(window).isAncestorOf(window.focusWidget())
+
+    going.rows[0].other.setFocus()
+    line.setFocus()
+    window._act_undo.trigger()
+    assert rows(window)[0] == [("inflow", "Runoff")] and window._canvas.hasFocus()
+
+
+def test_a_removal_that_does_nothing_leaves_the_keyboard(window, monkeypatch):
+    basin(window)
+    select(window, ("Lake",))
+    before = rows(window)
+    monkeypatch.setattr(editing, "delete", lambda *_: None)
+    button = row_of(window, "storage", "Chart.series_2").remove
+    button.setFocus()
+    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Delete)
+    assert rows(window) == before and button.hasFocus()
 
 
 # ── It follows the model ──────────────────────────────────────────────────────

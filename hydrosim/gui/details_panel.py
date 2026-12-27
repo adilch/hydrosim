@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta
+from itertools import pairwise
 from math import ceil
 
 from PyQt6.QtCore import QEvent, QLocale, QSize, Qt, pyqtSignal
@@ -384,6 +385,8 @@ class DetailsPanel(LeavesKeyboard):
         self._links = ElementLinks()
         self._links.element_requested.connect(self.element_requested)
         self._links.removal_requested.connect(self.link_removal_requested)
+        self._links.keyboard_left.connect(self.keyboard_left)
+        self._links.keyboard_moved.connect(lambda part: self._scroll.ensureWidgetVisible(part))
         layout.addWidget(self._links)
         return page
 
@@ -490,10 +493,15 @@ class DetailsPanel(LeavesKeyboard):
 
     def _set_tab_order(self) -> None:
         """The Tab key goes through the values of the element, then through its links."""
-        before = self._settings
-        for part in (*self._values.in_tab_order(), *self._links.in_tab_order()):
+        parts = [*self._values.in_tab_order(), *self._links.in_tab_order()]
+        # Qt gives no place to a part that the key does not stop at, and from which it has to go on
+        passed_over = [part for part in parts if part.focusPolicy() == Qt.FocusPolicy.NoFocus]
+        for part in passed_over:
+            part.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        for before, part in pairwise([self._settings, *parts]):
             self.setTabOrder(before, part)
-            before = part
+        for part in passed_over:
+            part.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     # ── What is typed ─────────────────────────────────────────────────────────
 
