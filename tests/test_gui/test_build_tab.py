@@ -42,9 +42,10 @@ def drawn_in(icon):
 
 
 def row(window):
-    """The buttons below the tabs, from left to right."""
+    """The buttons below the tabs, from left to right, without Tidy up, which is no element."""
     shown = [button for button in window._ribbon.findChildren(QToolButton)
-             if button.isVisible() and button.mapTo(window._ribbon, QPoint()).y() >= 32]
+             if button.isVisible() and button.mapTo(window._ribbon, QPoint()).y() >= 32
+             and button.defaultAction() is not window._act_tidy]
     return sorted(shown, key=lambda button: button.x())
 
 
@@ -122,7 +123,7 @@ def test_every_element_has_its_button(wide):
     for button in row(wide):
         assert button.width() >= button.sizeHint().width() and button.height() >= button.sizeHint().height()
         assert button.parentWidget().rect().contains(button.geometry())
-    groups = [[button.entry for button in items] for items, _ in wide._ribbon._rows["Build"]._groups]
+    groups = [[button.entry for button in items] for items, _ in wide._ribbon._rows["Build"]._groups[:-1]]
     assert groups == [[entry for entry in catalogue.ENTRIES if entry.group == name] for name in catalogue.GROUPS]
 
 

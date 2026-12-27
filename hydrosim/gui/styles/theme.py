@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PyQt6.QtGui import QFont
 
+from hydrosim.model.layout import GRID
+
 _STYLESHEET = Path(__file__).parent / "stylesheet.qss"
 
 # ── Surfaces and lines ─────────────────────────────────────────────────────────
@@ -93,7 +95,7 @@ CHART_MEDIAN = "#808080"     # in the legend, where it stands for all the series
 # ── Canvas ─────────────────────────────────────────────────────────────────────
 GRID_DOT      = "#DEE2E8"
 GRID_DOT_SIZE = 1.6
-GRID_SPACING  = 20
+GRID_SPACING  = GRID     # on which the cards lie, and Tidy up puts them
 GRID_SPACING_FAR = 40    # below the zoom GRID_FAR_BELOW, where the dots would be too close
 GRID_FAR_BELOW   = 0.7
 

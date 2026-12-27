@@ -29,7 +29,7 @@ from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
-from hydrosim.model import editing, snapshot
+from hydrosim.model import editing, layout, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
@@ -211,7 +211,7 @@ class MainWindow(QMainWindow):
                 Group("Edit", (self._act_undo, self._act_redo, self._act_delete, self._act_copy, self._act_paste)),
                 Group("HydroSim", (self._act_about, self._act_exit)),
             ),
-            "Build": self._groups_of_elements(),
+            "Build": (*self._groups_of_elements(), Group("Arrange", (self._act_tidy,))),
             "Run": (
                 Group("Settings", (self._act_sim_settings,)),
                 Group("Run", (self._act_check, self._act_run, self._act_stop, self._act_clear)),
@@ -280,6 +280,9 @@ class MainWindow(QMainWindow):
             "Copy", "copy", "Keep a copy of the selected elements and the links between them", "Ctrl+C")
         self._act_paste = self._command(
             "Paste", "paste", "Add the elements that you copied last, also to another model", "Ctrl+V")
+
+        self._act_tidy = self._command(
+            "Tidy up", "tidy", "Put all elements into columns by the direction of their links")
 
         self._act_about = self._command("About", "about", "See which version of HydroSim this is")
         self._act_exit = self._command("Exit", "exit", "Close HydroSim", "Ctrl+Q")
@@ -368,6 +371,7 @@ class MainWindow(QMainWindow):
             (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
             (self._act_copy, "" if self._selected_elements() else "Select an element first"),
             (self._act_paste, "" if self._copied else "Copy an element first"),
+            (self._act_tidy, "" if self._graph.element_count >= 2 else "Add at least two elements first"),
             (self._act_run, running or ("" if self._graph.element_count else "Add elements first")),
             (self._act_stop, "" if running else "No run is going on"),
             (self._act_clear, running or ("" if failed else no_results)),
@@ -392,6 +396,7 @@ class MainWindow(QMainWindow):
         self._act_delete.triggered.connect(self._scene.delete_selected)
         self._act_copy.triggered.connect(self._on_copy)
         self._act_paste.triggered.connect(self._on_paste)
+        self._act_tidy.triggered.connect(self._on_tidy)
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
         self._act_check.triggered.connect(self._on_check)
@@ -533,7 +538,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         """
         Show another model, all of it, with a new history and without results. The one
-        shown before is given up, and its autosave with it.
+        shown before is given up, and its autosave with it. A model with all elements in
+        one place is tidied first, which is no change of it that the user has to save.
 
         saved:         False if it was never saved in this form, so it stays marked as
                        unsaved until it is
@@ -553,6 +559,8 @@ class MainWindow(QMainWindow):
         self._autosave_file = autosave_file
         self._graph         = graph
         self._sim_settings  = settings
+        if layout.all_in_one_place(graph):
+            self._put_into_columns()
         self._history       = History(snapshot.take(graph, settings))
         self._saved_state: str | None = self._history.current if saved else None
         self._problems      = []        # those of the other model
@@ -1234,6 +1242,19 @@ class MainWindow(QMainWindow):
         self._pastes += 1
         self._after_edit()
         self._select_new(element_ids, show=True)
+
+    def _on_tidy(self) -> None:
+        """Put all elements into columns, whatever is selected, and show the whole model."""
+        self._scene.end_drag()      # a card that the mouse holds goes back, and needs its place there
+        self._put_into_columns()
+        self._after_edit()
+        self._canvas.zoom_to_fit(1.0)
+
+    def _put_into_columns(self) -> None:
+        """Give the elements of the model the places of layout.tidy(), without showing them."""
+        cards = {element_id: card_size(element) for element_id, element in self._graph.elements.items()}
+        sizes = {element_id: (size.width(), size.height()) for element_id, size in cards.items()}
+        editing.move(self._graph, layout.tidy(self._graph, sizes))
 
     def _get_model_name(self) -> str:
         """The name of its file, or the one that it was given in _start_model()."""

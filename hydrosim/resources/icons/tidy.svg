@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Two cards in a column, with links to a third one in the next column, halfway between them -->
+  <path d="M2.2 2.6h5.4v4.6H2.2zM2.2 12.8h5.4v4.6H2.2zM12.4 7.7h5.4v4.6h-5.4z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M7.6 4.9H10v10.2H7.6M10 10h2.4"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
