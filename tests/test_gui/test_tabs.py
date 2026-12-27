@@ -26,7 +26,8 @@ from tests.test_gui.test_undo import CTRL, HAWKESBURY, results, run, undo
 
 # The words of each tab, in groups. Those of Build are the elements, which are no commands
 TABS = {
-    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete"], ["About", "Exit"]],
+    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste"],
+             ["About", "Exit"]],
     "Build": [["Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"],
               ["Water Store", "Reservoir", "Running Total", "Pool"],
               ["Lag", "Sum", "Splitter", "Allocator", "Routing"],
@@ -38,14 +39,15 @@ TABS = {
 }
 KEYS = {
     "Ctrl+N": "New", "Ctrl+O": "Open", "Ctrl+S": "Save", "Ctrl+Shift+S": "Save as", "Ctrl+Q": "Exit",
-    "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo",
+    "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
     "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "Ctrl+L": "Log",
 }
 
 # Why commands are off
+NOTHING_COPIED = {"Paste": "Copy an element first"}
 NOTHING_DONE = {"Undo": "There is nothing to undo", "Redo": "There is nothing to redo"}
-UNSELECTED   = {"Delete": "Select an element or a link first"}
+UNSELECTED   = {"Delete": "Select an element or a link first", "Copy": "Select an element first"}
 NO_RUN       = {"Stop": "No run is going on"}
 NEVER_OPENED = {"Recent": "You have not opened a model yet"}
 OF_RESULTS   = ("Charts", "Export chart", "Export all")
@@ -65,9 +67,11 @@ def commands(window):
 
 
 def off(window):
-    """The commands that are off, and why, as their tooltips say it."""
-    return {word: command.toolTip().split("\n", 1)[1]
-            for word, command in commands(window).items() if not command.isEnabled()}
+    """The commands that are off, and why, as their tooltips say it. Without Paste, before anything was copied."""
+    why = {word: command.toolTip().split("\n", 1)[1]
+           for word, command in commands(window).items() if not command.isEnabled()}
+    assert NOTHING_COPIED.items() <= why.items()
+    return {word: reason for word, reason in why.items() if word not in NOTHING_COPIED}
 
 
 def tab_names(window):
@@ -333,7 +337,7 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     assert off(window) == {**NOTHING_DONE, **NO_RUN, **NO_RESULTS}
     next(iter(window._scene.connection_items.values())).setSelected(True)
     item(window, "PET").setSelected(False)
-    assert "Delete" not in off(window)
+    assert "Delete" not in off(window) and off(window)["Copy"] == UNSELECTED["Copy"]    # a link alone
     window._scene.clearSelection()
 
     press(window, qtbot, Qt.Key.Key_F5)

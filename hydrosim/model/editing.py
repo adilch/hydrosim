@@ -5,17 +5,20 @@ Zero PyQt6 dependencies.
 """
 from __future__ import annotations
 
-import copy
 import itertools
+import json
 import re
+import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import asdict, dataclass
 
-from hydrosim.engine.parser import ExpressionParser, spelling_problem
-from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase
+from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser, spelling_problem
+from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase, ModelFileError, SimulationSettings
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
 
 
 class EditError(ValueError):
@@ -45,11 +48,7 @@ def free_name(graph: ModelGraph, base: str) -> str:
     The first of base_1, base_2 … that no element has. A name that a formula
     still mentions is passed over, or a new element would be linked to it.
     """
-    taken = {el.name.lower() for el in graph.elements.values()}
-    for reader in _with_formulas(graph):
-        taken.update(name.partition(".")[0].lower() for name in reader.input_ports)
-    names = (f"{base}_{n}" for n in itertools.count(1))
-    return next(name for name in names if name.lower() not in taken)
+    return _first_free(base, 1, _taken_names(graph))
 
 
 def rename(graph: ModelGraph, element_id: str, new_name: str) -> list[str]:
@@ -165,6 +164,86 @@ def move(graph: ModelGraph, positions: Mapping[str, tuple[float, float]]) -> Non
     for element_id, (x, y) in positions.items():
         if element_id in elements:
             elements[element_id].position = (x, y)
+
+
+# The key that tells a copy from other texts. Its value is the version of the form of the text
+_COPY = "hydrosim_copy"
+_COPY_VERSION = 1
+
+
+def copy(graph: ModelGraph, element_ids: Iterable[str]) -> str:
+    """
+    These elements and the links among them as a text for paste(), in the order of the model.
+    "" if there are none. Ids that are already gone are ignored.
+    """
+    wanted   = set(element_ids)
+    elements = [el for el in graph.elements.values() if el.id in wanted]
+    if not elements:
+        return ""
+    links = [conn for conn in graph.connections.values()
+             if conn.from_element_id in wanted and conn.to_element_id in wanted]
+    return json.dumps({
+        _COPY:         _COPY_VERSION,
+        "elements":    [el.to_dict() for el in elements],
+        "connections": [asdict(conn) for conn in links],
+    })
+
+
+def paste(graph: ModelGraph, copied: str, shift: tuple[float, float] = (20.0, 20.0)) -> list[str]:
+    """
+    Add what copy() has written, each element with a free name and this far from where its
+    original was. Returns the new ids, in the order of the copy.
+
+    A formula that names an element which was copied too names its copy then. All other names
+    in it stay. An input without a link among the copies is linked by name, as in add().
+    If two spellings of a name become one input and did not read the same, their links are
+    not copied, and the name decides.
+
+    Raises EditError, and changes nothing, for a text that is not a copy, a name that cannot be
+    used, and a formula that has no room for the new names.
+    """
+    source    = _read_copy(copied)
+    originals = list(source.elements.values())
+    new_names = _names_of_copies(graph, source)
+
+    def new_name(reference: str) -> str:
+        name, dot, output = reference.partition(".")
+        original = _copied_element(source, name)
+        return new_names[original.id] + dot + output if original else reference
+
+    formulas = {el.id: source.new_formulas(el, new_name) for el in originals}
+    inputs   = {el.id: source.new_inputs(el, new_name) for el in originals if el.formulas()}
+    for el in originals:
+        if any(new_name(name) != new for name, new in inputs.get(el.id, {}).items()):
+            raise EditError(f"The formula of '{el.name}' would have more than {MOST_CHARACTERS} characters "
+                            "with the names of the copies, so nothing was pasted")
+
+    read_before = {(c.to_element_id, c.to_port_name): (c.from_element_id, c.from_port_name)
+                   for c in source.connections.values()}
+    links: dict[tuple[str, str], set[tuple[str, str] | None]] = {}      # {new input: what it read}
+    for (to_id, port), output in read_before.items():
+        links.setdefault((to_id, inputs.get(to_id, {}).get(port, port)), set()).add(output)
+    for to_id, names in inputs.items():
+        for name, new in names.items():
+            if (to_id, name) not in read_before:
+                links.setdefault((to_id, new), set()).add(None)
+
+    # From here on nothing can be refused
+    new_ids = {el.id: str(uuid.uuid4()) for el in originals}
+    for el in originals:
+        if el.formulas():
+            el.set_formulas(formulas[el.id])
+        x, y = el.position
+        el.id, el.name, el.position = new_ids[el.id], new_names[el.id], (x + shift[0], y + shift[1])
+        graph.add_element(el)
+    for (to_id, port), outputs in links.items():
+        if len(outputs) == 1 and None not in outputs:
+            ((from_id, output),) = outputs
+            graph.add_connection(Connection("", new_ids[from_id], output, new_ids[to_id], port))
+    for el in originals:
+        for name in el.input_ports if el.formulas() else ():
+            _link_input(graph, el, name)
+    return list(new_ids.values())
 
 
 def describe(graph: ModelGraph, element_id: str, description: str) -> None:
@@ -441,6 +520,71 @@ def _with_formulas(graph: ModelGraph) -> list[ElementBase]:
     return [el for el in graph.elements.values() if el.formulas()]
 
 
+def _taken_names(graph: ModelGraph) -> set[str]:
+    """In small letters the names that elements have, and those that formulas mention."""
+    taken = {el.name.lower() for el in graph.elements.values()}
+    for reader in _with_formulas(graph):
+        taken.update(name.partition(".")[0].lower() for name in reader.input_ports)
+    return taken
+
+
+def _first_free(base: str, start: int, taken: Collection[str]) -> str:
+    """The first of base_1, base_2 … from the number `start` on that is not taken."""
+    names = (f"{base}_{n}" for n in itertools.count(start))
+    return next(name for name in names if name.lower() not in taken)
+
+
+def _read_copy(copied: str) -> ModelGraph:
+    """What copy() has written, as a model of its own. It is read as strictly as a file."""
+    try:
+        data = json.loads(copied)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict) or data.get(_COPY) != _COPY_VERSION:
+        raise EditError("This is not a copy of elements")
+    settings = SimulationSettings(0.0, 1.0, 1.0, "elapsed", None)
+    file     = ModelSerialiser.to_dict(ModelGraph(), settings)      # a file holds more than a copy
+    for key in ("elements", "connections"):
+        file[key] = data.get(key)
+    try:
+        source, _, _ = ModelSerialiser.from_dict(file)
+    except ModelFileError as exc:
+        raise EditError("The copy is damaged and cannot be pasted") from exc
+    return source
+
+
+def _copied_element(source: ModelGraph, name: str) -> ElementBase | None:
+    """
+    The element of a copy that a formula means by a name, in any case. If two names differ only
+    in their case, as in a file that was changed by hand, only the same spelling is sure to mean one.
+    """
+    same = [el for el in source.elements.values() if el.name.lower() == name.lower()]
+    return same[0] if len(same) == 1 else next((el for el in same if el.name == name), None)
+
+
+def _names_of_copies(graph: ModelGraph, source: ModelGraph) -> dict[str, str]:
+    """
+    A free name for the copy of each element, by the id of the original: Tank_2 for Tank, and
+    Tank_3 for Tank_2. Free as in free_name(), also of what the copied formulas mention and
+    is not copied. Raises EditError for a name that cannot be used.
+    """
+    taken = _taken_names(graph)
+    for reader in _with_formulas(source):
+        mentioned = {name.partition(".")[0] for name in reader.input_ports}
+        taken.update(name.lower() for name in mentioned if _copied_element(source, name) is None)
+    names = {}
+    for el in source.elements.values():
+        problem = spelling_problem(el.name)
+        if problem:
+            raise EditError(f"'{el.name}' cannot be copied: {problem}")
+        # More digits are no number that anybody counts with, and Python cannot read thousands
+        numbered = re.fullmatch(r"(.+?)_([0-9]{1,9})", el.name)
+        base, number = (numbered[1], int(numbered[2])) if numbered else (el.name, 1)
+        names[el.id] = _first_free(base, number + 1, taken)
+        taken.add(names[el.id].lower())
+    return names
+
+
 def _inputs_naming(graph: ModelGraph, source: ElementBase, target: ElementBase) -> dict[str, str]:
     """The inputs of an element with formulas that name an output of the source, as {input: output}."""
     named = {name: named_output(graph, name) for name in target.input_ports}
@@ -470,7 +614,7 @@ def _remove_link(graph: ModelGraph, conn: Connection) -> str:
 
 def _with_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> FieldElement:
     """A copy of an element, which is not in the model, with these values."""
-    changed = copy.deepcopy(graph.get_element(element_id))
+    changed = deepcopy(graph.get_element(element_id))
     changed.set_parameters(values)
     return changed
 

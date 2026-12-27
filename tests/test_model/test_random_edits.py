@@ -3,6 +3,7 @@ Random edits of a model. After every one the model must save, reopen unchanged
 and hold only links to ports that exist, and every edit must be undoable.
 """
 import ast
+import json
 import random
 from collections import Counter
 from dataclasses import replace
@@ -477,10 +478,86 @@ def change_distribution(rng, graph, chance):
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
-def random_edit(rng, graph):
+def random_copy(rng, graph):
+    """Of some elements, in any order. It changes nothing."""
+    settings = SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+    before = snapshot.take(graph, settings)
+    ids  = rng.sample(list(graph.elements), min(graph.element_count, rng.choice([0, 1, 2, 5, 8, 30])))
+    text = editing.copy(graph, ids)
+    assert snapshot.take(graph, settings) == before and bool(text) == bool(ids)
+    return text
+
+
+def random_paste(rng, graph, text):
+    """
+    Refused without a copy, or if a new name has no room. Everything that was there stays as it
+    was, and of the copies each name, place, formula and link is looked at.
+    """
+    elements, links = {el.id: el.to_dict() for el in graph.elements.values()}, all_links(graph)
+    taken = {el.name.lower() for el in graph.elements.values()}
+    taken |= {name.partition(".")[0].lower() for el in with_formulas(graph) for name in el.input_ports}
+    shift = rng.choice([(20.0, 20.0), (40.0, 40.0)])
+    ids = editing.paste(graph, text, shift)
+
+    data = json.loads(text)
+    assert {el.id: el.to_dict() for el in graph.elements.values() if el.id not in ids} == elements
+    assert not elements.keys() & set(ids) and len(ids) == len(data["elements"]) == len(set(ids))
+    originals = {old["id"]: old for old in data["elements"]}
+    new_ids   = dict(zip(originals, ids))
+    new_names = {old["name"].lower(): graph.get_element(new_ids[old["id"]]).name for old in data["elements"]}
+    assert not taken & {name.lower() for name in new_names.values()}
+    assert len({name.lower() for name in new_names.values()}) == len(ids)
+
+    def renamed(reference):
+        name, dot, output = reference.partition(".")
+        return new_names.get(name.lower(), name) + dot + output
+
+    after  = all_links(graph)
+    added  = [ends for link, ends in after.items() if link not in links]
+    copied = [(new_ids[link["from_element_id"]], link["from_port_name"], new_ids[link["to_element_id"]],
+               link["to_port_name"]) for link in data["connections"]]
+    assert {link: ends for link, ends in after.items() if link in links} == links
+    assert all(target in ids for _, _, target, _ in added)
+
+    def in_order(element, links_into):
+        """What each input reads: of the growing ones only the order counts, as a gap is closed."""
+        prefix, _ = element.GROWING_INPUT or ("", 0)
+        growing = {int(port.removeprefix(prefix)): output for *output, _, port in links_into
+                   if prefix and port.removeprefix(prefix).isdigit()}
+        others  = {port: output for *output, _, port in links_into
+                   if not (prefix and port.removeprefix(prefix).isdigit())}
+        return [growing[number] for number in sorted(growing)], others
+
+    reads = what_formulas_read(graph)
+    for old in data["elements"]:
+        new = graph.get_element(new_ids[old["id"]])
+        assert type(new).__name__ == old["type"]
+        assert new.position == tuple(a + b for a, b in zip(old["position"], shift))
+        into = [ends for ends in added if ends[2] == new.id]
+        had  = [ends for ends in copied if ends[2] == new.id]
+        if not new.formulas():
+            assert new.to_dict()["parameters"] == old["parameters"]
+            assert in_order(new, into) == in_order(new, had)
+            continue
+        before = ELEMENT_TYPES[old["type"]].from_dict(old)
+        assert [renamed(name) for formula in before.formulas() for name in places(formula)] == [
+            name for formula in new.formulas() for name in places(formula)]
+        for name, link, stands_for in reads[new.id]:
+            of_input = {ends[:2] for ends in had if renamed(ends[3]) == name}
+            if link is None:
+                assert not of_input or len(of_input) > 1
+                assert stands_for[1] is None or graph.would_loop(stands_for[0], new.id)
+            else:
+                assert link in of_input or link == stands_for
+                if len(of_input) == 1 and link not in of_input:     # one of two spellings was open
+                    assert [renamed(port) for port in before.input_ports].count(name) > 1
+
+
+def random_edit(rng, graph, kept):
+    """`kept` is a list with the text of the last copy, which the caller keeps."""
     action = rng.choice(["add", "add", "delete", "rename", "set_formula", "set_formula",
                          "link", "link", "unlink", "move", "curve", "outlets", "outlets", "units",
-                         "method", "reading", "levels", "distribution"])
+                         "method", "reading", "levels", "distribution", "copy", "paste"])
     element = pick_element(rng, graph)
     if action == "add" or element is None:
         kind, name = rng.choice(TYPES), pick_name(rng, graph)
@@ -526,6 +603,10 @@ def random_edit(rng, graph):
         )
     elif action == "unlink":
         unlink_formulas(rng, graph)
+    elif action == "copy":
+        kept[:] = [random_copy(rng, graph)]
+    elif action == "paste":
+        random_paste(rng, graph, *kept)
     elif action == "outlets":
         elements = [el for el in graph.elements.values() if getattr(el, "OUTLETS", None)]
         if elements:
@@ -593,9 +674,10 @@ def test_random_edits(seed):
     graph, settings = start_model(rng)
     history = History(check(graph, settings))
     first, steps = history.current, 0
+    kept = [random_copy(rng, graph)]        # an undo and a paste leave it as it is
     for _ in range(25):
         try:
-            random_edit(rng, graph)
+            random_edit(rng, graph, kept)
         except editing.EditError:
             assert snapshot.take(graph, settings) == history.current
         if rng_of_runs.random() < 0.1:
@@ -624,6 +706,26 @@ def test_random_edits_reach_the_linked_input_of_a_lookup_table(monkeypatch):
     for seed in range(60):
         test_random_edits(seed)
     assert removed.count(1) > 5 and removed.count(0) > 5
+
+
+def test_random_edits_reach_copies_of_formulas(monkeypatch):
+    """With new names and with old ones, of copies that are linked and of some that stay open."""
+    reached, paste = Counter(), editing.paste
+
+    def counted(graph, text, shift):
+        ids = paste(graph, text, shift)
+        for link in graph.connections.values():
+            if link.to_element_id in ids and graph.get_element(link.to_element_id).formulas():
+                reached["copy" if link.from_element_id in ids else "original"] += 1
+        reached["open"] += sum(len(el.input_ports) - len(graph.get_connections_to(el.id))
+                               for el in map(graph.get_element, ids) if el.formulas())
+        reached["several"] += len(ids) > 1
+        return ids
+
+    monkeypatch.setattr(editing, "paste", counted)
+    for seed in range(60):
+        test_random_edits(seed)
+    assert min(reached[name] for name in ("copy", "original", "several")) > 20 and reached["open"] > 0
 
 
 def test_random_edits_reach_the_newest_elements(monkeypatch):

@@ -5,6 +5,8 @@ selects (drag on empty canvas), and the elements that are dropped on it.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor, QMouseEvent, QTransform, QWheelEvent
 from PyQt6.QtWidgets import (
@@ -118,18 +120,31 @@ class HydroView(QGraphicsView):
         self.scene().end_drag()
         self.scene().clearSelection()
         card.setSelected(True)
-        self._bring_to_middle(card, covered)
+        self._bring_to_middle(self._part_to_see(card), covered)
         return True
 
-    def bring_into_view(self, card: ElementItem, covered: QRect = QRect()) -> None:
-        """Move the view if the card is outside, or in the part that is `covered`."""
-        self.ensureVisible(self._part_to_see(card), 0, 0)
-        if self.mapFromScene(self._part_to_see(card)).boundingRect().intersects(covered):
-            self._bring_to_middle(card, covered)
+    def bring_into_view(self, cards: Sequence[ElementItem], covered: QRect = QRect()) -> None:
+        """
+        Move the view if one of the cards is outside, or in the part that is `covered`. If the view
+        has no room for all of them, only the first one counts.
+        """
+        part = QRectF()
+        for card in cards:
+            part = part.united(card.sceneBoundingRect())
+        room = QSizeF(self.viewport().size()) / self.transform().m11()
+        if len(cards) == 1 or part.width() > room.width() or part.height() > room.height():
+            part = self._part_to_see(cards[0])
+        self.ensureVisible(part, 0, 0)
+        place = self.mapFromScene(part).boundingRect()
+        # The view cannot be scrolled beyond the edge of the canvas, where an old file can have
+        # cards. Rounding can put an edge a pixel or two outside
+        is_seen = self.viewport().rect().adjusted(-2, -2, 2, 2).contains(place)
+        if place.intersects(covered) or not is_seen:
+            self._bring_to_middle(part, covered)
 
-    def _bring_to_middle(self, card: ElementItem, covered: QRect) -> None:
-        """The middle of the view or, if the card would touch what is covered there, of the part at its right."""
-        seen, part = self.viewport().rect(), self._part_to_see(card)
+    def _bring_to_middle(self, part: QRectF, covered: QRect) -> None:
+        """The middle of the view or, if the part would touch what is covered there, of what is at its right."""
+        seen  = self.viewport().rect()
         place = self.mapFromScene(part).boundingRect()
         place.moveCenter(seen.center())
         aside = QPoint()

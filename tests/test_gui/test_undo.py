@@ -369,6 +369,18 @@ def random_edits(window):
             drag(window, QTest, window._scene.element_items[element_id],
                  rng.randint(-60, 60))
 
+    def copy_some():
+        window._scene.clearSelection()
+        for element_id in some(5):
+            window._scene.element_items[element_id].setSelected(True)
+        press(window, QTest, Qt.Key.Key_C, CTRL)
+
+    def paste():
+        if rng.random() < 0.5:
+            press(window, QTest, Qt.Key.Key_V, CTRL)
+        else:
+            window._act_paste.trigger()
+
     def undo_some():
         for _ in range(rng.randint(1, 5)):
             window._act_undo.trigger()
@@ -389,7 +401,7 @@ def random_edits(window):
         open_example(window, rng.choice([HAWKESBURY, BLUE_MOUNTAINS]))
         crowd(window)
 
-    actions = {add: 6, link: 4, delete: 8, delete_many: 1, move: 4, undo_some: 6,
+    actions = {add: 6, link: 4, delete: 8, delete_many: 1, move: 4, copy_some: 4, paste: 6, undo_some: 6,
                redo_some: 4, zoom: 4, new: 1, open_file: 1}
     crowd(window)
     for number in range(300):

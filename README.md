@@ -82,6 +82,8 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+Z` | **Home > Undo** |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | **Home > Redo** |
 | `Del` or `Backspace` | **Home > Delete** |
+| `Ctrl+C` | **Home > Copy** |
+| `Ctrl+V` | **Home > Paste** |
 | `Ctrl+Q` | **Home > Exit** |
 | `Ctrl+T` | **Run > Settings** |
 | `F5` | **Run > Run** |

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QPointF, QRect, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
 )
@@ -38,7 +38,7 @@ from hydrosim.model.history import History
 from hydrosim.model.problems import Level, Problem, problems_of
 from hydrosim.model.validator import ModelValidator
 
-from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, PANEL_BG, TEXT_PRIMARY
+from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, GRID_SPACING, PANEL_BG, TEXT_PRIMARY
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -62,6 +62,17 @@ def _percent(fraction: float) -> int:
 
 # ── Simulation log dock ───────────────────────────────────────────────────────
 
+class _LogText(QTextEdit):
+    """The text of the log. Ctrl+C copies what is marked in it, and not the selected elements."""
+
+    def event(self, event: QEvent) -> bool:
+        # A text that can only be read leaves this key to the window, unlike a field to type in
+        if event.type() == QEvent.Type.ShortcutOverride and event.matches(QKeySequence.StandardKey.Copy):
+            event.accept()
+            return True
+        return super().event(event)
+
+
 class _SimLogDock(QDockWidget):
     """Dockable simulation log panel (bottom, hidden by default)."""
 
@@ -79,7 +90,7 @@ class _SimLogDock(QDockWidget):
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
             | QDockWidget.DockWidgetFeature.DockWidgetClosable
         )
-        self._text = QTextEdit()
+        self._text = _LogText()
         self._text.setReadOnly(True)
         self._text.setStyleSheet(
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
@@ -137,6 +148,8 @@ class MainWindow(QMainWindow):
         self._told_of_prefs = False              # that they cannot be saved
         self._to_be_fitted  = False              # the model, as soon as the window is shown
         self._add_place     = QPointF()          # on the canvas, for what is chosen in the add box
+        self._copied        = ""                 # what was copied last, for any model that is open then
+        self._pastes        = 0                  # how often that was pasted
 
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
@@ -195,7 +208,7 @@ class MainWindow(QMainWindow):
             "Home": (
                 Group("File", (self._act_new, self._act_open, self._act_recent, self._act_examples,
                                self._act_save, self._act_save_as)),
-                Group("Edit", (self._act_undo, self._act_redo, self._act_delete)),
+                Group("Edit", (self._act_undo, self._act_redo, self._act_delete, self._act_copy, self._act_paste)),
                 Group("HydroSim", (self._act_about, self._act_exit)),
             ),
             "Build": self._groups_of_elements(),
@@ -263,6 +276,10 @@ class MainWindow(QMainWindow):
             "Redo", "redo", "Make the change again that you took back last", "Ctrl+Y", "Ctrl+Shift+Z")
         # The canvas handles the key: as a shortcut it would not reach the text fields
         self._act_delete = self._command("Delete", "delete", "Remove the selected elements and links", key="Del")
+        self._act_copy = self._command(
+            "Copy", "copy", "Keep a copy of the selected elements and the links between them", "Ctrl+C")
+        self._act_paste = self._command(
+            "Paste", "paste", "Add the elements that you copied last, also to another model", "Ctrl+V")
 
         self._act_about = self._command("About", "about", "See which version of HydroSim this is")
         self._act_exit = self._command("Exit", "exit", "Close HydroSim", "Ctrl+Q")
@@ -349,6 +366,8 @@ class MainWindow(QMainWindow):
             (self._act_undo, "" if self._history.can_undo else "There is nothing to undo"),
             (self._act_redo, "" if self._history.can_redo else "There is nothing to redo"),
             (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
+            (self._act_copy, "" if self._selected_elements() else "Select an element first"),
+            (self._act_paste, "" if self._copied else "Copy an element first"),
             (self._act_run, running or ("" if self._graph.element_count else "Add elements first")),
             (self._act_stop, "" if running else "No run is going on"),
             (self._act_clear, running or ("" if failed else no_results)),
@@ -371,6 +390,8 @@ class MainWindow(QMainWindow):
         self._act_undo.triggered.connect(self._on_undo)
         self._act_redo.triggered.connect(self._on_redo)
         self._act_delete.triggered.connect(self._scene.delete_selected)
+        self._act_copy.triggered.connect(self._on_copy)
+        self._act_paste.triggered.connect(self._on_paste)
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
         self._act_check.triggered.connect(self._on_check)
@@ -1084,12 +1105,17 @@ class MainWindow(QMainWindow):
         """Add a new element and select it alone. `show` moves the view if it cannot be seen."""
         editing.add(self._graph, element)
         self._after_edit()
-        card = self._scene.element_items[element.id]
+        self._select_new([element.id], show)
+
+    def _select_new(self, element_ids: list[str], show: bool) -> None:
+        """Select these elements alone, after they were added. `show` as in _add_element()."""
+        cards = [self._scene.element_items[element_id] for element_id in element_ids]
         self._scene.clearSelection()
-        card.setSelected(True)
+        for card in cards:
+            card.setSelected(True)
         if show:
-            self._canvas.bring_into_view(card, self._behind_the_list())
-        self._canvas.setFocus()     # so that Delete removes the element
+            self._canvas.bring_into_view(cards, self._behind_the_list())
+        self._canvas.setFocus()     # so that Delete removes them
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
@@ -1186,6 +1212,28 @@ class MainWindow(QMainWindow):
         """User pressed Delete or Backspace."""
         editing.delete(self._graph, element_ids, connection_ids)
         self._after_edit()
+
+    def _selected_elements(self) -> list[str]:
+        """The ids of the elements whose cards are selected."""
+        return [element_id for element_id, card in self._scene.element_items.items() if card.isSelected()]
+
+    def _on_copy(self) -> None:
+        """Keep the selected elements in this window. The clipboard of the computer stays as it is."""
+        self._copied = editing.copy(self._graph, self._selected_elements())
+        self._pastes = 0
+        self._show_commands()
+
+    def _on_paste(self) -> None:
+        """Add what was copied last. Each time it lies one step of the grid further from the originals."""
+        away = float(GRID_SPACING * (self._pastes + 1))
+        try:
+            element_ids = editing.paste(self._graph, self._copied, (away, away))
+        except editing.EditError as exc:
+            self._warn("Cannot Paste", str(exc))
+            return
+        self._pastes += 1
+        self._after_edit()
+        self._select_new(element_ids, show=True)
 
     def _get_model_name(self) -> str:
         """The name of its file, or the one that it was given in _start_model()."""

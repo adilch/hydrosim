@@ -28,7 +28,8 @@ TABS = {
     "Home": (
         (("New", "new", "Ctrl+N"), ("Open", "open", "Ctrl+O"), ("Recent", "recent"),
          ("Examples", "examples"), ("Save", "save", "Ctrl+S"), ("Save as", "save_as", "Ctrl+Shift+S")),
-        (("Undo", "undo", "Ctrl+Z"), ("Redo", "redo", "Ctrl+Y", "Ctrl+Shift+Z"), ("Delete", "delete")),
+        (("Undo", "undo", "Ctrl+Z"), ("Redo", "redo", "Ctrl+Y", "Ctrl+Shift+Z"), ("Delete", "delete"),
+         ("Copy", "copy", "Ctrl+C"), ("Paste", "paste", "Ctrl+V")),
         (("About", "about"), ("Exit", "exit", "Ctrl+Q")),
     ),
     "Run": (
