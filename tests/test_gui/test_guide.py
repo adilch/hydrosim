@@ -253,6 +253,19 @@ def test_the_commands_for_arranging_and_copying_are_named(path):
     assert {"Build > Tidy up", "Home > Copy", "Home > Paste"} <= named
 
 
+def test_tidy_up_and_a_loop(window):
+    """The example of the walk has a pump that looks at the dam it fills: a link of the loop leads back."""
+    open_example(window, "water_supply_system")
+    window._act_tidy.trigger()
+    graph  = window._graph
+    column = {id_: element.position[0] for id_, element in graph.elements.items()}
+    back   = {(graph.elements[link.from_element_id].name, graph.elements[link.to_element_id].name)
+              for link in graph.connections.values() if column[link.to_element_id] <= column[link.from_element_id]}
+    assert back == {("Borehole", "Inflow"), ("Farm_need", "Dam")}
+    text = only([line for line in section("Building a model").splitlines() if line.startswith("**Tidy up.**")], "Tidy up")
+    assert "In a [loop](#loops), at least one link still leads back to the left." in text
+
+
 # What was so before the cards were small: a dot for each input and output, links from dot to dot,
 # and settings that opened with a new element
 NO_LONGER = [

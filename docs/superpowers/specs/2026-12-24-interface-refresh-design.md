@@ -125,7 +125,7 @@ A 32 px row holds the logo, the five tabs and, on the right, buttons that are al
 
 ### 3. The canvas
 
-**Elements** are 40 px high and 120 to 180 px wide, in steps of 20: the first width in which the name and the second line have room. Longer names and lines are shortened with "…", but never within a number. The full texts are in the tooltip. All 26 names in the three example models fit without being shortened. An element shows its icon, its name and one line:
+**Elements** are 40 px high and 120 to 180 px wide, in steps of 20: the first width in which the name and the second line have room. Longer names and lines are shortened with "…", the second line never within a number. The full texts are in the tooltip. All 26 names in the three example models fit without being shortened. An element shows its icon, its name and one line:
 
 | Element | Second line |
 |---|---|

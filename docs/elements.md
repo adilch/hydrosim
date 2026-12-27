@@ -98,7 +98,7 @@ To move the view, hold the middle button, or the space bar and the left button, 
 - Other links to elements that were not copied are left out, such as the one to the `inflow` of a store that is copied alone.
 - You can open another model in the same window and paste there. A formula then uses the elements that have the names in it. Pasting into another program is not possible.
 
-**Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. Then it shows the whole model. Some links can still pass behind a card. A file in which all elements lie at the same place is tidied when you open it.
+**Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. In a [loop](#loops), at least one link still leads back to the left. Then it shows the whole model. Some links can still pass behind a card. A file in which all elements lie at the same place is tidied when you open it.
 
 **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements, for changed settings and for *Tidy up* too.
 
