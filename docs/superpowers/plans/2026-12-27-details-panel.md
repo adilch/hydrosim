@@ -229,13 +229,14 @@ Below the fields of an element stand "Coming in" and "Going out". Each link is o
 - Produces: `DetailsPanel.open_table() -> None` opens the window for the first table of the element that is shown, and sends `edited` after OK. The button of the form does the same for its table.
 - Produces: `PlainElement.table_problem(key: str, rows: list) -> str`: what is wrong with a table by itself, or "". For the data of a `TimeSeries` and the bathymetry of a `Reservoir` these are the reasons that `validate()` gives for the table today (at least one row, a number in every cell, times and elevations that go up, volumes that do not go down), in the same words; `validate()` uses it, and no message of it changes. `editing.parameters_problem()` asks it for a table that changes, whatever was wrong with the element before, so that the window never takes a table that is wrong without a word.
 
-In the form a table is a line with its number of rows and the button "Edit table". The window has the table of the form with its buttons to add and remove rows, "Clear all", "Import CSV" for a table of numbers, and for the bathymetry of a reservoir "Preview", which shows the curves as today. The reason why a table is not allowed stands in red, and OK is off for as long. OK is one undo step; Cancel and Escape change nothing.
+In the form a table is a line with its number of rows and the button "Edit table". The window has the table of the form with its buttons to add and remove rows, "Clear all", "Import CSV" for a table of numbers, and for the bathymetry of a reservoir "Preview", which shows the curves as today. A new row of a Time Series continues it: its time is the time of the last row + 1, as in the dialog of today, and 0 in an empty table; a new row of any other table has the defaults of its columns. The reason why a table is not allowed stands in red, and OK is off for as long. OK is one undo step; Cancel and Escape change nothing.
 
 - [ ] **Step 1: Write the failing tests**:
   - `test_a_table_is_a_line_with_its_rows_and_a_button`, for every kind that has a table
   - `test_ok_sets_the_table_in_one_step`, `test_cancel_changes_nothing`, `test_ok_without_a_change_is_no_step` with a series of 3,650 rows
   - `test_ok_is_off_with_the_reason`: "Time values must be strictly increasing (row 3)"
   - `test_a_table_that_stays_wrong_is_not_taken`: for a series that a file brought wrong in row 2, another table that is wrong in row 2 leaves OK off with the reason; the same for a curve of a reservoir whose elevations are wrong in another row than before. In `test_values.py`: `parameters_problem()` gives these reasons, and such an element still gets its units
+  - `test_a_new_row_of_a_series_has_the_next_time`: after rows at 0, 1 and 2.5 "Add row" gives a row at 3.5 with the value 0, OK stays on and sets four rows; in an empty table the first row is at 0
   - `test_a_csv_file_fills_the_table`, with the cases that the tests of the time series and reservoir dialogs have today
   - `test_the_curves_of_a_reservoir_are_previewed`
   - `test_an_outlet_keeps_its_links_when_its_row_gets_another_name` (a Splitter)
