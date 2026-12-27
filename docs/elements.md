@@ -5,6 +5,7 @@ A HydroSim model is made of elements and of links between them. This guide says 
 The guide is written for people who know water. You need no programming. If you know GoldSim, each section names the element that does the same there.
 
 - [The window](#the-window): tabs, bottom line, list of problems
+- [Building a model](#building-a-model): cards, adding, linking, selecting, copying, tidying up
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
 - [Inputs](#inputs): [Constant](#constant), [Time Series](#time-series), [Lookup Table](#lookup-table), [Schedule](#schedule), [Random Value](#random-value), [Rain Generator](#rain-generator)
 - [Stores](#stores): [Water Store](#water-store), [Reservoir](#reservoir), [Running Total](#running-total), [Pool](#pool)
@@ -22,18 +23,15 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 | Tab | What you find there |
 |---|---|
-| **Home** | New, open and save, the examples, undo, redo and delete |
-| **Build** | The elements |
+| **Home** | New, open and save, the examples, undo, redo, delete, copy and paste |
+| **Build** | The elements, and *Tidy up* |
 | **Run** | The settings of a run, check, run and stop |
 | **Results** | The charts, and their values as CSV files |
 | **View** | Zoom, and the log |
 
 *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
-- **Add an element.** Click it in the **Build** tab, and it takes a free place on the canvas. Or drag it to the place where you want it. If the window is too narrow for all buttons, as it is at first, a group such as *Formulas and logic* becomes one button with a menu. An element in a menu can only be clicked. The settings of a new element open at once, and later with a double click on its card.
-- **Link two elements.** Draw from a dot on the right side of one card to a dot on the left side of another. See [Links and names in formulas](#links-and-names-in-formulas).
-- **Delete.** Click a card or a link and press Del.
-- **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements and for changed settings too.
+How to put elements on the canvas and link them is in [Building a model](#building-a-model).
 
 **The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 
@@ -45,13 +43,64 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 Under *In the last run* stands what went wrong during the run, such as a division by 0. That is counted too, as long as the results are not out of date. A store that overflowed stands there as a note, because that is no mistake.
 
-A click on an error, a warning or a note shows the element that it is about on the canvas. A few are about no element, such as "No output is linked to a Time History", and the lines under *In the last run* only name theirs. The list stays open while you work. Its cross or a second click on the number closes it, and so does Escape after a click in the list.
+A click on an error, a warning or a note shows the element that it is about on the canvas. A few are about no element, such as "No output is linked to a Time History". A line under *In the last run* shows the element that it names first.
+
+The card of an element with an error has a red mark at its upper right corner, and one with a warning an amber mark. What went wrong in the last run gives a mark too, as long as it is counted. A note gives none. Rest the mouse on the card to read what is wrong.
+
+The list stays open while you work. Its cross or a second click on the number closes it, and so does Escape after a click in the list.
 
 ![A model with an error, a warning and a note in the list of problems](guide_problems.png)
 
-Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML.
+Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error, and the card of `Runoff` has a red mark. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML. So the card of `Dam` has an amber mark.
 
 The **log** keeps a record of each run: when it began, what it warned about and how it ended. It is closed until you open it with **View > Log**, or switch on **Run > Debug**, which writes the values of all elements to it at intervals during a run.
+
+## Building a model
+
+**A card** shows the icon of the element, its name and one more line. The line says what the element is set to, such as the value of a Constant, the number of rows of a Time Series or the units of an Expression. An Expression without units has its formula there. An element without such a setting has its kind there, such as *Sum*, and so has a new Expression. For a Water Store and a Reservoir it is what is in them at the start, and a small bar shows where that lies between the lower and the upper limit. Without an upper limit the bar stays empty, whatever is in the store at the start. A chart that has results gets a green dot.
+
+If there is no room for all of a name or a line, it ends with "…". Rest the mouse on the card to read the whole name, the kind of the element, its description, its formulas, its inputs and outputs with their units, and what is wrong with it.
+
+A double click on a card opens the settings of the element or, for a [Time History](#time-history) with results, its chart.
+
+**Add an element** in one of three ways:
+
+- Click it in the **Build** tab. It takes a free place near the middle of the view.
+- Drag it from the **Build** tab to the place where you want it.
+- Double-click an empty place on the canvas. A small box opens there with a list of all elements. Type a part of a name, such as "res" for a Reservoir, and press Enter to add the first one in the list, or click another. The list also finds words such as "flow" or "csv", from the group and the description of an element. Escape closes the box.
+
+If the window is too narrow for all buttons, as it is at first, a group such as *Formulas and logic* becomes one button with a menu. An element in a menu can only be clicked.
+
+The new element is selected. It has a name such as `Reservoir_1`. Double-click its card to give it a name of your own and its numbers.
+
+**Link two elements.** A card has one dot on the left for all its inputs and one on the right for all its outputs. An element without inputs, such as a Constant, has none on the left, and a chart has none on the right. Drag from the right dot of one card and let go anywhere on another:
+
+- If only one link is possible, it is made.
+- If several are, a menu lists them, such as *overflow → inflow*. Choose one, or press Escape to make none. An input that has its link already is not in the menu.
+- On a [Time History](#time-history), the link becomes the next line of the chart, up to 8.
+- On an [Expression](#expression) that does not use the element yet, the settings of the Expression open, with the name put at the end of the formula. If the element has several outputs, a menu asks first which one you mean. Complete the formula and press *OK*, and the link is there. In a [Selector](#selector), type the name yourself.
+- If nothing fits, a short message at the pointer says why.
+
+What can be linked to what is in [Links and names in formulas](#links-and-names-in-formulas).
+
+Several links between the same two elements run side by side. Rest the mouse on a link to read which output and which input it joins. As long as a card is selected, its links stand out and the others are faded.
+
+**Select and move.** Click a card, or click on a link or close beside it. A drag over the empty canvas draws a box, which selects all cards that it touches, but no links. With Ctrl held, a click or a box adds to what is selected. Drag a card to move it, and all selected ones move with it. Cards keep to a grid. Hold Alt to put them anywhere.
+
+To move the view, hold the middle button, or the space bar and the left button, and move the mouse. The mouse wheel zooms. A model that you open is fitted to the window, at 100 % at most. One that is too large for the smallest zoom, 40 %, is shown from its middle: move the view to see the rest.
+
+**Delete** what is selected with Del. The links of a deleted element go with it.
+
+**Copy and paste.** Ctrl+C or **Home > Copy** keeps a copy of the selected elements and of the links between them. Ctrl+V or **Home > Paste** adds them a little to the right of the originals and below them, and selects them.
+
+- A copy keeps its name if that is free. Otherwise it gets a number: the copy of `Dam` is `Dam_2`, and the next one `Dam_3`.
+- A copied formula uses the copies of the elements that were copied with it. For all others it uses the originals.
+- Other links to elements that were not copied are left out, such as the one to the `inflow` of a store that is copied alone.
+- You can open another model in the same window and paste there. A formula then uses the elements that have the names in it. Pasting into another program is not possible.
+
+**Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. In a [loop](#loops), at least one link still leads back to the left. Some links can still pass behind a card. After that, the model is fitted to the window as when you open it. A file in which all elements lie at the same place is tidied when you open it.
+
+**Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements, for changed settings and for *Tidy up* too.
 
 ## The basics
 
@@ -140,7 +189,7 @@ In the tables of this guide, *Units* stands for the units that you type for the 
 
 ### Links and names in formulas
 
-Draw a link from an output (right side) to an input (left side). An output can have many links. An input takes one. To bring several flows together, use a [Sum](#sum) or a [Pool](#pool).
+A link leads from an output of one element to an input of another. How to draw one is in [Building a model](#building-a-model). An output can have many links. An input takes one. To bring several flows together, use a [Sum](#sum) or a [Pool](#pool).
 
 An input has to be linked, unless its table says that it may stay open. An element with no links at all is left out of the run. A note in the [list of problems](#the-window) says so, and what else in it needs attention. It never stops a run.
 

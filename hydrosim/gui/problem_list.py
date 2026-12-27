@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 
 from PyQt6.QtCore import (
     QAbstractListModel, QEvent, QModelIndex, QPointF, QRect, QSize, Qt, pyqtBoundSignal, pyqtSignal,
@@ -216,7 +217,7 @@ class ProblemRows(QListView):
             bar = self.verticalScrollBar()
             bar.setValue(bar.value() + self._place(place_of[before[stays]]).top() - top)
         if chosen >= 0:
-            self._set_current(self._same(before[chosen], chosen, place_of), scroll=was_in_view)
+            self._set_current(self._same(before, chosen), scroll=was_in_view)
 
     def start(self, after: str = "") -> None:
         """Choose the first row of all, or the first one below this heading, which is shown as well."""
@@ -230,19 +231,30 @@ class ProblemRows(QListView):
     def _place(self, number: int) -> QRect:
         return self.visualRect(self._rows.index(number))
 
-    def _same(self, row: Row, number: int, place_of: dict[Row, int]) -> int:
+    def _same(self, before: list[Row], number: int) -> int:
         """
-        Where a row is now. The text of a problem can have changed, such as a number in it. If it is
-        repaired, it is the row that took its place.
+        Where the row is now that had this number before. The text of a problem can have changed, such
+        as a number in it: then it is one of the same element, but not what a run said in place of a
+        problem of the model, nor the other way round. If it is repaired, it is the row that took its place.
         """
-        if row in place_of:
-            return place_of[row]
-        of_the_element = [other for other, it in enumerate(self.rows)
-                          if row.element_id is not None and (it.element_id, it.sign) == (row.element_id, row.sign)]
+        row, under = before[number], self._headings(before)[number]
+        there = [(other, it, heading == under)
+                 for other, (it, heading) in enumerate(zip(self.rows, self._headings(self.rows))) if it.sign]
+        with_the_text = [(not beside, it.element_id != row.element_id, abs(other - number), other)
+                         for other, it, beside in there if (it.sign, it.text) == (row.sign, row.text)]
+        if with_the_text:
+            return min(with_the_text)[-1]
+        of_the_element = [(abs(other - number), other) for other, it, beside in there
+                          if beside and row.element_id is not None
+                          and (it.element_id, it.sign) == (row.element_id, row.sign)]
         if of_the_element:
-            return min(of_the_element, key=lambda other: abs(other - number))
-        there = [other for other, it in enumerate(self.rows) if it.sign]
-        return next((other for other in there if other >= number), there[-1])
+            return min(of_the_element)[-1]
+        return next((other for other, _, _ in there if other >= number), there[-1][0])
+
+    @staticmethod
+    def _headings(rows: list[Row]) -> list[str]:
+        """For each row the heading that it stands below, "" for the problems of the model."""
+        return list(accumulate(rows, lambda heading, row: heading if row.sign else row.text, initial=""))[1:]
 
     def _set_current(self, number: int, scroll: bool) -> None:
         self.setAutoScroll(scroll)

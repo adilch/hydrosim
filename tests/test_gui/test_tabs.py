@@ -24,28 +24,31 @@ from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, s
 from tests.test_gui.test_ribbon import click, menu_opened_by, tooltip
 from tests.test_gui.test_undo import CTRL, HAWKESBURY, results, run, undo
 
-# The words of each tab, in groups. Those of Build are the elements, which are no commands
+# The words of each tab, in groups. Those of Build are the elements, which are no commands, and one command
 TABS = {
-    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete"], ["About", "Exit"]],
+    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste"],
+             ["About", "Exit"]],
     "Build": [["Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"],
               ["Water Store", "Reservoir", "Running Total", "Pool"],
               ["Lag", "Sum", "Splitter", "Allocator", "Routing"],
               ["Expression", "Selector", "Switch", "Peak"],
-              ["Time History"]],
+              ["Time History"], ["Tidy up"]],
     "Run": [["Settings"], ["Check", "Run", "Stop", "Clear results"], ["Debug"]],
     "Results": [["Charts", "Export chart", "Export all"]],
     "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Log"]],
 }
 KEYS = {
     "Ctrl+N": "New", "Ctrl+O": "Open", "Ctrl+S": "Save", "Ctrl+Shift+S": "Save as", "Ctrl+Q": "Exit",
-    "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo",
+    "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
     "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "Ctrl+L": "Log",
 }
 
 # Why commands are off
+NOTHING_COPIED = {"Paste": "Copy an element first"}
 NOTHING_DONE = {"Undo": "There is nothing to undo", "Redo": "There is nothing to redo"}
-UNSELECTED   = {"Delete": "Select an element or a link first"}
+TOO_FEW      = {"Tidy up": "Add at least two elements first"}
+UNSELECTED   = {"Delete": "Select an element or a link first", "Copy": "Select an element first"}
 NO_RUN       = {"Stop": "No run is going on"}
 NEVER_OPENED = {"Recent": "You have not opened a model yet"}
 OF_RESULTS   = ("Charts", "Export chart", "Export all")
@@ -65,9 +68,11 @@ def commands(window):
 
 
 def off(window):
-    """The commands that are off, and why, as their tooltips say it."""
-    return {word: command.toolTip().split("\n", 1)[1]
-            for word, command in commands(window).items() if not command.isEnabled()}
+    """The commands that are off, and why, as their tooltips say it. Without Paste, before anything was copied."""
+    why = {word: command.toolTip().split("\n", 1)[1]
+           for word, command in commands(window).items() if not command.isEnabled()}
+    assert NOTHING_COPIED.items() <= why.items()
+    return {word: reason for word, reason in why.items() if word not in NOTHING_COPIED}
 
 
 def tab_names(window):
@@ -140,7 +145,8 @@ def test_the_tabs_and_their_words(real_font, window):
 def test_every_command_belongs_to_the_window(window):
     """Its key works only then."""
     assert sorted(commands(window)) == sorted(
-        word for name, groups in TABS.items() if name != "Build" for group in groups for word in group)
+        word for name, groups in TABS.items() for group in (groups[-1:] if name == "Build" else groups)
+        for word in group)
 
 
 def test_every_command_says_what_it_does(window):
@@ -318,14 +324,15 @@ def test_the_canvas_gets_the_keyboard_of_a_button_that_goes_off(window, qtbot, w
 
 def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     at_the_start = {**NOTHING_DONE, **UNSELECTED, **NO_RUN, **NO_RESULTS}
-    assert off(window) == {**at_the_start, **NEVER_OPENED, "Run": "Add elements first"}
+    assert off(window) == {**at_the_start, **NEVER_OPENED, **TOO_FEW, "Run": "Add elements first"}
     editing.add(window._graph, Constant("Rain"))
     window._after_edit()
-    assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, **NO_RESULTS, **NEVER_OPENED}
+    assert off(window) == {
+        "Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, **NO_RESULTS, **NEVER_OPENED, **TOO_FEW}
     undo(window, qtbot)
     assert off(window) == {
         "Undo": NOTHING_DONE["Undo"], **UNSELECTED, **NO_RUN, **NO_RESULTS, **NEVER_OPENED,
-        "Run": "Add elements first"}
+        **TOO_FEW, "Run": "Add elements first"}
 
     open_example(window, HAWKESBURY)
     assert off(window) == at_the_start
@@ -333,7 +340,7 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     assert off(window) == {**NOTHING_DONE, **NO_RUN, **NO_RESULTS}
     next(iter(window._scene.connection_items.values())).setSelected(True)
     item(window, "PET").setSelected(False)
-    assert "Delete" not in off(window)
+    assert "Delete" not in off(window) and off(window)["Copy"] == UNSELECTED["Copy"]    # a link alone
     window._scene.clearSelection()
 
     press(window, qtbot, Qt.Key.Key_F5)
@@ -384,7 +391,7 @@ def test_what_is_off_after_a_run_without_results(window, qtbot, boxes, held_run,
         without_results = dict.fromkeys(OF_RESULTS, "The last run failed, so there are no results")
     assert off(window) == {
         **NOTHING_DONE, **UNSELECTED, **NO_RUN, **({} if kept else without_results),
-        **({"Run": "Add elements first"} if ending == "new" else {})}
+        **({**TOO_FEW, "Run": "Add elements first"} if ending == "new" else {})}
 
 
 def test_a_model_that_is_emptied_during_a_run(window, qtbot, held_run):
@@ -397,7 +404,8 @@ def test_a_model_that_is_emptied_during_a_run(window, qtbot, held_run):
     assert off(window)["Run"] == "A run is going on" and "Delete" in off(window)
     held_run.set()
     qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
-    assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, "Run": "Add elements first"}
+    assert off(window) == {
+        "Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN, **TOO_FEW, "Run": "Add elements first"}
     assert run_state(window) == "Results out of date" and not offers_a_run(window)
     undo(window, qtbot)
     assert "Run" not in off(window) and not offers_a_run(window)       # the results are those of the model

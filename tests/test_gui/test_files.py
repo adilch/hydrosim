@@ -1,4 +1,5 @@
 """Saving, closing, opening another file and restoring an autosave lose no work."""
+import ctypes
 import json
 import os
 import shutil
@@ -233,8 +234,9 @@ def test_save_where_there_is_no_folder_any_more(window, boxes, saved, home, gone
         saved.unlink()
         saved.parent.rmdir()
         saved.parent.write_text("a file in its place, so it cannot be made again")
-    elif hasattr(os, "listdrives"):
-        free = next(f"{letter}:\\" for letter in "ZYXWVUTSRQPONML" if f"{letter}:\\" not in os.listdrives())
+    elif os.name == "nt":
+        drives = ctypes.windll.kernel32.GetLogicalDrives()      # a bit for each letter, A first
+        free   = next(f"{letter}:\\" for letter in "ZYXWVUTSRQPONML" if not drives >> ord(letter) - ord("A") & 1)
         window._model_path = Path(free, "models", "Dam.hydrosim")
     else:
         pytest.skip("only Windows has drives")

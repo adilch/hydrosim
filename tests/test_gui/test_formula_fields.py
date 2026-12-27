@@ -11,7 +11,7 @@ from hydrosim.gui.styles.theme import SYNTAX_ELEM, SYNTAX_FN, SYNTAX_NUM
 from hydrosim.model import editing
 from hydrosim.model.elements import Constant, Expression, Pool, Selector, Splitter, Switch
 from hydrosim.model.graph import ModelGraph
-from tests.test_gui.conftest import LEFT, assert_in_step, draw_link, edit, element, state
+from tests.test_gui.conftest import LEFT, assert_in_step, edit, element, state
 from tests.test_gui.test_catalogue import (  # noqa: F401  (fixtures too)
     add_row, cells, dialog_of, open_cell, reason, type_into,
 )
@@ -352,7 +352,8 @@ def test_a_selector_in_the_window(window, qtbot, boxes):
     (link,) = window._graph.get_connections_to_port(element(window, "Pick").id, "Rain")
     editing.delete(window._graph, [], [link.id])
     window._after_edit()
-    draw_link(window, qtbot, "Snow", "value", "Pick", "Rain")       # another source, by hand
+    # Another source than the formula names. A drop does not make that link, but a file can have it
+    window._link(element(window, "Snow").id, "value", element(window, "Pick").id, "Rain")
     assert links_of(window, "Pick") == by_name | {"Rain": ("Snow", "value")}
     edit(window, "Pick", lambda dialog: table_of(dialog).item(0, 1).setText("5"))
     assert links_of(window, "Pick")["Rain"] == ("Snow", "value")

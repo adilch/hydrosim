@@ -9,7 +9,8 @@ from hydrosim.gui.canvas.connection_item import TempConnectionItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import PortType
-from hydrosim.model.elements import Constant, Expression, TimeHistoryResult
+from hydrosim.model.elements import Constant, Expression, LookupTable, TimeHistoryResult
+from hydrosim.model.graph import ModelGraph
 from tests.test_gui.conftest import crowd, in_dialog, item, open_example
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -19,8 +20,8 @@ def dots(window):
     return sum(isinstance(i, PortItem) for i in window._scene.items())
 
 
-def dot(window, name, port_name, kind=PortType.INPUT):
-    return item(window, name).get_port_item(port_name, kind)
+def dot(window, name, side=PortType.INPUT):
+    return item(window, name).dot(side)
 
 
 def positions(graph):
@@ -43,14 +44,14 @@ def show_chart(window, n_links):
 
 def test_redrawing_leaves_no_stray_dots(window):
     open_example(window, HAWKESBURY)
-    old = {dot for shown in window._scene.element_items.values()
-           for dot in shown._port_items.values()}
-    ports = [port for element in window._graph.elements.values()
-             for port in element.all_ports.values()]
-    for port in ports:
-        port.units = "new"   # so that every dot is made again
+    old = {dot for shown in window._scene.element_items.values() for dot in shown.childItems()}
+    assert dots(window) == len(old) == 16       # 4 inputs, 2 charts, and 5 with one on each side
     window._scene.sync(window._graph)
-    assert dots(window) == len(ports) == len(old) == 30
+    assert {shown for shown in window._scene.items() if isinstance(shown, PortItem)} == old
+
+    window._scene.sync(ModelGraph())            # so that every dot is made again
+    window._scene.sync(window._graph)
+    assert dots(window) == 16
     assert not old & set(window._scene.items())
 
 
@@ -110,11 +111,12 @@ def test_sync_shows_the_elements_of_a_restored_model(window):
         shown = window._scene.element_items[element_id]
         assert shown.element is element
         assert (shown.x(), shown.y()) == old_places[element.name]
-        for port in element.all_ports.values():
-            assert shown.get_port_item(port.name, port.port_type).port is port
+        assert [one.side for one in shown.childItems()] == [
+            side for side, needed in ((PortType.INPUT, element.input_ports), (PortType.OUTPUT, element.output_ports))
+            if needed]
     for link_id, link in window._graph.connections.items():
         assert window._scene.connection_items[link_id].connection is link
-    assert dots(window) == 30
+    assert dots(window) == 16
 
 
 def test_sync_writes_nothing_into_the_model(window):
@@ -149,7 +151,7 @@ def test_a_deleted_card_is_forgotten(window, zoom_after):
     window._canvas.scale(zoom_after, zoom_after)
 
     for element_id, card in list(window._scene.element_items.items()):
-        gone = {card, *card._port_items.values()}
+        gone = {card, *card.childItems()}
         editing.delete(window._graph, [element_id])
         window._scene.sync(window._graph)
         assert not gone & set(window._scene.items(everywhere)), card.pos()
@@ -157,19 +159,27 @@ def test_a_deleted_card_is_forgotten(window, zoom_after):
 
 # ── Dots ──────────────────────────────────────────────────────────────────────
 
-def test_dots_are_kept_unless_ports_change(window):
+def test_a_dot_is_kept_as_long_as_it_is_needed(window):
     show_chart(window, n_links=1)
     rain = window._graph.get_element_by_name("Rain")
-    old = dot(window, "Rain", "value", PortType.OUTPUT)
+    old = dot(window, "Rain", PortType.OUTPUT)
     rain.value = 3.0
-    window._scene.sync(window._graph)
-    assert dot(window, "Rain", "value", PortType.OUTPUT) is old
-
     rain.output_ports["value"].units = "mm"   # what the Constant dialog does
     window._scene.sync(window._graph)
-    new = dot(window, "Rain", "value", PortType.OUTPUT)
-    assert new is not old and "(mm)" in new.toolTip()
-    assert dots(window) == 3
+    assert dot(window, "Rain", PortType.OUTPUT) is old
+    assert "(mm)" in item(window, "Rain").toolTip()
+    assert dots(window) == 2
+
+
+def test_a_dot_goes_with_the_last_input(window):
+    """And comes back with the first."""
+    curve = LookupTable("Curve")
+    editing.add(window._graph, curve)
+    for read_with, n_dots in (("month", 1), ("input", 2), ("month", 1), ("input", 2)):
+        curve.set_parameters({"read_with": read_with})
+        window._scene.sync(window._graph)
+        assert bool(curve.input_ports) == (n_dots == 2) == (dot(window, "Curve") is not None)
+        assert dots(window) == n_dots
 
 
 def test_links_follow_a_renumbered_chart(window):
@@ -179,25 +189,25 @@ def test_links_follow_a_renumbered_chart(window):
     window._scene.sync(window._graph)
 
     assert set(window._scene.connection_items) == {link.id for link in others}
-    for link, port_name in zip(others, ("series_1", "series_2"), strict=True):
+    for link, port_name, beside in zip(others, ("series_1", "series_2"), (-3, 3), strict=True):
         shown = window._scene.connection_items[link.id]
-        assert shown.to_port_item is dot(window, "Chart", port_name)
-        assert shown._end == shown.to_port_item.scene_connection_point()
-    connected = [dot(window, "Chart", f"series_{n}")._connected for n in (1, 2, 3)]
-    assert connected == [True, True, False]
-    assert dot(window, "Chart", "series_4") is None
+        assert shown.toolTip() == f"Rain.value → Chart.{port_name}"
+        assert shown.to_port_item is dot(window, "Chart")
+        assert shown._end == shown.to_port_item.scene_connection_point() + QPointF(0, beside)
+    assert dot(window, "Chart")._connected
+    assert "Inputs: series_1, series_2, series_3" in item(window, "Chart").toolTip()
 
 
 def test_a_dot_is_connected_only_with_a_link(window):
     links = show_chart(window, n_links=2)
-    rain = dot(window, "Rain", "value", PortType.OUTPUT)
+    rain = dot(window, "Rain", PortType.OUTPUT)
     editing.delete(window._graph, [], [links[0].id])
     window._scene.sync(window._graph)
     assert rain._connected
     editing.delete(window._graph, [], [links[1].id])
     window._scene.sync(window._graph)
     assert not rain._connected
-    assert not dot(window, "Chart", "series_1")._connected
+    assert not dot(window, "Chart")._connected
 
 
 def test_an_input_and_an_output_of_the_same_name(window):
@@ -206,28 +216,31 @@ def test_an_input_and_an_output_of_the_same_name(window):
     editing.add(window._graph, Expression("Double", "value * 2", position=(300.0, 0.0)))
     window._scene.sync(window._graph)
     link, = window._scene.connection_items.values()
-    assert link.to_port_item is dot(window, "Double", "value", PortType.INPUT)
+    assert link.to_port_item is dot(window, "Double", PortType.INPUT)
     assert link.to_port_item._connected
-    assert not dot(window, "Double", "value", PortType.OUTPUT)._connected
+    assert not dot(window, "Double", PortType.OUTPUT)._connected
 
     double = window._graph.get_element_by_name("Double")
     editing.set_formula(window._graph, double.id, "2")
     window._scene.sync(window._graph)
-    assert dots(window) == 2
+    assert not dot(window, "Double", PortType.INPUT)._connected
+    assert dots(window) == 3        # a formula can name something at any time, so it keeps the left one
 
 
 def test_a_card_changes_size_only_when_told(window):
     """
     Qt files the card under its outline. If that changed with the model, a card
-    that lost inputs and was then deleted would crash the app on a later click.
+    that got a shorter name and was then deleted would crash the app on a later click.
     """
-    links = show_chart(window, n_links=7)
+    show_chart(window, n_links=1)
     chart = item(window, "Chart")
-    tall = chart.boundingRect()
-    editing.delete(window._graph, [], [link.id for link in links])
-    assert chart.boundingRect() == tall
+    editing.rename(window._graph, chart.element.id, "A_chart_with_a_long_name")
     window._scene.sync(window._graph)
-    assert chart.boundingRect().height() < tall.height()
+    wide = chart.boundingRect()
+    editing.rename(window._graph, chart.element.id, "C")
+    assert chart.boundingRect() == wide
+    window._scene.sync(window._graph)
+    assert chart.boundingRect().width() < wide.width()
 
 
 def test_a_link_without_its_port_is_left_out(window):
@@ -252,14 +265,14 @@ def test_the_mouse_is_free_after_drawing_a_link(window, qtbot):
     show_chart(window, n_links=0)
     window._canvas.zoom_to_fit()
     viewport, left = window._canvas.viewport(), Qt.MouseButton.LeftButton
-    end = place(window, dot(window, "Chart", "series_1"))
+    end = place(window, dot(window, "Chart"))
     qtbot.mousePress(
-        viewport, left, pos=place(window, dot(window, "Rain", "value", PortType.OUTPUT)))
+        viewport, left, pos=place(window, dot(window, "Rain", PortType.OUTPUT)))
     qtbot.mouseMove(viewport, end)
     qtbot.mouseRelease(viewport, left, pos=end)
     assert len(window._graph.connections) == 1
 
-    qtbot.mouseClick(viewport, left, pos=place(window, item(window, "Chart"), 100, 20))
+    qtbot.mouseClick(viewport, left, pos=place(window, item(window, "Chart"), 80, 20))
     assert item(window, "Chart").isSelected()
 
 
@@ -268,8 +281,8 @@ def test_sync_cancels_a_link_drag(window, qtbot, source_is_deleted):
     show_chart(window, n_links=1)
     window._canvas.zoom_to_fit()
     viewport = window._canvas.viewport()
-    start = place(window, dot(window, "Rain", "value", PortType.OUTPUT))
-    end   = place(window, dot(window, "Chart", "series_2"))
+    start = place(window, dot(window, "Rain", PortType.OUTPUT))
+    end   = place(window, dot(window, "Chart"))
     qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
     qtbot.mouseMove(viewport, end)
     assert any(isinstance(i, TempConnectionItem) for i in window._scene.items())
@@ -278,8 +291,6 @@ def test_sync_cancels_a_link_drag(window, qtbot, source_is_deleted):
         editing.delete(window._graph, [item(window, "Rain").element.id])
     window._scene.sync(window._graph)
     assert not any(isinstance(i, TempConnectionItem) for i in window._scene.items())
-    free = dot(window, "Chart", "series_1" if source_is_deleted else "series_2")
-    assert free.pen().color().name() == free._cat_colour.name()   # no green ring
 
     links = window._graph.connections
     qtbot.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)

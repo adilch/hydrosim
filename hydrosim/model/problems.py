@@ -49,3 +49,18 @@ def problems_of(graph: ModelGraph, settings: SimulationSettings) -> list[Problem
 def counted(problems: Iterable[Problem]) -> int:
     """How many there are, without the notes."""
     return sum(problem.level > Level.NOTE for problem in problems)
+
+
+def element_named_in(graph: ModelGraph, line: str) -> str | None:
+    """
+    The id of the element that a line of a run is about: the one whose name is the first thing in
+    single quotes there. A name can have such a quote in it, so of several that fit the longest is
+    meant. None if there is none, or if two elements have the name.
+    """
+    quote = line.find("'")
+    if quote < 0:
+        return None
+    fitting = [element for element in graph.elements.values() if line.startswith(f"{element.name}'", quote + 1)]
+    longest = max((len(element.name) for element in fitting), default=0)
+    named   = [element.id for element in fitting if len(element.name) == longest]
+    return named[0] if len(named) == 1 else None

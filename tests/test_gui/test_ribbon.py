@@ -28,7 +28,8 @@ TABS = {
     "Home": (
         (("New", "new", "Ctrl+N"), ("Open", "open", "Ctrl+O"), ("Recent", "recent"),
          ("Examples", "examples"), ("Save", "save", "Ctrl+S"), ("Save as", "save_as", "Ctrl+Shift+S")),
-        (("Undo", "undo", "Ctrl+Z"), ("Redo", "redo", "Ctrl+Y", "Ctrl+Shift+Z"), ("Delete", "delete")),
+        (("Undo", "undo", "Ctrl+Z"), ("Redo", "redo", "Ctrl+Y", "Ctrl+Shift+Z"), ("Delete", "delete"),
+         ("Copy", "copy", "Ctrl+C"), ("Paste", "paste", "Ctrl+V")),
         (("About", "about"), ("Exit", "exit", "Ctrl+Q")),
     ),
     "Run": (
@@ -52,6 +53,7 @@ IN_A_MENU = {
 }
 ELEMENTS = {group: [entry.label for entry in catalogue.ENTRIES if entry.group == group]
             for group in catalogue.GROUPS}
+AFTER_THEM = ("Tidy up", "tidy")        # the only command of Build, in a group of its own
 ORDER = ["Home", "Build", "Run", "Results", "View"]
 
 
@@ -83,7 +85,7 @@ class Bench(QWidget):
             Group(name, tuple(self._element(entry) for entry in catalogue.ENTRIES if entry.group == name),
                   next(entry.icon for entry in catalogue.ENTRIES if entry.group == name),
                   theme.CAT_STOCK if name == catalogue.STORES else theme.TEXT_PRIMARY)
-            for name in catalogue.GROUPS]
+            for name in catalogue.GROUPS] + [Group("Arrange", (self._command(*AFTER_THEM),))]
         always = [self.commands[name] for name in ("Save", "Undo", "Redo")]
         self.ribbon = Ribbon({name: tabs[name] for name in ORDER}, always,
                              self.commands["Run"], self.commands["Stop"])
@@ -245,7 +247,7 @@ def test_the_logo_is_at_the_left(look, bench):
 
 
 def test_a_click_runs_a_command_once(look, bench):
-    bench.resize(2560, 300)
+    bench.resize(2760, 300)     # all of Build, with the wide letters of the tests
     for name in ORDER:
         bench.ribbon.show_tab(name)
         for button in bench.row():
@@ -616,7 +618,7 @@ def reachable(bench: Bench) -> set[str]:
 
 def all_of(name: str) -> set[str]:
     if name == "Build":
-        return {word for group in ELEMENTS.values() for word in group}
+        return {word for group in ELEMENTS.values() for word in group} | {AFTER_THEM[0]}
     words = {about[0] for group in TABS[name] for about in group}
     inside = {entry for word in words for entry in IN_A_MENU.get(word, ())}
     return words - {"Recent", "Examples"} | inside      # these two only open their menus
@@ -658,7 +660,7 @@ def test_a_tab_that_was_never_shown_is_laid_out_right(real_font, bench):
     bench.ribbon.show_tab("Home")
     bench.resize(2560, 300)
     bench.ribbon.show_tab("Build")
-    assert bench.words() == [word for group in ELEMENTS.values() for word in group]
+    assert bench.words() == [word for group in ELEMENTS.values() for word in group] + [AFTER_THEM[0]]
 
 
 def test_groups_fold_from_the_right(real_font, bench):
@@ -674,8 +676,9 @@ def test_groups_fold_from_the_right(real_font, bench):
         assert_whole(bench)
     folded = [[name for name in names if name in words] for words in seen]
     assert folded[:5] == [[], names[3:4], names[2:4], names[1:4], names[0:4]]
-    assert seen[0] == [word for group in ELEMENTS.values() for word in group]
-    assert seen[2] == ELEMENTS["Inputs"] + ELEMENTS["Stores"] + ["Flows", "Formulas and logic", "Time History"]
+    assert seen[0] == [word for group in ELEMENTS.values() for word in group] + [AFTER_THEM[0]]
+    assert seen[2] == ELEMENTS["Inputs"] + ELEMENTS["Stores"] + [
+        "Flows", "Formulas and logic", "Time History", "Tidy up"]
 
 
 def test_a_folded_group_has_its_elements_in_a_menu(real_font, bench, qtbot):

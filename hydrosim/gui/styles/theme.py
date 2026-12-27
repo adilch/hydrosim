@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PyQt6.QtGui import QFont
 
+from hydrosim.model import layout
+
 _STYLESHEET = Path(__file__).parent / "stylesheet.qss"
 
 # ── Surfaces and lines ─────────────────────────────────────────────────────────
@@ -40,7 +42,7 @@ CAT_COLOURS = {
     "result":     CAT_RESULT,
 }
 
-# Behind the icon in a dialog
+# Behind the icon, in a dialog and on a card
 DIALOG_ICON_BG = {
     "input":      "#E8F5EE",
     "stock":      "#E3F0FA",
@@ -93,7 +95,9 @@ CHART_MEDIAN = "#808080"     # in the legend, where it stands for all the series
 # ── Canvas ─────────────────────────────────────────────────────────────────────
 GRID_DOT      = "#DEE2E8"
 GRID_DOT_SIZE = 1.6
-GRID_SPACING  = 20
+GRID_SPACING  = layout.GRID     # on which the cards lie, and Tidy up puts them
+GRID_SPACING_FAR = 40    # below the zoom GRID_FAR_BELOW, where the dots would be too close
+GRID_FAR_BELOW   = 0.7
 
 # ── Fonts ──────────────────────────────────────────────────────────────────────
 # The first one that there is. The others are for macOS and Linux
@@ -110,32 +114,74 @@ TABS_HEIGHT      = 32   # the names of the tabs, the logo and Run
 TAB_ROW_HEIGHT   = 56   # the buttons of a tab
 
 # ── Element cards ──────────────────────────────────────────────────────────────
-CARD_WIDTH         = 200
-CARD_CORNER_R      = 10
-CARD_TOP_BAR_H     = 4
-CARD_PADDING_H     = 12
+CARD_HEIGHT        = layout.CARD_HEIGHT
+CARD_WIDTHS        = (120, 140, 160, 180)   # the first in which the name and the second line have room
+CARD_CORNER_R      = 8
+CARD_BORDER_W      = 1
+CARD_SELECTED_W    = 2
+CARD_PADDING_H     = 7    # left of the tile, between it and the texts, and right of them
+CARD_TILE          = 24   # the square with the icon
+CARD_TILE_R        = 6
+CARD_ICON          = 16
+CARD_NAME_SIZE     = 13   # of the letters
+CARD_NAME_Y        = 4
+CARD_NAME_H        = 17
+CARD_LINE_SIZE     = 11   # of the letters of the second line
+CARD_LINE_Y        = 21
+CARD_LINE_H        = 15
+CARD_LINE_GAP      = 5    # between the second line and what stands beside it
+CARD_BAR_W         = 30   # how full a store is
+CARD_BAR_H         = 5
+CARD_RESULTS_R     = 4    # the green dot of a chart with results
+CARD_MARK_R        = 5    # the mark of an element with a problem
+CARD_MARK_INSET    = 2    # how far its middle is from the top and from the right edge
+CARD_MARK_RING_W   = 1.5  # around it, in the colour of the card
 # The soft shadow: rounded rectangles on top of each other, each this much larger
 # than the card on every side, in this colour with this opacity (of 255)
 CARD_SHADOW        = "#000000"
 CARD_SHADOW_LAYERS = {6: 2, 5: 1, 4: 1, 3: 2, 2: 3, 1: 4, 0: 4, -1: 3, -2: 2, -3: 2}
 CARD_SHADOW_DROP   = 4    # how far the shadow lies below the card
 
-# ── Ports ──────────────────────────────────────────────────────────────────────
-PORT_DIAMETER    = 10
-PORT_HOVER_D     = 14
-PORT_ROW_HEIGHT  = 20
+# ── The dots at the sides of a card ────────────────────────────────────────────
+PORT_DIAMETER     = 10
+PORT_HOVER_D      = 14
+PORT_RING_W       = 1.5   # of a dot on the left without a link
+PORT_OPEN_OPACITY = 0.5   # of a dot on the right without a link
 
 # ── Connections ────────────────────────────────────────────────────────────────
 CONN_STROKE_W      = 2.2
 CONN_STROKE_OPACITY = 0.92
+CONN_HOVER_W       = 2.7
 CONN_SELECTED_W    = 3.2
+CONN_FADED_OPACITY = 0.25  # of a link that does not belong to a selected card
+CONN_GAP           = 6     # between links side by side
+CONN_GROUP_BEND    = 4     # how wide they bend, times the square root of the height between their ends
+CONN_GROUP_LEAN    = 2     # how far aside they are in the bend, times how far aside they end
+CONN_GROUP_LEAN_MOST = 0.7  # how far aside the outermost is in the bend at most, times how wide it bends
+CONN_GROUP_ROOM    = 80    # between the dots sideways: nearer, they bend and lean less
+# Unless the dots are far apart upright. The height from which that counts, times how far aside the
+# outermost link ends, and the further height that gives them their full bend: so many times that, and more
+CONN_GROUP_HEIGHT      = 3
+CONN_GROUP_HEIGHT_FULL = (2, 30)
+CONN_CLICK_REACH   = 4     # a click this far beside a link still selects it
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end
+
+# ── Message at the pointer ─────────────────────────────────────────────────────
+POINTER_MESSAGE_W   = 360   # at most, a longer text wraps
+POINTER_MESSAGE_GAP = 14    # below and beside the pointer
+
+# ── The box that adds an element ───────────────────────────────────────────────
+ADD_BOX_W    = 240
+ADD_BOX_H    = 340  # at most, a longer list scrolls
+ADD_BOX_ICON = 18
+ADD_BOX_GAP  = 6    # around the field and the list, and between them
 
 # ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0
 ZOOM_STEP        = 0.1
+FIT_MARGIN       = 40    # around all cards, when they are fitted and where the view stops
 
 # ── Forms drawn from the fields of an element ──────────────────────────────────
 FORM_FIELD_GAP   = 10   # between two fields

@@ -40,7 +40,7 @@ ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
 OLD_TEAL = "#00897b"
 
 COMMANDS = """
-    new open recent examples save save_as undo redo delete about exit settings check run stop
+    new open recent examples save save_as undo redo delete copy paste about exit settings check run stop
     clear_results debug charts export_chart export_all fit zoom_in zoom_out zoom_100 log more
     error warning note no_problems""".split()
 
@@ -220,11 +220,13 @@ def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
         return original(pixels, *args, **kwargs)
 
     monkeypatch.setattr(theme, "font", noted)
-    open_example(window, HAWKESBURY)
+    open_example(window, HAWKESBURY)      # from here on, as a card keeps its fonts once it is drawn
     run(window, qtbot)
-    painted.clear()
     repaint(window)
     assert painted and min(painted) >= 11
+    for card in window._scene.element_items.values():       # what it is drawn with, whenever that was asked for
+        texts = card._texts
+        assert texts is not None and min(texts.name_font.pixelSize(), texts.line_font.pixelSize()) >= 11
 
     click_command(window, window._act_results)
     graph, new = ModelGraph(), LookupTable("A")

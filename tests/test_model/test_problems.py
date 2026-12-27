@@ -20,11 +20,12 @@ from hydrosim.model.elements import (
     Splitter, Sum, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
-from hydrosim.model.problems import Level, Problem, counted, problems_of
+from hydrosim.model.problems import Level, Problem, counted, element_named_in, problems_of
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.helpers import run_settings, series_of, words_of_a_programmer
-from tests.test_engine.test_many_runs import model
+from tests.test_engine.test_many_runs import feed, many, model
+from tests.test_engine.test_water_balance import Tank
 from tests.test_model.test_examples import EXAMPLES
 from tests.test_model.test_validator import _valid_graph
 
@@ -924,3 +925,103 @@ def test_series_without_rows_and_formulas_that_cannot_be_read():
     assert [p.level for p in problems].count(ERROR) == 5
     assert problems[4] == Problem(ERROR, "The run settings give no timestep",
                                   "Enter a later end time or a smaller timestep in Run > Settings")
+
+
+# ── The element of a line of a run ────────────────────────────────────────────
+
+def lines_of(graph, settings=None):
+    """What a run of this model says, warnings and notes."""
+    results = SimulationRunner(graph, settings or run_settings(10)).run()
+    return results.warnings + results.notes
+
+
+def named(graph, line):
+    """The name of the element that a line is about."""
+    element_id = element_named_in(graph, line)
+    return element_id and graph.get_element(element_id).name
+
+
+def with_names(*names):
+    graph = ModelGraph()
+    for number, name in enumerate(names):
+        graph.add_element(Constant(name, element_id=f"id_{number}"))
+    return graph
+
+
+@pytest.mark.parametrize("make, settings, begins, name", [
+    (lambda: model(Constant("Zero", 0.0), Expression("Loss", "1 / Zero"), charts=["Loss.value"]), None,
+     "Expression 'Loss': a division by 0 in 10 of 10 steps", "Loss"),
+    (lambda: model(Constant("Zero", 0.0), Expression("Loss", "log(Zero)"), charts=["Loss.value"]), None,
+     "Expression 'Loss' could not be worked out", "Loss"),
+    (lambda: model(Constant("Zero", 0.0), Selector("Pick", otherwise="1 / Zero"), charts=["Pick.value"]), None,
+     "Selector 'Pick', Otherwise: a division by 0", "Pick"),
+    (lambda: model(Constant("Loss", -3.0), Pool("Pool_1"), links=["Loss.value > Pool_1.inflow_1"]), None,
+     "'Pool_1' was below 0", "Pool_1"),
+    (lambda: model(Constant("Feed", 3.0), WaterStore("Lake", 5.0, upper_bound=8.0), links=["Feed.value > Lake.inflow"]), None,
+     "'Lake' overflowed in", "Lake"),
+    (lambda: model(Constant("Feed", 3.0), Tank("Tank"), links=["Feed.value > Tank.filling"]), None,
+     "The water balance of 'Tank' does not close", "Tank"),
+    (lambda: model(feed(), Expression("Loss", "log(Feed - 5)"), charts=["Loss.value"]), many(4, 10),
+     "Expression 'Loss' could not be worked out in 4 of 4 runs", "Loss"),
+], ids=lambda value: value if isinstance(value, str) else "")
+def test_the_element_of_each_line_that_a_run_writes(monkeypatch, make, settings, begins, name):
+    monkeypatch.setattr(Tank, "LOST", 0.5)
+    graph = make()
+    (line,) = lines_of(graph, settings)
+    assert line.startswith(begins) and named(graph, line) == name
+
+
+@pytest.mark.parametrize("line", [
+    "'Tank': the supply was below 0 in 3 of 5 steps, and was taken as 0 there.",
+    "In run 3 of 100: Expression 'Tank': a division by 0",
+    "The run failed: In run 3 of 100: 'Tank' went wrong",
+    "Words that no run writes today: 'Tank'",
+])
+def test_what_stands_before_the_name_does_not_matter(line):
+    assert named(with_names("Rain", "Tank"), line) == "Tank"
+
+
+@pytest.mark.parametrize("line", [
+    "", "The run failed: division by zero", "Tank overflowed", "'", "It ends with '", "'Tank", "Tank'", "'Tank overflowed",
+    "'tank' overflowed", "'Tank 'overflowed", "' Tank' overflowed", "'Tan' overflowed", "''",
+    "'Gone' overflowed", "'Gone' takes from 'Tank'", "It can't be worked out in 'Tank'",
+])
+def test_a_line_that_names_no_element(line):
+    """What comes first in quotes has to be the whole name, in the same letters."""
+    assert element_named_in(with_names("Rain", "Tank"), line) is None
+
+
+def test_of_two_elements_in_a_line_the_first_counts():
+    graph = with_names("Rain", "Tank")
+    assert named(graph, "'Tank' takes from 'Rain'") == "Tank" and named(graph, "'Rain' fills 'Tank'") == "Rain"
+
+
+def test_a_name_that_two_elements_have_is_no_answer():
+    graph = with_names("Tank", "Rain", "Tank")
+    assert element_named_in(graph, "'Tank' overflowed") is None and element_named_in(graph, "'Rain' overflowed") == "id_1"
+
+
+@pytest.mark.parametrize("names", [("Farmer", "Farmer's tank", "Farmer's"), ("Farmer's tank", "Farmer's", "Farmer")])
+def test_a_name_with_a_quote_in_it(names):
+    graph = with_names(*names)
+    for name in names:
+        assert named(graph, f"'{name}' overflowed") == name
+
+
+def test_the_longest_name_counts():
+    """Both fit here: the shorter one, and the one that has a quote where the shorter one ends."""
+    names = "Dam", "Dam' of 'Bob"
+    for graph in (with_names(*names), with_names(*reversed(names))):
+        assert named(graph, "'Dam' of 'Bob' overflowed") == "Dam' of 'Bob"
+        assert named(graph, "'Dam' of 'Eve' overflowed") == "Dam"
+    twins = with_names("Dam", "Dam' of 'Bob", "Dam' of 'Bob")
+    assert element_named_in(twins, "'Dam' of 'Bob' overflowed") is None
+
+
+def test_one_name_begins_the_other():
+    graph = with_names("Dam", "Dam 2")
+    assert named(graph, "'Dam' overflowed") == "Dam" and named(graph, "'Dam 2' overflowed") == "Dam 2"
+
+
+def test_a_line_and_a_model_without_elements():
+    assert element_named_in(ModelGraph(), "'Tank' overflowed") is None

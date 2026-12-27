@@ -1,9 +1,12 @@
 """Changes to a model (hydrosim.model.editing)."""
+import json
+
 import pytest
 
+from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
-from hydrosim.model.base import Connection, SimulationSettings
+from hydrosim.model.base import BREAK_A_LOOP, Connection, SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
@@ -11,12 +14,13 @@ from hydrosim.model.elements.lag         import Lag
 from hydrosim.model.elements.reservoir   import Reservoir
 from hydrosim.model.elements.selector    import Selector
 from hydrosim.model.elements.splitter    import Splitter
+from hydrosim.model.elements.sum         import Sum
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 from hydrosim.model.elements.waterstore  import WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.helpers import run_settings
+from tests.helpers import run_graph, run_settings, words_of_a_programmer
 from tests.test_elements.test_field_element import Dam, Sample
 from tests.test_model.test_examples import EXAMPLES
 
@@ -1578,3 +1582,682 @@ def test_refresh_links_fills_only_what_names_an_added_output():
     reservoir.rebuild_output_ports()
     assert editing.refresh_links(g, reservoir.id, before) == []
     assert inputs(g, x) == {"R.level": ("R", "level")}
+
+
+# ── What a drop of one element on another can mean ────────────────────────────
+
+def dropped(g, source, target):
+    """The links that a drop can mean, as (output, input, name for the formula)."""
+    choices = editing.link_choices(g, by_name(g, source).id, by_name(g, target).id)
+    assert bool(choices) != bool(editing.no_link_reason(g, by_name(g, source).id, by_name(g, target).id))
+    return [(choice.from_port, choice.to_port, choice.names) for choice in choices]
+
+
+def why_not(g, source, target):
+    """The reason why a drop can mean no link, which must be one for people."""
+    assert dropped(g, source, target) == []
+    reason = editing.no_link_reason(g, by_name(g, source).id, by_name(g, target).id)
+    assert words_of_a_programmer(reason) == []
+    return reason
+
+
+def with_elements(*elements):
+    g = ModelGraph()
+    for element in elements:
+        editing.add(g, element)
+    return g
+
+
+def link_named(g, source, output, target, port):
+    editing.link(g, by_name(g, source).id, output, by_name(g, target).id, port)
+
+
+def test_a_drop_on_a_store_offers_its_open_inputs():
+    g = with_elements(Constant("Rain"), WaterStore("S"))
+    assert dropped(g, "Rain", "S") == [("value", "inflow", ""), ("value", "outflow", "")]
+    link_named(g, "Rain", "value", "S", "inflow")
+    assert dropped(g, "Rain", "S") == [("value", "outflow", "")]
+    link_named(g, "Rain", "value", "S", "outflow")
+    assert why_not(g, "Rain", "S") == "Every input of 'S' has a link already"
+
+
+def test_a_drop_offers_the_outputs_first():
+    g = with_elements(WaterStore("Upper"), WaterStore("Lower"))
+    assert dropped(g, "Upper", "Lower") == [
+        (output, port, "") for output in ("storage", "overflow", "deficit") for port in ("inflow", "outflow")]
+
+
+def test_a_drop_on_a_chart_offers_its_next_series():
+    g = with_elements(WaterStore("S"), TimeHistoryResult("Plot"))
+    for series in ("series_1", "series_2"):
+        assert dropped(g, "S", "Plot") == [
+            ("storage", series, ""), ("overflow", series, ""), ("deficit", series, "")]
+        link_named(g, "S", "storage", "Plot", series)
+
+
+def test_a_drop_on_a_chart_that_is_full():
+    g = with_elements(Constant("Rain"), TimeHistoryResult("Plot"))
+    for n in range(1, 9):
+        link_named(g, "Rain", "value", "Plot", f"series_{n}")
+    assert why_not(g, "Rain", "Plot") == "'Plot' shows 8 series already, and a chart can show no more"
+
+
+def test_of_the_inputs_that_grow_only_the_first_open_one_is_offered():
+    """A file can have several that are open, and each of them can be linked."""
+    g = with_elements(Constant("Rain"), Sum("Total"))
+    by_name(g, "Total").set_input_count(4)
+    link_named(g, "Rain", "value", "Total", "in_1")
+    assert dropped(g, "Rain", "Total") == [("value", "in_2", "")]
+
+
+def test_a_drop_on_a_formula_that_names_the_source():
+    x = Expression("X", "rain + S.Overflow + S")
+    g = with_elements(Constant("Rain"), WaterStore("S"), x)
+    unlink(g, x)
+    assert dropped(g, "Rain", "X") == [("value", "rain", "")]
+    assert dropped(g, "S", "X") == [("overflow", "S.Overflow", ""), ("storage", "S", "")]
+    link_named(g, "S", "storage", "X", "S")
+    assert dropped(g, "S", "X") == [("overflow", "S.Overflow", "")]
+
+
+@pytest.mark.parametrize("target", [Expression("X", "Rain * 2"), Selector("X", otherwise="Rain * 2")])
+def test_a_drop_on_a_formula_that_is_linked_already(target):
+    g = with_elements(Constant("Rain"), Constant("Snow"), target)
+    assert why_not(g, "Rain", "X") == "'X' is linked to 'Rain' already"
+    link_by_hand(g, target, "Rain", "Snow")
+    assert why_not(g, "Rain", "X") == "The formulas of 'X' use 'Rain', but another element is linked there already"
+
+
+def test_a_drop_on_an_expression_that_does_not_name_the_source():
+    g, x = model(X="Max * 2")
+    assert editing.link_choices(g, by_name(g, "Rain").id, x.id) == [editing.LinkChoice("value", "", "Rain")]
+    choices = dropped(g, "S", "X")
+    assert choices == [("storage", "", "S"), ("overflow", "", "S.overflow"), ("deficit", "", "S.deficit")]
+    for output, _, names in choices:    # and the formula reads that output then
+        editing.set_formula(g, x.id, names)
+        assert inputs(g, x) == {names: ("S", output)}
+
+
+def test_a_drop_on_an_expression_that_names_no_output_of_the_source():
+    g = with_elements(Constant("Rain"), Expression("X", "Rain.depth"))
+    assert dropped(g, "Rain", "X") == [("value", "", "Rain")]
+
+
+def test_a_drop_on_a_selector():
+    g, pick = picking()
+    unlink(g, pick, "Rain")
+    assert dropped(g, "Rain", "Pick") == [("value", "Rain", "")]
+    assert why_not(g, "Snow", "Pick") == (
+        "The formulas of 'Pick' do not use 'Snow', so open 'Pick' and write the name there")
+
+
+def test_a_drop_that_would_make_a_loop():
+    g, _ = model(X="Rain * 2", Y="X + 1")
+    assert why_not(g, "Y", "X") == (
+        f"'Y' cannot be linked to 'X', because 'Y' is itself calculated from 'X'. {BREAK_A_LOOP}")
+
+
+def test_a_drop_of_a_store_on_what_feeds_it():
+    g, _ = model(X="Rain * 2")
+    link_named(g, "X", "value", "S", "inflow")
+    assert dropped(g, "S", "X") == [
+        ("storage", "", "S"), ("overflow", "", "S.overflow"), ("deficit", "", "S.deficit")]
+
+
+def test_a_drop_that_can_never_be_a_link():
+    g = with_elements(Constant("Rain"), WaterStore("S"), TimeHistoryResult("Plot"), Expression("X", "Rain"))
+    for name in ("Rain", "S", "Plot", "X"):
+        assert why_not(g, name, name) == f"'{name}' cannot be linked to itself"
+    assert why_not(g, "Plot", "S") == "'Plot' is a chart, which only shows values and gives none to other elements"
+    # Not that it would make a loop, as a Lag would not help
+    assert why_not(g, "X", "Rain") == why_not(g, "S", "Rain") == "'Rain' takes no input"
+
+
+def test_the_labels_of_the_choices():
+    assert editing.LinkChoice("overflow", "inflow").label == "overflow → inflow"
+    assert editing.LinkChoice("overflow", "", "S.overflow").label == "overflow → formula"
+
+
+@pytest.mark.parametrize("target", ELEMENT_TYPES)
+@pytest.mark.parametrize("source", ELEMENT_TYPES)
+def test_a_drop_of_any_kind_of_element_on_any_other(source, target):
+    a, b = ELEMENT_TYPES[source]("A"), ELEMENT_TYPES[target]("B")
+    g = with_elements(a, b)
+    choices, reason = editing.link_choices(g, a.id, b.id), editing.no_link_reason(g, a.id, b.id)
+    assert bool(choices) != bool(reason)
+    assert words_of_a_programmer(reason) == []
+    for choice in choices:
+        if choice.to_port:
+            conn = editing.link(g, a.id, choice.from_port, b.id, choice.to_port)
+            editing.delete(g, [], [conn.id])
+
+
+# ── Copy and paste ────────────────────────────────────────────────────────────
+
+# What SoilMoisture is calculated from, and itself, in the order of the model
+SOIL = ["Daily_Rainfall", "PET", "RunoffCoeff", "RunoffRate", "ActualET", "NetSoilInflow", "SoilMoisture"]
+
+
+def hawkesbury():
+    path = next(path for path in EXAMPLES if path.stem == "Hawkesbury_Water_Balance_2020")
+    return ModelSerialiser.load(path)[0]
+
+
+def copy_of(g, *names):
+    """The text of a copy. copy() must not change the model."""
+    before = state(g)
+    text = editing.copy(g, [by_name(g, name).id for name in names])
+    assert state(g) == before
+    return text
+
+
+def pasted(g, text, *shift, not_kept=()):
+    """
+    The new elements, by their names. What was there must be as before, and all links into or out
+    of a new element must fit it, also after the model was saved and opened. `not_kept` are the
+    links of the originals that paste() has to tell of.
+    """
+    elements, links, ports, _ = state(g)
+    ids, told = editing.paste(g, text, *shift)
+    assert told == [*not_kept]
+    elements_now, links_now, ports_now, _ = state(g)
+    assert elements_now[:len(elements)] == elements and links_now[:len(links)] == links
+    assert ports_now.items() >= ports.items()
+    assert ids == [element["id"] for element in elements_now[len(elements):]]
+    assert reopened(g) == state(g)
+    return {g.get_element(element_id).name: g.get_element(element_id) for element_id in ids}
+
+
+def named_links(g):
+    """Every link as (source, output, target, input), with the names of the elements."""
+    return {(g.get_element(c.from_element_id).name, c.from_port_name,
+             g.get_element(c.to_element_id).name, c.to_port_name) for c in g.connections.values()}
+
+
+def test_a_copy_of_several_elements_in_the_same_model():
+    g = hawkesbury()
+    before, places = named_links(g), {name: by_name(g, name).position for name in SOIL}
+    new = pasted(g, copy_of(g, *reversed(SOIL)))
+    assert list(new) == [f"{name}_2" for name in SOIL]      # in the order of the model
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall_2 * RunoffCoeff_2"
+    assert new["ActualET_2"].formula == "min(PET_2, Daily_Rainfall_2 * 0.7)"
+    assert new["NetSoilInflow_2"].formula == "Daily_Rainfall_2 - RunoffRate_2 - ActualET_2"
+    # The links among them, and none from or to an original
+    formulas = {"RunoffRate", "ActualET", "NetSoilInflow"}
+    assert named_links(g) - before == {
+        (f"{source}_2", output, f"{target}_2", f"{port}_2" if target in formulas else port)
+        for source, output, target, port in before if {source, target} <= set(SOIL)}
+    for name, (x, y) in places.items():
+        assert new[f"{name}_2"].position == (x + 20, y + 20)
+    assert not {element.id for element in new.values()} & {by_name(g, name).id for name in SOIL}
+
+
+def test_a_copy_has_the_values_of_the_original_and_shares_nothing_with_it():
+    g = hawkesbury()
+    by_name(g, "PET").description = "From the station"
+    text = copy_of(g, *SOIL)
+    new, again = pasted(g, text), pasted(g, text)
+    for name in SOIL:
+        old, one = by_name(g, name).to_dict(), new[f"{name}_2"].to_dict()
+        assert type(new[f"{name}_2"]) is type(by_name(g, name))
+        for key in {"description", *(["parameters"] if "formula" not in old["parameters"] else [])}:
+            assert one[key] == old[key]
+    new["PET_2"].data[0][1] = 77.0
+    assert by_name(g, "PET").data[0][1] != 77.0 != again["PET_3"].data[0][1]
+
+
+def test_a_copy_gives_the_results_of_the_original():
+    g = hawkesbury()
+    pasted(g, copy_of(g, *SOIL, "SoilMoisture_Plot"))
+    results = SimulationRunner(g, run_settings(60)).run()
+    old, new = (results.get_series(by_name(g, name).id, "storage") for name in ("SoilMoisture", "SoilMoisture_2"))
+    assert len(old) == 60 and list(old) == list(new) and max(old) > 0
+
+
+def test_a_formula_alone_uses_the_originals():
+    g = hawkesbury()
+    new = pasted(g, copy_of(g, "RunoffRate"))
+    assert list(new) == ["RunoffRate_2"] and new["RunoffRate_2"].formula == "Daily_Rainfall * RunoffCoeff"
+    assert inputs(g, new["RunoffRate_2"]) == {
+        "Daily_Rainfall": ("Daily_Rainfall", "value"), "RunoffCoeff": ("RunoffCoeff", "value")}
+
+
+def test_a_formula_uses_copies_and_originals_together():
+    g, x = model(X="Rain * 2 + Rainfall + S.overflow + s")
+    new = pasted(g, copy_of(g, "X", "Rain", "S"))
+    assert new["X_2"].formula == "Rain_2 * 2 + Rainfall + S_2.overflow + S_2"
+    assert inputs(g, new["X_2"]) == {
+        "Rain_2": ("Rain_2", "value"), "Rainfall": ("Rainfall", "value"),
+        "S_2.overflow": ("S_2", "overflow"), "S_2": ("S_2", "storage")}
+
+
+def test_a_selector_is_copied_with_all_its_formulas():
+    g, pick = picking([["Rain > 6", "Snow"]], "Rain")
+    new = pasted(g, copy_of(g, "Pick", "Rain"))
+    assert new["Pick_2"].formulas() == ["Rain_2 > 6", "Snow", "Rain_2"]
+    assert inputs(g, new["Pick_2"]) == {"Rain_2": ("Rain_2", "value"), "Snow": SNOW}
+
+
+def test_a_copied_store_has_no_inflow():
+    g = hawkesbury()
+    new = pasted(g, copy_of(g, "SoilMoisture"))
+    assert g.get_connections_to(new["SoilMoisture_2"].id) == g.get_connections_from(new["SoilMoisture_2"].id) == []
+
+
+def test_a_copied_chart_keeps_the_series_that_come_from_copies():
+    g = hawkesbury()
+    new = pasted(g, copy_of(g, "SoilMoisture", "SoilMoisture_Plot", "Groundwater_Plot", "ShallowGroundwater"))
+    assert inputs(g, new["SoilMoisture_Plot_2"]) == {
+        "series_1": ("SoilMoisture_2", "storage"), "series_2": ("SoilMoisture_2", "overflow")}
+    assert inputs(g, new["Groundwater_Plot_2"]) == {"series_1": ("ShallowGroundwater_2", "storage")}
+    assert list(new["Groundwater_Plot_2"].input_ports) == ["series_1", "series_2"]      # one is free
+
+
+def test_the_series_of_a_copied_chart_move_up():
+    """As when an element is deleted: a chart has no gaps, also after the model is saved and opened."""
+    g = hawkesbury()
+    new = pasted(g, copy_of(g, "Daily_Rainfall", "Groundwater_Plot"))
+    assert inputs(g, new["Groundwater_Plot_2"]) == {"series_1": ("Daily_Rainfall_2", "value")}
+
+
+def test_a_chart_with_all_its_series():
+    g = with_elements(Constant("Rain"), TimeHistoryResult("Plot"))
+    for n in range(1, 9):
+        link_named(g, "Rain", "value", "Plot", f"series_{n}")
+    new = pasted(g, copy_of(g, "Rain", "Plot"))
+    assert inputs(g, new["Plot_2"]) == {f"series_{n}": ("Rain_2", "value") for n in range(1, 9)}
+
+
+def test_the_place_of_a_copy():
+    """It is the shift away, also from a place that is not on the grid."""
+    g = with_elements(Constant("Rain", position=(13.5, -7.0)))
+    text = copy_of(g, "Rain")
+    assert pasted(g, text)["Rain_2"].position == (33.5, 13.0)
+    assert pasted(g, text, (40.0, 40.0))["Rain_3"].position == (53.5, 33.0)
+    assert pasted(g, text, (0.0, -5.0))["Rain_4"].position == (13.5, -12.0)
+
+
+def test_what_copy_takes():
+    g = hawkesbury()
+    ids = [by_name(g, name).id for name in SOIL]
+    assert editing.copy(g, []) == editing.copy(g, ["gone"]) == ""
+    text = editing.copy(g, ids)
+    assert editing.copy(g, reversed(ids)) == editing.copy(g, iter([*ids, ids[0], "gone"])) == text
+
+
+def model_file(g):
+    return snapshot.take(g, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
+
+
+def changed_copy(change):
+    """The copy of a store and its inflow, after change(data)."""
+    g = with_elements(Constant("Rain"), WaterStore("S"))
+    link_named(g, "Rain", "value", "S", "inflow")
+    data = json.loads(editing.copy(g, g.elements))
+    change(data)
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("text", [
+    "", " ", "Rain", "{", "[]", "null", "3", '"copy"', "{}", '{"elements": [], "connections": []}', "[" * 100_000,
+    "9" * 5000, model_file(hawkesbury()),
+], ids=lambda text: text[:12] or "nothing")
+def test_what_is_not_a_copy_is_refused(text):
+    g = hawkesbury()
+    message = refused(g, editing.paste, text)
+    assert message == "This is not a copy of elements"
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data.pop("elements"),
+    lambda data: data.pop("connections"),
+    lambda data: data.update(elements=3),
+    lambda data: data["elements"].append("Rain"),
+    lambda data: data["elements"][1].update(type="Glacier"),
+    lambda data: data["elements"][1].update(type=["WaterStore"]),
+    lambda data: data["elements"][1].pop("name"),
+    lambda data: data["elements"][1].update(name=None),
+    lambda data: data["elements"][1].update(position=["x", 0]),
+    lambda data: data["elements"][1].update(position=[1e999, 0]),
+    lambda data: data["elements"][1].update(parameters=None),
+    lambda data: data["elements"][1]["parameters"].update(initial_storage="much"),
+    lambda data: data["elements"].append(data["elements"][1]),
+    lambda data: data["connections"][0].update(to_port_name="nothing"),
+    lambda data: data["connections"][0].update(from_element_id="gone"),
+    lambda data: data["connections"].append(data["connections"][0]),
+])
+def test_a_damaged_copy_is_refused(change):
+    message = refused(hawkesbury(), editing.paste, changed_copy(change))
+    assert message == "The copy is damaged and cannot be pasted"
+
+
+def test_a_copy_of_a_later_form_is_refused():
+    def change(data):
+        (marker,) = data.keys() - {"elements", "connections"}
+        data[marker] += 1
+
+    assert refused(hawkesbury(), editing.paste, changed_copy(change)) == "This is not a copy of elements"
+
+
+# The names of copies
+
+@pytest.mark.parametrize("names, copied, new", [
+    (["Tank"], "Tank", ["Tank_2", "Tank_3", "Tank_4"]),
+    (["Tank", "Tank_2"], "Tank_2", ["Tank_3", "Tank_4", "Tank_5"]),
+    (["Tank_2", "Tank_3"], "Tank_2", ["Tank_4", "Tank_5", "Tank_6"]),
+    (["Tank_2", "tank_3"], "Tank_2", ["Tank_4", "Tank_5", "Tank_6"]),
+    (["Tank_9"], "Tank_9", ["Tank_10", "Tank_11", "Tank_12"]),
+    (["Tank_a", "T2"], "Tank_a", ["Tank_a_2", "Tank_a_3", "Tank_a_4"]),
+    (["T2"], "T2", ["T2_2", "T2_3", "T2_4"]),
+    (["_2"], "_2", ["_2_2", "_2_3", "_2_4"]),
+    (["T_" + "9" * 5000], "T_" + "9" * 5000, [f"T_{'9' * 5000}_{n}" for n in (2, 3, 4)]),
+])
+def test_the_names_of_copies(names, copied, new):
+    g = with_elements(*(Constant(name) for name in names))
+    text = copy_of(g, copied)
+    assert [name for _ in new for name in pasted(g, text)] == new
+
+
+def test_copies_of_one_paste_never_share_a_name():
+    g, x = model(X="Rain + Rain_2")
+    editing.add(g, Constant("Rain_2"))
+    new = pasted(g, copy_of(g, "Rain", "Rain_2", "X"))
+    assert list(new) == ["Rain_3", "X_2", "Rain_4"]
+    assert new["X_2"].formula == "Rain_3 + Rain_4"
+    assert inputs(g, new["X_2"]) == {"Rain_3": ("Rain_3", "value"), "Rain_4": ("Rain_4", "value")}
+
+
+def test_names_that_change_places():
+    """Rain becomes Rain_2 while Rain_2 becomes Rain_3, all at the same time."""
+    g, x = model(X="Rain - Rain_2")
+    editing.add(g, Constant("Rain_2"))
+    text, other = copy_of(g, "Rain", "Rain_2", "X"), with_elements(Constant("Rain"))
+    new = pasted(other, text)
+    assert list(new) == ["Rain_2", "X", "Rain_3"] and new["X"].formula == "Rain_2 - Rain_3"
+    assert inputs(other, new["X"]) == {"Rain_2": ("Rain_2", "value"), "Rain_3": ("Rain_3", "value")}
+
+
+def test_a_name_that_a_formula_waits_for_is_passed_over():
+    g, x = model(X="Rain_2.value * Rain")
+    new = pasted(g, copy_of(g, "Rain"))
+    assert list(new) == ["Rain_3"] and set(inputs(g, x)) == {"Rain"}
+
+
+def test_a_name_that_a_copied_formula_waits_for_is_passed_over():
+    """Or the copy of Rain would answer a name that meant something else."""
+    g, x = model(X="Rain + Rain_2")
+    new = pasted(with_elements(Constant("Rain")), copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain_3", "X"] and new["X"].formula == "Rain_3 + Rain_2"
+
+
+def test_a_name_that_a_copied_formula_means_for_another_element_is_not_kept():
+    """In an old file two names can differ only in their case, and then X is not sure to mean one of them."""
+    g = ModelGraph()
+    for element in (Constant("Rain"), Constant("RAIN"), Expression("X", "rain * 2")):
+        g.add_element(element)
+    other = ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain", "X"] and new["X"].formula == "rain * 2"
+    new = pasted(ModelGraph(), editing.copy(g, g.elements))
+    assert list(new) == ["Rain_2", "RAIN_3", "X"] and new["X"].formula == "rain * 2"
+    assert list(new["X"].input_ports) == ["rain"]
+
+
+# A copy keeps its name where that is free
+
+def test_a_copy_keeps_its_name_in_an_empty_model():
+    source, g = hawkesbury(), ModelGraph()
+    text  = copy_of(source, *(name for name in SOIL if name != "PET"))
+    new   = pasted(g, text)
+    names = [name for name in SOIL if name != "PET"]
+    assert list(new) == names
+    for name in ("RunoffRate", "ActualET", "NetSoilInflow"):
+        assert new[name].formula == by_name(source, name).formula
+    assert named_links(g) == {link for link in named_links(source) if {link[0], link[2]} <= set(names)}
+    assert "PET" in new["ActualET"].input_ports and "PET" not in inputs(g, new["ActualET"])     # it is open
+
+
+def test_the_second_paste_into_an_empty_model_counts_on():
+    g, text = ModelGraph(), copy_of(hawkesbury(), *SOIL)
+    assert list(pasted(g, text)) == SOIL
+    new = pasted(g, text)
+    assert list(new) == [f"{name}_2" for name in SOIL]
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall_2 * RunoffCoeff_2"
+    assert list(pasted(g, text)) == [f"{name}_3" for name in SOIL]
+
+
+def test_only_a_name_that_is_taken_changes():
+    g, x = model(Runoff="Rain * 2")
+    other = with_elements(Constant("Rain"))
+    new = pasted(other, copy_of(g, "Rain", "Runoff"))
+    assert list(new) == ["Rain_2", "Runoff"] and new["Runoff"].formula == "Rain_2 * 2"
+    assert named_links(other) == {("Rain_2", "value", "Runoff", "Rain_2")}
+
+
+def test_a_name_in_another_case_is_taken():
+    assert list(pasted(with_elements(Constant("RAIN")), copy_of(with_elements(Constant("Rain")), "Rain"))) == ["Rain_2"]
+
+
+def test_a_counted_name_is_kept_too():
+    text = copy_of(with_elements(Constant("Tank_2")), "Tank_2")
+    g = with_elements(Constant("Tank"))
+    assert [name for _ in range(3) for name in pasted(g, text)] == ["Tank_2", "Tank_3", "Tank_4"]
+
+
+def test_a_name_that_a_formula_of_the_model_waits_for_is_not_kept():
+    """Its input stays open: a paste changes nothing that was there."""
+    g, x = model(X="Rain * 2")
+    text = copy_of(g, "Rain")
+    editing.delete(g, [by_name(g, "Rain").id])
+    assert list(pasted(g, text)) == ["Rain_2"] and inputs(g, x) == {}
+
+
+def test_a_name_that_cannot_be_used_is_refused():
+    """An old file can have one."""
+    g = ModelGraph()
+    g.add_element(Constant("Rain fall"))
+    message = refused(g, editing.paste, copy_of(g, "Rain fall"))
+    assert message.startswith("'Rain fall' cannot be copied: Name must start with")
+
+
+# After the model has changed, and in another one
+
+def test_paste_after_the_original_was_renamed():
+    g = hawkesbury()
+    text = copy_of(g, "RunoffRate", "Daily_Rainfall")
+    editing.rename(g, by_name(g, "Daily_Rainfall").id, "Rain")
+    editing.rename(g, by_name(g, "RunoffCoeff").id, "Share")
+    new = pasted(g, text)
+    assert list(new) == ["Daily_Rainfall", "RunoffRate_2"]
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall * RunoffCoeff"
+    assert inputs(g, new["RunoffRate_2"]) == {"Daily_Rainfall": ("Daily_Rainfall", "value")}
+
+
+def test_paste_after_the_original_was_deleted():
+    g = hawkesbury()
+    text = copy_of(g, "RunoffRate", "Daily_Rainfall")
+    editing.delete(g, [by_name(g, name).id for name in ("RunoffRate", "Daily_Rainfall", "RunoffCoeff")])
+    new = pasted(g, text)
+    assert new["RunoffRate_2"].formula == "Daily_Rainfall_2 * RunoffCoeff"
+    assert inputs(g, new["RunoffRate_2"]) == {"Daily_Rainfall_2": ("Daily_Rainfall_2", "value")}
+    # Nothing that waits for the originals gets a copy instead
+    assert set(inputs(g, by_name(g, "NetSoilInflow"))) == {"ActualET"}
+
+
+def test_paste_after_an_original_that_no_formula_names_was_deleted():
+    g = with_elements(Constant("Rain"), WaterStore("Tank"))
+    text = copy_of(g, "Rain", "Tank")
+    editing.delete(g, list(g.elements))
+    assert list(pasted(g, text)) == ["Rain", "Tank"]
+
+
+def test_a_formula_alone_in_an_empty_model():
+    g = ModelGraph()
+    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate"]
+    assert x.formula == "Daily_Rainfall * RunoffCoeff" and list(x.input_ports) == ["Daily_Rainfall", "RunoffCoeff"]
+    assert g.connections == {}
+
+
+def test_paste_into_a_model_that_has_what_the_formula_names():
+    g = with_elements(Constant("daily_rainfall"), WaterStore("RunoffCoeff"))
+    x = pasted(g, copy_of(hawkesbury(), "RunoffRate"))["RunoffRate"]
+    assert inputs(g, x) == {"Daily_Rainfall": ("daily_rainfall", "value"), "RunoffCoeff": ("RunoffCoeff", "storage")}
+
+
+# Formulas and links that are out of the ordinary
+
+def test_a_formula_with_no_room_for_the_new_names():
+    formula = " + ".join(["Rain"] * 1427) + " +  1"
+    assert MOST_CHARACTERS - 10 <= len(formula) <= MOST_CHARACTERS
+    g, x = model(X=formula)
+    message = refused(g, editing.paste, copy_of(g, "X", "Rain"))
+    assert message == ("The formula of 'X' would have more than 10000 characters with the names of the copies, "
+                       "so nothing was pasted")
+    new = pasted(g, copy_of(g, "X"))        # it needs no new names
+    assert new["X_2"].formula == formula and inputs(g, new["X_2"]) == {"Rain": ("Rain", "value")}
+
+
+@pytest.mark.parametrize("formula", ["", "Rain +", "Rain +* 2", "Rain + " * 2000 + "1"])
+def test_a_formula_that_cannot_be_read_is_copied_as_it_is(formula):
+    g, x = model(X=formula)
+    new = pasted(g, copy_of(g, "X", "Rain"))
+    assert new["X_2"].formula == formula and new["X_2"].input_ports == {}
+
+
+def test_a_link_by_hand_to_something_else_is_copied():
+    g, x = model(X="Rain * 2")
+    editing.delete(g, [], g.connections)
+    link_named(g, "Max", "value", "X", "Rain")
+    new = pasted(g, copy_of(g, "X", "Max", "Rain"))
+    assert inputs(g, new["X_2"]) == {"Rain_2": ("Max_2", "value")}
+    assert inputs(g, pasted(g, copy_of(g, "X", "Max"))["X_3"]) == {"Rain": ("Max_3", "value")}
+
+
+def test_two_spellings_become_one_input():
+    """If they did not read the same, the copy reads what its formula says."""
+    g, x = model(X="Rain + rain")
+    text = copy_of(g, "X", "Rain", "Max")
+    new = pasted(g, text)
+    assert new["X_2"].formula == "Rain_2 + Rain_2" and inputs(g, new["X_2"]) == {"Rain_2": ("Rain_2", "value")}
+    unlink(g, x, "rain")
+    link_named(g, "Max", "value", "X", "rain")
+    new = pasted(g, copy_of(g, "X", "Rain", "Max"), not_kept=["Max_3.value → X_3"])
+    assert inputs(g, new["X_3"]) == {"Rain_3": ("Rain_3", "value")}
+
+
+def two_spellings():
+    """E is Rain + Other, as its input `rain` was linked by hand to Other. Without that it would be 2."""
+    g = with_elements(Constant("Rain", 1.0), Constant("Other", 100.0), Expression("E", "Rain + rain"))
+    unlink(g, by_name(g, "E"), "rain")
+    link_named(g, "Other", "value", "E", "rain")
+    assert value(g, "E") == 101
+    return g
+
+
+def value(g, name):
+    """What a formula of a model gives in the first step. The model stays as it is."""
+    other, settings = snapshot.restore(snapshot.take(g, run_settings(1)))
+    ((first,),) = run_graph(other, settings, [(by_name(other, name), "value")])
+    return first
+
+
+def test_a_copy_reads_the_original_that_was_linked_by_hand():
+    g = two_spellings()
+    new = pasted(g, copy_of(g, "E"))
+    assert new["E_2"].formula == "Rain + rain" and value(g, "E_2") == 101
+    assert inputs(g, new["E_2"]) == {"Rain": ("Rain", "value"), "rain": ("Other", "value")}
+
+
+def test_a_copy_reads_the_original_also_under_a_new_name():
+    g = two_spellings()
+    text = copy_of(g, "E")
+    editing.rename(g, by_name(g, "Other").id, "Tap")
+    pasted(g, text)
+    assert value(g, "E_2") == 101
+
+
+def test_a_copy_that_cannot_keep_its_link_tells_it():
+    """Both spellings become the name of the copy, so there is one input for two links."""
+    g = two_spellings()
+    new = pasted(g, copy_of(g, "Rain", "Other", "E"), not_kept=["Other_2.value → E_2"])
+    assert new["E_2"].formula == "Rain_2 + Rain_2" and value(g, "E_2") == 2
+    new = pasted(g, copy_of(g, "Rain", "E"), not_kept=["Other.value → E_3"])
+    assert new["E_3"].formula == "Rain_3 + Rain_3" and inputs(g, new["E_3"]) == {"Rain_3": ("Rain_3", "value")}
+
+
+def test_a_copy_where_the_names_are_free_keeps_every_link():
+    g, other = two_spellings(), ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "Other", "E"))
+    assert new["E"].formula == "Rain + rain" and value(other, "E") == 101
+
+
+def test_a_copy_in_a_model_without_the_element_that_was_linked_by_hand():
+    text = copy_of(two_spellings(), "E")
+    g = with_elements(Constant("Rain", 1.0))
+    pasted(g, text, not_kept=["Other.value → E"])
+    assert value(g, "E") == 2
+    g = with_elements(Constant("Rain", 1.0), Constant("Other", 100.0))      # not the one that was linked
+    pasted(g, text, not_kept=["Other.value → E"])
+    g = two_spellings()
+    text = copy_of(g, "E")
+    editing.delete(g, [by_name(g, "Other").id])
+    pasted(g, text, not_kept=["Other.value → E_2"])
+
+
+def test_a_copy_reads_the_output_that_was_linked_by_hand():
+    g, x = model(X="S * 2")
+    unlink(g, x, "S")
+    link_named(g, "S", "overflow", "X", "S")
+    assert inputs(g, pasted(g, copy_of(g, "X"))["X_2"]) == {"S": ("S", "overflow")}
+    assert inputs(g, pasted(g, copy_of(g, "X", "S"))["X_3"]) == {"S_2": ("S_2", "overflow")}
+
+
+@pytest.mark.parametrize("formula", ["rain * 2", "RAIN.value + rain"])
+def test_a_formula_keeps_its_spelling_where_the_copy_keeps_its_name(formula):
+    g, x = model(X=formula)
+    other = ModelGraph()
+    new = pasted(other, copy_of(g, "Rain", "X"))
+    assert list(new) == ["Rain", "X"] and new["X"].formula == formula
+    assert set(inputs(other, new["X"])) == set(x.input_ports)
+    assert value(other, "X") == value(g, "X") == 2
+
+
+@pytest.mark.parametrize("change", [
+    lambda link: link.pop("from_name"), lambda link: link.update(from_name=3),
+    lambda link: link.update(to_port_name="nothing"), lambda link: link.update(to_element_id="gone"),
+    lambda link: link.pop("from_port_name"), lambda link: link.update(from_element_id=None),
+])
+def test_a_copy_with_a_damaged_link_by_hand_is_refused(change):
+    g = two_spellings()
+    data = json.loads(copy_of(g, "E"))
+    change(data["links_by_hand"][0])
+    assert refused(g, editing.paste, json.dumps(data)) == "The copy is damaged and cannot be pasted"
+    data["links_by_hand"] = 3
+    assert refused(g, editing.paste, json.dumps(data)) == "The copy is damaged and cannot be pasted"
+
+
+def test_an_open_input_is_linked_in_the_copy():
+    """A copy works at once. Only a link that would make a loop stays out."""
+    g, x = model(X="Rain * 2")
+    unlink(g, x, "Rain")
+    assert inputs(g, pasted(g, copy_of(g, "X"))["X_2"]) == {"Rain": ("Rain", "value")}
+    g, x = model(X="Y + 1", Y="X + 1")      # Y was not there when X was linked, and now it would be a loop
+    new = pasted(g, copy_of(g, "X", "Y"))
+    assert named_links(g) == {("X", "value", "Y", "X"), ("X_2", "value", "Y_2", "X_2")}
+    assert new["X_2"].formula == "Y_2 + 1"
+
+
+def test_a_store_that_feeds_itself():
+    g, x = model(X="S * 0.1")
+    link_named(g, "X", "value", "S", "outflow")
+    pasted(g, copy_of(g, "S", "X"))
+    assert {("S_2", "storage", "X_2", "S_2"), ("X_2", "value", "S_2", "outflow")} <= named_links(g)
+
+
+@pytest.mark.parametrize("kind", ELEMENT_TYPES)
+def test_every_kind_of_element_can_be_copied(kind):
+    g = with_elements(ELEMENT_TYPES[kind]("A"))
+    (new,) = pasted(g, copy_of(g, "A")).values()
+    old = by_name(g, "A")
+    assert type(new) is type(old) and new.to_dict()["parameters"] == old.to_dict()["parameters"]
+    assert list(new.all_ports) == list(old.all_ports)

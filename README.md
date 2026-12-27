@@ -4,7 +4,7 @@
 
 Build a water balance model by putting elements on a canvas and linking them, run it step by step through time, and look at the results as charts, tables and statistics.
 
-![The HydroSim window with the example "Water supply system" after 100 runs](docs/screenshot.png)
+![The HydroSim window with the model "Hawkesbury_Water_Balance_2020" after a run](docs/screenshot.png)
 
 **[Guide to the elements](docs/elements.md)** — what each element does, with small examples to follow by hand
 
@@ -12,12 +12,14 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 
 ## Features
 
-- **Canvas** — put elements on it with a click or by dragging, and draw links between them; arrows show where each value goes
+- **Canvas** — add elements with a click, by dragging or with a double click on the canvas; drag from one card to another to link them; arrows show where each value goes
+- **Copy and paste** — of elements with the links between them, also into another model
+- **Tidy up** — puts all elements into columns in the direction of the links
 - **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
-- **List of problems** — the model is checked after every change; a click on a problem of an element shows that element
+- **List of problems** — the model is checked after every change; a mark on a card shows where something is wrong, and a click on a problem of an element shows that element
 - **Results window** — chart with zoom and pan, data table, statistics and CSV export
 - **Undo and redo** — for every change of the model and of its settings
 - **Save/load** — `.hydrosim` JSON files with full model state
@@ -61,8 +63,8 @@ Open it with **Home > Open**, then press F5 to run it.
 ## Quick Start
 
 1. Choose **Home > New**, or an example in **Home > Examples**
-2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. The settings of a new element open at once, and later with a double click on its card
-3. Draw a link from a dot on the right side of a card (output) to a dot on the left side of another (input)
+2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. A double click on its card opens its settings
+3. Drag from the dot on the right of a card (outputs) and let go anywhere on another card. If more than one link is possible, a menu asks which one you mean. **Build > Tidy up** puts the elements into columns
 4. Look at the number of problems in the bottom line. A click on it opens the list
 5. Press F5, or the green *Run* button at the top right
 6. Double-click a [Time History](docs/elements.md#time-history) to see its chart. Only outputs that are linked to one are kept
@@ -82,6 +84,8 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+Z` | **Home > Undo** |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | **Home > Redo** |
 | `Del` or `Backspace` | **Home > Delete** |
+| `Ctrl+C` | **Home > Copy** |
+| `Ctrl+V` | **Home > Paste** |
 | `Ctrl+Q` | **Home > Exit** |
 | `Ctrl+T` | **Run > Settings** |
 | `F5` | **Run > Run** |
@@ -95,7 +99,7 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 
 After you opened the list of problems or clicked in it, Escape closes the list and a run goes on. Del then deletes the element of a row, but only once you have clicked the row or pressed Enter on it.
 
-On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view.
+On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view. A drag over the empty canvas draws a box that selects cards, and with Ctrl it adds to what is selected. Cards that you drag keep to a grid. Hold Alt to move them freely.
 
 ---
 
@@ -122,6 +126,11 @@ For those who know the earlier window with menus:
 | Help > About HydroSim | **Home > About** |
 | The list of elements on the left | The **Build** tab. The search field is gone |
 | The number of elements in the bottom line | Gone |
+| The settings that opened with a new element | Double-click its card |
+| The names of the inputs and outputs on a card, each with a dot | One dot on each side for all of them. Rest the mouse on the card to read the names. If a new link can be meant in several ways, a menu lists them |
+| A link drawn from dot to dot | Drag from the right dot of a card and let go anywhere on the other card |
+| The formula on the card of an Expression | Rest the mouse on the card. The card has the units, or the formula if there are none |
+| The short code under the name on a card | Gone |
 | The button Results | **Results > Charts** |
 | The menus of the results window | They are still there. **Results > Export chart** and **Results > Export all** do the same as two of their entries |
 | Warnings in the log | The list of problems: click the number of problems in the bottom line, or **Run > Check** |

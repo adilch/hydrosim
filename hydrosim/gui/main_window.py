@@ -7,12 +7,13 @@ from __future__ import annotations
 import re
 import traceback
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QRect, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
 )
@@ -20,23 +21,25 @@ from PyQt6.QtWidgets import (
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import catalogue, examples
+from hydrosim.gui.add_box import AddBox
 from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
-from hydrosim.gui.canvas.element_item import card_size
+from hydrosim.gui.canvas.element_item import card_size, on_grid
 from hydrosim.gui.commands import Command
 from hydrosim.gui.element_button import ElementButton
+from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
-from hydrosim.model import editing, snapshot
+from hydrosim.model import editing, layout, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES
-from hydrosim.model.fields import runs_text, step_text, steps_text
+from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
-from hydrosim.model.problems import Level, Problem, problems_of
+from hydrosim.model.problems import Level, Problem, element_named_in, problems_of
 from hydrosim.model.validator import ModelValidator
 
-from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, PANEL_BG, TEXT_PRIMARY
+from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, GRID_SPACING, PANEL_BG, TEXT_PRIMARY
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -60,6 +63,17 @@ def _percent(fraction: float) -> int:
 
 # ── Simulation log dock ───────────────────────────────────────────────────────
 
+class _LogText(QTextEdit):
+    """The text of the log. Ctrl+C copies what is marked in it, and not the selected elements."""
+
+    def event(self, event: QEvent) -> bool:
+        # A text that can only be read leaves this key to the window, unlike a field to type in
+        if event.type() == QEvent.Type.ShortcutOverride and event.matches(QKeySequence.StandardKey.Copy):
+            event.accept()
+            return True
+        return super().event(event)
+
+
 class _SimLogDock(QDockWidget):
     """Dockable simulation log panel (bottom, hidden by default)."""
 
@@ -77,7 +91,7 @@ class _SimLogDock(QDockWidget):
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
             | QDockWidget.DockWidgetFeature.DockWidgetClosable
         )
-        self._text = QTextEdit()
+        self._text = _LogText()
         self._text.setReadOnly(True)
         self._text.setStyleSheet(
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
@@ -106,7 +120,7 @@ class MainWindow(QMainWindow):
 
     Layout (top to bottom):
       Ribbon      (88px: the tabs, and the buttons of the current one, which can be hidden)
-      Canvas      (flex), and over it the ProblemList, while the user wants to see it
+      Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox
       BottomLine  (28px)
       _SimLogDock (only when the user opens it, or switches debug mode on)
 
@@ -133,11 +147,16 @@ class MainWindow(QMainWindow):
         self._telling_fault = False
         self._closing       = False              # while the user is asked about unsaved changes before that
         self._told_of_prefs = False              # that they cannot be saved
+        self._to_be_fitted  = False              # the model, as soon as the window is shown
+        self._add_place     = QPointF()          # on the canvas, for what is chosen in the add box
+        self._copied        = ""                 # what was copied last, for any model that is open then
+        self._pastes        = 0                  # how often that was pasted into this model
 
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
         self._waiting:  tuple[ResultsStore, str] | None = None   # results that cannot be shown yet, and their numbers
-        self._failure:  tuple[str, str] | None = None            # why the last run failed, if it did, and its numbers
+        self._run_lines: list[Problem] = []      # what the run said that gave the newest results
+        self._failure:  tuple[Problem, str] | None = None        # why the last run failed, if it did, and its numbers
         self._said:     tuple[RunState, str] | None = None       # what was done last, until the next edit
 
         # Debug mode — off by default
@@ -182,16 +201,19 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_dock)
         self._log_dock.hide()
 
+        self._pointer_message = PointerMessage(self)
+        self._add_box = AddBox(self)
+
     def _build_ribbon(self) -> Ribbon:
         """The tabs with the commands, in the order in which a model is made, run and looked at."""
         tabs = {
             "Home": (
                 Group("File", (self._act_new, self._act_open, self._act_recent, self._act_examples,
                                self._act_save, self._act_save_as)),
-                Group("Edit", (self._act_undo, self._act_redo, self._act_delete)),
+                Group("Edit", (self._act_undo, self._act_redo, self._act_delete, self._act_copy, self._act_paste)),
                 Group("HydroSim", (self._act_about, self._act_exit)),
             ),
-            "Build": self._groups_of_elements(),
+            "Build": (*self._groups_of_elements(), Group("Arrange", (self._act_tidy,))),
             "Run": (
                 Group("Settings", (self._act_sim_settings,)),
                 Group("Run", (self._act_check, self._act_run, self._act_stop, self._act_clear)),
@@ -233,9 +255,10 @@ class MainWindow(QMainWindow):
 
         self._scene.moves_finished.connect(self._on_moves_finished)
         self._scene.element_double_clicked.connect(self._on_element_double_clicked)
-        self._scene.connection_requested.connect(self._on_connection_requested)
+        self._scene.link_dropped.connect(self._on_link_dropped)
         self._scene.delete_requested.connect(self._on_delete_requested)
         self._canvas.element_dropped.connect(self._on_element_dropped)
+        self._canvas.empty_double_clicked.connect(self._on_empty_double_clicked)
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
         return self._canvas
 
@@ -255,6 +278,13 @@ class MainWindow(QMainWindow):
             "Redo", "redo", "Make the change again that you took back last", "Ctrl+Y", "Ctrl+Shift+Z")
         # The canvas handles the key: as a shortcut it would not reach the text fields
         self._act_delete = self._command("Delete", "delete", "Remove the selected elements and links", key="Del")
+        self._act_copy = self._command(
+            "Copy", "copy", "Keep a copy of the selected elements and the links between them", "Ctrl+C")
+        self._act_paste = self._command(
+            "Paste", "paste", "Add the elements that you copied last, also to another model", "Ctrl+V")
+
+        self._act_tidy = self._command(
+            "Tidy up", "tidy", "Put all elements into columns by the direction of their links")
 
         self._act_about = self._command("About", "about", "See which version of HydroSim this is")
         self._act_exit = self._command("Exit", "exit", "Close HydroSim", "Ctrl+Q")
@@ -341,6 +371,9 @@ class MainWindow(QMainWindow):
             (self._act_undo, "" if self._history.can_undo else "There is nothing to undo"),
             (self._act_redo, "" if self._history.can_redo else "There is nothing to redo"),
             (self._act_delete, "" if self._scene.selectedItems() else "Select an element or a link first"),
+            (self._act_copy, "" if self._selected_elements() else "Select an element first"),
+            (self._act_paste, "" if self._copied else "Copy an element first"),
+            (self._act_tidy, "" if self._graph.element_count >= 2 else "Add at least two elements first"),
             (self._act_run, running or ("" if self._graph.element_count else "Add elements first")),
             (self._act_stop, "" if running else "No run is going on"),
             (self._act_clear, running or ("" if failed else no_results)),
@@ -363,6 +396,9 @@ class MainWindow(QMainWindow):
         self._act_undo.triggered.connect(self._on_undo)
         self._act_redo.triggered.connect(self._on_redo)
         self._act_delete.triggered.connect(self._scene.delete_selected)
+        self._act_copy.triggered.connect(self._on_copy)
+        self._act_paste.triggered.connect(self._on_paste)
+        self._act_tidy.triggered.connect(self._on_tidy)
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
         self._act_check.triggered.connect(self._on_check)
@@ -379,11 +415,12 @@ class MainWindow(QMainWindow):
         self._act_zoom_in.triggered.connect(self._canvas.zoom_in)
         self._act_zoom_out.triggered.connect(self._canvas.zoom_out)
         self._act_zoom_reset.triggered.connect(self._canvas.zoom_reset)
-        self._act_zoom_fit.triggered.connect(self._canvas.zoom_to_fit)
+        self._act_zoom_fit.triggered.connect(lambda: self._canvas.zoom_to_fit())
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
-        for part in (self._ribbon, self._problem_list, self._bottom_line):
+        for part in (self._ribbon, self._problem_list, self._bottom_line, self._add_box):
             part.keyboard_left.connect(self._canvas.setFocus)
+        self._add_box.chosen.connect(lambda type_name: self._add_at(type_name, self._add_place))
 
         self._act_about.triggered.connect(self._on_about)
 
@@ -502,8 +539,9 @@ class MainWindow(QMainWindow):
         name:          str = "Untitled",
     ) -> None:
         """
-        Show another model, with a new history and without results. The one shown
-        before is given up, and its autosave with it.
+        Show another model, all of it, with a new history and without results. The one
+        shown before is given up, and its autosave with it. A model with all elements in
+        one place is tidied first, which is no change of it that the user has to save.
 
         saved:         False if it was never saved in this form, so it stays marked as
                        unsaved until it is
@@ -513,6 +551,8 @@ class MainWindow(QMainWindow):
         name:          what it is called as long as it has no file
         """
         self._end_run()
+        self._pointer_message.vanish()
+        self._add_box.close_box()
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
@@ -521,6 +561,9 @@ class MainWindow(QMainWindow):
         self._autosave_file = autosave_file
         self._graph         = graph
         self._sim_settings  = settings
+        self._pastes        = 0
+        if layout.all_in_one_place(graph):
+            self._put_into_columns()
         self._history       = History(snapshot.take(graph, settings))
         self._saved_state: str | None = self._history.current if saved else None
         self._problems      = []        # those of the other model
@@ -528,6 +571,9 @@ class MainWindow(QMainWindow):
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
         self._scene.sync(graph)
+        self._to_be_fitted = not self.isVisible()       # until then the canvas does not have its size
+        if not self._to_be_fitted:
+            self._canvas.show_model()
         self.set_simulation_running(False)
         self._on_clear_results()
         self._check()
@@ -543,6 +589,7 @@ class MainWindow(QMainWindow):
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
         self._said = None
+        self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
@@ -630,21 +677,36 @@ class MainWindow(QMainWindow):
         Those of the last check, and what a run said. That counts if the model is the one that ran.
         If there is no such run, the last one stays in the list without being counted.
         """
+        def still_there(lines: list[Problem]) -> list[Problem]:
+            """The same lines, without the elements that are no longer in the model."""
+            return [line if line.element_id in self._graph.elements else replace(line, element_id=None)
+                    for line in lines]
+
         told = []       # what each run said, and its numbers. A failure is newer than the results
         if self._failure is not None:
             reason, numbers = self._failure
-            told.append(([Problem(Level.ERROR, f"The run failed: {reason}")], numbers))
+            told.append((still_there([reason]), numbers))
         if self._newest is not None:
-            results, numbers = self._newest
-            told.append(([Problem(Level.WARNING, line) for line in results.warnings]
-                         + [Problem(Level.NOTE, line) for line in results.notes], numbers))
+            _, numbers = self._newest
+            told.append((still_there(self._run_lines), numbers))
         newest  = told[0][0] if told else []
         counted = next((lines for lines, numbers in told if numbers == self._numbers), None)
         shown   = newest if counted is None else counted
         if self._said is not None and self._said[0] is RunState.FAILED and shown is not newest:
             shown = newest + shown      # the bottom line says that the run failed, so the list says why
-        self._bottom_line.set_problems(self._problems + (counted or []))
+        present = self._problems + (counted or [])
+        self._bottom_line.set_problems(present)
+        self._mark_cards(present)
         self._problem_list.show_problems(self._problems, shown)
+
+    def _mark_cards(self, problems: list[Problem]) -> None:
+        """Mark the elements that these are about. A note gives no mark."""
+        marks: dict[str, tuple[Level, list[str]]] = {}
+        for problem in problems:
+            if problem.level > Level.NOTE and problem.element_id is not None:
+                worst, texts = marks.get(problem.element_id, (problem.level, []))
+                marks[problem.element_id] = max(worst, problem.level), [*texts, problem.text]
+        self._scene.mark_problems(marks)
 
     def _on_check(self) -> None:
         """Open the list, also if there is nothing wrong."""
@@ -853,7 +915,7 @@ class MainWindow(QMainWindow):
         self._listen(self._sim_thread.finished,
                      lambda results: self._on_sim_finished(results, graph, numbers))
         self._listen(self._sim_thread.stopped, self._on_sim_stopped)
-        self._listen(self._sim_thread.error, lambda msg: self._on_sim_error(msg, numbers))
+        self._listen(self._sim_thread.error, lambda msg: self._on_sim_error(msg, graph, numbers))
 
         self.set_simulation_running(True)
         self._show_problems()       # without the reason why the run before failed
@@ -902,6 +964,9 @@ class MainWindow(QMainWindow):
     def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
         """graph is the model that ran, and numbers its snapshot.numbers."""
         self._end_run()
+        self._run_lines = [
+            *(self._line_of_a_run(Level.WARNING, line, graph) for line in results.warnings),
+            *(self._line_of_a_run(Level.NOTE, line, graph) for line in results.notes)]
         self.set_simulation_running(False)
         self._result_mgr.when_free(lambda: self._show_new_results(results, graph, numbers))
         if self._result_mgr.waits:
@@ -914,6 +979,14 @@ class MainWindow(QMainWindow):
                 "[DEBUG] Run complete. Check log above for element snapshots "
                 "and water balance."
             )
+
+    @staticmethod
+    def _line_of_a_run(level: Level, line: str, graph: ModelGraph) -> Problem:
+        """
+        A line that a run wrote, with the element that it names in the model that ran. From then on
+        the id tells which one it is: the element can get another name, and another one can get this.
+        """
+        return Problem(level, line, element_id=element_named_in(graph, line))
 
     def _show_new_results(self, results, graph: ModelGraph, numbers: str) -> None:
         """
@@ -932,11 +1005,14 @@ class MainWindow(QMainWindow):
         self.set_simulation_running(False)
         self._say("Stopped")
 
-    def _on_sim_error(self, msg: str, numbers: str) -> None:
-        """numbers is the snapshot.numbers of the model that ran. The list opens, and leaves the keyboard where it is."""
+    def _on_sim_error(self, msg: str, graph: ModelGraph, numbers: str) -> None:
+        """
+        graph is the model that ran, and numbers its snapshot.numbers. The list opens, and leaves
+        the keyboard where it is.
+        """
         self._end_run()
         self.log(f"ERROR — Simulation Error: {msg}")
-        self._failure = msg, numbers
+        self._failure = self._line_of_a_run(Level.ERROR, f"The run failed: {msg}", graph), numbers
         self.set_simulation_running(False)
         self._say("The run failed", RunState.FAILED)
         self._show_problems()
@@ -955,6 +1031,7 @@ class MainWindow(QMainWindow):
         self._results_store = None
         self._run_numbers   = None
         self._waiting       = None
+        self._run_lines     = []
         self._failure       = None
         self._said          = None
         self._result_mgr.close_all()
@@ -1034,6 +1111,7 @@ class MainWindow(QMainWindow):
         if self._history.record(snapshot.take(self._graph, self._sim_settings)):
             self._said = None
             self._check_timer.start()
+        self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
         self._result_mgr.rebind(self._graph)
@@ -1041,7 +1119,17 @@ class MainWindow(QMainWindow):
 
     def _on_element_dropped(self, type_name: str, scene_pos) -> None:
         """User dropped an element on the canvas: add it there."""
-        element = self._create_element_of_type(type_name, (scene_pos.x(), scene_pos.y()))
+        self._add_at(type_name, scene_pos)
+
+    def _on_empty_double_clicked(self, scene_pos: QPointF) -> None:
+        """User double-clicked where nothing is: ask there which element to add."""
+        self._add_place = scene_pos
+        self._add_box.open_at(self._canvas.viewport().mapTo(self, self._canvas.mapFromScene(scene_pos)))
+
+    def _add_at(self, type_name: str, scene_pos: QPointF) -> None:
+        """Add an element with its upper left corner at the place of the grid that is nearest."""
+        place   = on_grid(scene_pos)
+        element = self._create_element_of_type(type_name, (place.x(), place.y()))
         if element is not None:
             self._add_element(element)
 
@@ -1049,22 +1137,28 @@ class MainWindow(QMainWindow):
         """User clicked the button of an element: add it around the middle of the view, where there is room."""
         self._scene.end_drag()      # a card that the mouse holds goes back, and needs its place there
         element = self._create_element_of_type(type_name, (0.0, 0.0))
+        if element is None:
+            return
         middle  = self._canvas.mapToScene(self._canvas.viewport().rect().center())
         place   = self._scene.free_place(middle, card_size(element))
         element.position = (place.x(), place.y())
         self._add_element(element, show=True)
 
     def _add_element(self, element: "ElementBase", show: bool = False) -> None:  # type: ignore
-        """Add a new element, select it alone and open its dialog. `show` moves the view if it cannot be seen."""
+        """Add a new element and select it alone. `show` moves the view if it cannot be seen."""
         editing.add(self._graph, element)
         self._after_edit()
-        card = self._scene.element_items[element.id]
+        self._select_new([element.id], show)
+
+    def _select_new(self, element_ids: list[str], show: bool) -> None:
+        """Select these elements alone, after they were added. `show` as in _add_element()."""
+        cards = [self._scene.element_items[element_id] for element_id in element_ids]
         self._scene.clearSelection()
-        card.setSelected(True)
+        for card in cards:
+            card.setSelected(True)
         if show:
-            self._canvas.bring_into_view(card, self._behind_the_list())
-        self._canvas.setFocus()     # so that Delete removes the element when the dialog is closed
-        self._open_property_dialog(element)
+            self._canvas.bring_into_view(cards, self._behind_the_list())
+        self._canvas.setFocus()     # so that Delete removes them
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
@@ -1074,10 +1168,10 @@ class MainWindow(QMainWindow):
         base = "Result" if type_name == "TimeHistoryResult" else type_name
         return klass(name=editing.free_name(self._graph, base), position=position)
 
-    def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
-        """Open the appropriate property dialog for an element."""
+    def _open_property_dialog(self, element: "ElementBase", **begin_with) -> None:  # type: ignore
+        """Open the appropriate property dialog for an element. It gets `begin_with`, such as a name to insert."""
         klass = catalogue.entry(type(element).__name__).dialog
-        dlg = klass(element, self._graph, parent=self)
+        dlg = klass(element, self._graph, parent=self, **begin_with)
         old_name = element.name
         if dlg.exec():
             # Changes already applied inside dialog._on_ok → apply_changes()
@@ -1123,10 +1217,33 @@ class MainWindow(QMainWindow):
         editing.move(self._graph, moves)
         self._after_edit()
 
-    def _on_connection_requested(
-        self, from_id: str, from_port: str, to_id: str, to_port: str
-    ) -> None:
-        """User completed a drag-connect."""
+    def _on_link_dropped(self, from_id: str, to_id: str, place: QPoint) -> None:
+        """User dragged from the dot of one element onto another, and let go at this place of the screen."""
+        if not {from_id, to_id} <= self._graph.elements.keys():
+            return
+        choices = editing.link_choices(self._graph, from_id, to_id)
+        if not choices:
+            self._pointer_message.show_at(place, sentences(editing.no_link_reason(self._graph, from_id, to_id)))
+            return
+        choice = choices[0] if len(choices) == 1 else self._ask_which_link(choices, place)
+        if choice is None:
+            return
+        if choice.to_port:
+            self._link(from_id, choice.from_port, to_id, choice.to_port)
+        else:       # the link comes with a formula that names the element
+            self._open_property_dialog(self._graph.get_element(to_id), insert=choice.names)
+
+    def _ask_which_link(self, choices: list[editing.LinkChoice], place: QPoint) -> editing.LinkChoice | None:
+        """A menu with the links that a drop can mean. None if the user closes it without choosing one."""
+        menu = QMenu(self)
+        for choice in choices:
+            menu.addAction(choice.label.replace("&", "&&")).setData(choice)     # Qt leaves a single one out
+        chosen = menu.exec(place)
+        menu.deleteLater()
+        return chosen and chosen.data()
+
+    def _link(self, from_id: str, from_port: str, to_id: str, to_port: str) -> None:
+        """Link an output to an input, or tell why that is not possible."""
         try:
             editing.link(self._graph, from_id, from_port, to_id, to_port)
         except editing.EditError as exc:
@@ -1138,6 +1255,48 @@ class MainWindow(QMainWindow):
         """User pressed Delete or Backspace."""
         editing.delete(self._graph, element_ids, connection_ids)
         self._after_edit()
+
+    def _selected_elements(self) -> list[str]:
+        """The ids of the elements whose cards are selected."""
+        return [element_id for element_id, card in self._scene.element_items.items() if card.isSelected()]
+
+    def _on_copy(self) -> None:
+        """Keep the selected elements in this window. The clipboard of the computer stays as it is."""
+        self._copied = editing.copy(self._graph, self._selected_elements())
+        self._pastes = 0
+        self._show_commands()
+
+    def _on_paste(self) -> None:
+        """Add what was copied last. Each time it lies one step of the grid further from the originals."""
+        away = float(GRID_SPACING * (self._pastes + 1))
+        try:
+            element_ids, not_kept = editing.paste(self._graph, self._copied, (away, away))
+        except editing.EditError as exc:
+            self._warn("Cannot Paste", str(exc))
+            return
+        self._pastes += 1
+        self._after_edit()
+        self._select_new(element_ids, show=True)
+        if not_kept:
+            self._warn("Links not kept", "\n".join((
+                "These links of the originals could not be kept in the copies:",
+                *not_kept,
+                "The formulas there read what they name instead, so their results can differ. "
+                "Undo takes the copies away.",
+            )))
+
+    def _on_tidy(self) -> None:
+        """Put all elements into columns, whatever is selected, and show the whole model."""
+        self._scene.end_drag()      # a card that the mouse holds goes back, and needs its place there
+        self._put_into_columns()
+        self._after_edit()
+        self._canvas.zoom_to_fit(1.0)
+
+    def _put_into_columns(self) -> None:
+        """Give the elements of the model the places of layout.tidy(), without showing them."""
+        cards = {element_id: card_size(element) for element_id, element in self._graph.elements.items()}
+        sizes = {element_id: (size.width(), size.height()) for element_id, size in cards.items()}
+        editing.move(self._graph, layout.tidy(self._graph, sizes))
 
     def _get_model_name(self) -> str:
         """The name of its file, or the one that it was given in _start_model()."""
@@ -1306,7 +1465,14 @@ class MainWindow(QMainWindow):
         # does not hear of the mouse until it is closed
         if event.type() == QEvent.Type.WindowBlocked:
             self._scene.end_drag()
+            self._canvas.let_go()       # of a selection box, or of the view itself
         return super().event(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._to_be_fitted:
+            self._to_be_fitted = False
+            self._canvas.show_model()
 
     def closeEvent(self, event) -> None:
         self._closing = True

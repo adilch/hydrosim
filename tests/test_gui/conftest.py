@@ -10,7 +10,9 @@ import sys
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from itertools import product
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,13 +24,15 @@ os.environ["MPLCONFIGDIR"] = str(Path(tempfile.gettempdir(), "hydrosim-tests-mat
 import matplotlib
 import pytest
 from PyQt6 import QtGui, sip
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit, QMessageBox, QToolButton, QWidget
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QLineEdit, QMenu, QMessageBox, QToolButton, QWidget,
+)
 
 from hydrosim.__main__ import apply_look
-from hydrosim.gui.canvas.element_item import ElementItem
+from hydrosim.gui.canvas.element_item import ElementItem, card_size
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.commands import Command
 from hydrosim.gui.element_button import ElementButton
@@ -221,7 +225,7 @@ def repeat(window: MainWindow, key: Qt.Key, times: int = 3) -> None:
              ctypes.addressof(no_text), True, 1)
 
 
-def place(window: MainWindow, shown, x=100.0, y=20.0) -> QPoint:
+def place(window: MainWindow, shown, x=80.0, y=20.0) -> QPoint:
     """Where a point of a card or a dot is in the view, for the mouse."""
     return window._canvas.mapFromScene(shown.mapToScene(QPointF(x, y)))
 
@@ -255,47 +259,131 @@ def drag(window: MainWindow, qtbot, card: ElementItem, *steps: int) -> None:
     qtbot.mouseRelease(viewport, LEFT, pos=start + QPoint(steps[-1], steps[-1]))
 
 
+def drop_on(window: MainWindow, qtbot, source: str, target: str) -> None:
+    """Drag with the mouse from the right dot of one element, and let go on the middle of the card of another."""
+    card  = item(window, target)
+    size  = card_size(card.element)
+    viewport = window._canvas.viewport()
+    end = place(window, card, size.width() / 2, size.height() / 2)
+    qtbot.mousePress(viewport, LEFT, pos=place(window, item(window, source).dot(PortType.OUTPUT), 0, 0))
+    qtbot.mouseMove(viewport, end)
+    qtbot.mouseRelease(viewport, LEFT, pos=end)
+
+
 def draw_link(window: MainWindow, qtbot, source: str, output: str,
               target: str, input_name: str) -> None:
-    """Zoom to fit, then drag a link with the mouse from one dot to another."""
+    """
+    Zoom to fit, then link two elements by a drop. If a menu asks which link is meant, it is this one.
+    Fails if the drop did not make this link. An input that comes from a formula has the name used there.
+    """
     window._canvas.zoom_to_fit()
-    viewport = window._canvas.viewport()
-    start = item(window, source).get_port_item(output, PortType.OUTPUT)
-    end = item(window, target).get_port_item(input_name, PortType.INPUT)
-    qtbot.mousePress(viewport, LEFT, pos=place(window, start, 0, 0))
-    qtbot.mouseMove(viewport, place(window, end, 0, 0))
-    qtbot.mouseRelease(viewport, LEFT, pos=place(window, end, 0, 0))
+    before = set(window._graph.connections)
+    with _in_the_link_menu(f"{output} → {input_name}"):
+        drop_on(window, qtbot, source, target)
+    names = {element_id: one.name for element_id, one in window._graph.elements.items()}
+    made  = [f"{names[link.from_element_id]}.{link.from_port_name} → {names[link.to_element_id]}.{link.to_port_name}"
+             for link_id, link in window._graph.connections.items() if link_id not in before]
+    wanted = f"{source}.{output} → {target}.{input_name}"
+    assert wanted in made, f"The drop did not make {wanted}. It made: {made}"
+
+
+@contextmanager
+def choose_link(label: str | None) -> Iterator[list[str]]:
+    """
+    A drop within this block opens a menu, and this entry of it is clicked. With None it is closed
+    by Escape. Gives the entries that the menu had. Fails if no menu opens.
+    """
+    with _in_the_link_menu(label) as labels:
+        yield labels
+    if not labels:
+        pytest.fail("No menu was opened")
+
+
+@contextmanager
+def _in_the_link_menu(label: str | None) -> Iterator[list[str]]:
+    """The same, but there need not be a menu."""
+    labels: list[str] = []
+    errors: list[BaseException] = []
+    window = QApplication.activeWindow()
+
+    def look_for_menu() -> None:
+        menu = QApplication.activePopupWidget()
+        if not isinstance(menu, QMenu):
+            return
+        timer.stop()
+        try:
+            entries = {entry.text(): entry for entry in menu.actions()}
+            labels.extend(entries)
+            if label is None:
+                QTest.keyClick(menu, Qt.Key.Key_Escape)
+            else:
+                assert label in entries, labels
+                QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(entries[label]).center())
+        except BaseException as error:   # pytest's own failures are no Exception
+            errors.append(error)
+        finally:
+            menu.close()
+
+    timer = QTimer()
+    timer.timeout.connect(look_for_menu)
+    timer.start(0)
+    try:
+        yield labels
+    finally:
+        timer.stop()
+        # As in in_dialog()
+        if labels and window is not None:
+            window.activateWindow()
+            QApplication.processEvents()
+    if errors:
+        raise errors[0]
 
 
 def assert_in_step(window: MainWindow) -> None:
     """
     To call after every edit. The canvas shows exactly the model, each link drawn
-    between the dots it joins, and the model is the same after save and reopen.
+    from the right dot of its source to the left dot of its target, and the model is
+    the same after save and reopen. A dot is filled if a link uses it. Several links from
+    one element to the same other one end 6 px apart, in the order of the outputs.
     """
     graph, scene = window._graph, window._scene
 
     def ports(element):
         return [*element.input_ports.values(), *element.output_ports.values()]
 
+    dots = []
     assert scene.element_items.keys() == graph.elements.keys()
     for element_id, element in graph.elements.items():
         card = scene.element_items[element_id]
         assert card.element is element
         assert (card.x(), card.y()) == tuple(element.position)
-        assert [dot.port for dot in card._port_items.values()] == ports(element)
-    n_dots = sum(isinstance(shown, PortItem) for shown in scene.items())
-    assert n_dots == sum(len(ports(element)) for element in graph.elements.values())
+        size = card_size(element)
+        assert card._card_rect() == QRectF(QPointF(), size)
+        for side, needed, used, x in (
+                (PortType.INPUT, element.input_ports or element.formulas(),
+                 graph.get_connections_to(element_id), 0),
+                (PortType.OUTPUT, element.output_ports, graph.get_connections_from(element_id), size.width())):
+            dot = card.dot(side)
+            assert (dot is not None) == bool(needed)
+            if dot is not None:
+                assert dot.side is side and dot.pos() == QPointF(x, size.height() / 2)
+                assert dot._connected == bool(used)
+            dots.append(dot)
+    assert {shown for shown in scene.items() if isinstance(shown, PortItem)} == set(dots) - {None}
 
     assert scene.connection_items.keys() == graph.connections.keys()
     for link_id, link in graph.connections.items():
         shown = scene.connection_items[link_id]
-        start = scene.element_items[link.from_element_id].get_port_item(
-            link.from_port_name, PortType.OUTPUT)
-        end = scene.element_items[link.to_element_id].get_port_item(
-            link.to_port_name, PortType.INPUT)
+        start = scene.element_items[link.from_element_id].dot(PortType.OUTPUT)
+        end = scene.element_items[link.to_element_id].dot(PortType.INPUT)
         assert shown.from_port_item is start and shown.to_port_item is end
-        assert shown._start == start.scene_connection_point()
-        assert shown._end == end.scene_connection_point()
+        source, target = graph.get_element(link.from_element_id), graph.get_element(link.to_element_id)
+        linked = {(other.from_port_name, other.to_port_name) for other in graph.get_connections_from(source.id)
+                  if other.to_element_id == target.id}
+        beside = [ends for ends in product(source.output_ports, target.input_ports) if ends in linked]
+        below = QPointF(0, 6 * beside.index((link.from_port_name, link.to_port_name)) - 3 * (len(beside) - 1))
+        assert shown._start == start.scene_connection_point() + below
+        assert shown._end == end.scene_connection_point() + below
 
     path = Path.home() / "in_step.hydrosim"
     ModelSerialiser.save(graph, window._sim_settings, path)
@@ -331,21 +419,21 @@ def _any_element_button(window: MainWindow, type_name: str) -> ElementButton:
                 if button.entry.type_name == type_name)
 
 
-def add_by_click(window: MainWindow, type_name: str,
-                 act: Callable[[QDialog], None] = lambda dialog: dialog.reject()) -> ElementBase:
+def add_by_click(window: MainWindow, type_name: str) -> ElementBase:
     """
     Click an element in the Build tab, as a user does: its button or, if that has no room, the
-    button of its group and then the element in the menu. Runs act on the dialog that opens.
-    Returns the new element.
+    button of its group and then the element in the menu. Returns the new element. Fails if a
+    dialog opens.
     """
     known, button = set(window._graph.elements), _any_element_button(window, type_name)
-    if button.isVisible():
-        in_dialog(lambda: QTest.mouseClick(button, LEFT), act)
-    else:
-        group = next(shown for shown in window._ribbon._rows["Build"].widgets
-                     if shown.isVisible() and shown.action.menu() is not None
-                     and button.action in shown.action.menu().actions())
-        in_dialog(lambda: click_in_menu(group, button.action), act)
+    with no_dialog():
+        if button.isVisible():
+            QTest.mouseClick(button, LEFT)
+        else:
+            group = next(shown for shown in window._ribbon._rows["Build"].widgets
+                         if shown.isVisible() and shown.action.menu() is not None
+                         and button.action in shown.action.menu().actions())
+            click_in_menu(group, button.action)
     (new,) = set(window._graph.elements) - known
     return window._graph.get_element(new)
 
@@ -466,6 +554,31 @@ def in_dialog(open_it: Callable[[], None], act: Callable[[QDialog], None]) -> No
         raise errors[0]
     if not dialogs:
         pytest.fail("No dialog was opened")
+
+
+@contextmanager
+def no_dialog() -> Iterator[None]:
+    """Fails if a dialog opens within this block. It is cancelled, or the block would never end."""
+    opened: list[str] = []
+
+    def cancel() -> None:
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None:
+            opened.append(dialog.windowTitle())
+            dialog.reject()
+
+    window, timer = QApplication.activeWindow(), QTimer()
+    timer.timeout.connect(cancel)
+    timer.start(0)
+    try:
+        yield
+        QApplication.processEvents()
+    finally:
+        timer.stop()
+        if window is not None:      # as in in_dialog(), also after a menu
+            window.activateWindow()
+            QApplication.processEvents()
+    assert opened == [], "A dialog was opened"
 
 
 # ── In a process of its own ───────────────────────────────────────────────────
