@@ -56,12 +56,13 @@ Inputs the design implies but does not spell out. Each has a test in the task na
 | `Constant` | `value` "Value" number · `units` "Units" text |
 | `TimeSeries` | `units` "Units" text · `interpolation` "Interpolation" choice (the two of today, with today's words) · `data` "Data" table with the columns `time` "Time [days]" number and `value` "Value" number |
 | `WaterStore` | `units` "Units" text · `initial_storage` "Initial storage" number · `lower_bound` "Lower bound" number · `upper_bound` "Upper bound" number, optional |
-| `Reservoir` | `volume_units` "Volume units" choice (`VOLUME_UNITS`) · `flow_units` "Flow units" choice (`FLOW_UNITS`) · `initial_volume` "Initial volume" number · `min_volume` "Minimum volume" number · `max_volume` "Maximum volume" number, optional · `bathymetry` "Bathymetry" table with the columns `elevation` "Elevation", `volume` "Volume" and `area` "Area", an optional number |
+| `Reservoir` | `volume_units` "Volume units" choice (`VOLUME_UNITS`) · `flow_units` "Flow units" choice (`FLOW_UNITS`) · `initial_volume` "Initial volume" number · `min_volume` "Minimum volume" number · `max_volume` "Maximum volume" number, optional, the three of them 0 or more (`low=0`) as the boxes of the present dialog have it · `bathymetry` "Bathymetry" table with the columns `elevation` "Elevation", `volume` "Volume" and `area` "Area", an optional number |
 | `Expression` | `formula` "Formula" formula · `output_units` "Output units" text |
 | `TimeHistoryResult` | `title` "Chart title" text · `y_axis_label` "Y-axis label" text · `y_axis_units` "Y-axis units" text · `show_grid` "Show grid lines" yes_no · `y_min` "Y-axis minimum" and `y_max` "Y-axis maximum", optional numbers with `empty="Automatic"` |
 
   `data_type` of a `TimeSeries` is no field: it has no effect on a run. The element and the file keep it as it is.
 - Produces, in `editing.py`: `set_parameters(graph, element_id, values, rows=None) -> list[str]` and `parameters_problem(graph, element_id, values) -> str` take every kind. For an older kind the problem is the first reason that `validate()` gives for a copy with the new values, without the name in front. A new `formula` of an `Expression` is set as `set_formula()` sets it, and refused as `formula_problem()` and `unknown_names()` refuse it.
+- For every kind, a reason that `validate()` gives for the copy is a reason only if `validate()` does not give the same one, word for word, for the element as it is. Values are set one at a time in the panel, and a new Time Series (which has no rows yet), a new Splitter or an element that a file brought with an error must be able to get its other values. What is wrong stays in the list of problems. A test of a dialog that asserts the opposite is changed, and the report lists it.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_model/test_values.py`:
   - `test_every_kind_lists_its_values`: for each of the 20 classes in `ELEMENT_TYPES`, `parameters()` has exactly the keys of `FIELDS`, and an element made again from its `to_dict()` has the same `parameters()`.
@@ -73,6 +74,9 @@ Inputs the design implies but does not spell out. Each has a test in the task na
   - `test_a_formula_as_a_value_links_like_set_formula`: the same links as `editing.set_formula()` makes for the same text, and the same refusal for a name that no element has.
   - `test_a_run_uses_the_new_table`: a `TimeSeries` is run, gets other `data` through `set_parameters()`, and the next run gives the new values.
   - `test_an_unknown_key_changes_nothing`: TypeError, and `parameters()` as before.
+  - `test_what_is_wrong_already_is_no_reason`: each of the five kinds that have an error when they are new (Time Series, Expression, Splitter, Allocator, Lookup Table) gets another of its values through `set_parameters()`, and a series whose times do not go up, as a file can bring it, gets `{"units": "mm"}`.
+  - `test_a_new_reason_is_one`: that series gets a table that is wrong in another row: the reason names that row, and nothing is set. A store with its bounds the wrong way round gets another initial storage, and then an upper bound that repairs it.
+  - `test_a_volume_of_a_reservoir_below_zero_is_refused`: a reason for `{"min_volume": -1.0}`. A reservoir that has such a volume from a file keeps it, has no new error, and can get its other values.
 - [ ] **Step 2: Run them** — `pytest tests/test_model/test_values.py -q`. Expected: all fail, the first with "has no attribute 'FIELDS'".
 - [ ] **Step 3: Implement** as under Interfaces. The dialogs are not touched in this task.
 - [ ] **Step 4: Run** `pytest tests/test_model -q`. Expected: pass, with every test that was there unchanged.
@@ -135,7 +139,7 @@ What the panel shows:
 - Consumes: Task 1 (`FIELDS` of every kind, `Field.empty`, `editing.set_parameters()`, `editing.parameters_problem()`), Task 2 (`DetailsPanel`).
 - Produces: `FieldForm` serves every kind at any width from 236 px, and has `committed = pyqtSignal(str)`: the key of a value that the user has finished, by Enter or by leaving a box of text or of a number, at once for a choice and a check box. `FieldDialog` goes on working until Task 8.
 
-Below the head of an element stand "Name", "Description" and its fields with the labels of `FIELDS`, one below the other (the guide takes these words in this task, the present dialogs keep theirs until they go); where they need more height than the panel has, it scrolls down. A table is one line, "365 rows" (Task 6 gives it its button). A formula has the line that the newer elements have (Task 7 gives an Expression its box). A field for units offers the common units while typing. The check box for no value has the word of `Field.empty`.
+Below the head of an element stand "Name", "Description" and its fields with the labels of `FIELDS`, one below the other (the guide takes these words in this task, the present dialogs keep theirs until they go); where they need more height than the panel has, it scrolls down. A table is one line, "365 rows" (Task 6 gives it its button). A formula has the line that the newer elements have (Task 7 gives an Expression its box). A text field is one of units if its key is `units` or ends in `_units`: it offers the common units while typing, and an empty one is "-", as the present dialogs have it. A choice whose value is not among its options, as a file can bring it, shows that value as one more option and keeps it until the user picks another. The check box for no value has the word of `Field.empty`.
 
 Setting a value: the name by `editing.rename()`, the description by `editing.describe()`, any other by `editing.set_parameters()` with that one value; then `edited` is sent. `MainWindow` calls `_after_edit()` and tells of removed links and of formulas left alone as `_open_property_dialog()` does today. If `editing.name_problem()` or `parameters_problem()` gives a reason, the field turns red, the reason stands below it, the model is not changed, and the text stays until the user changes it or selects something else.
 
@@ -145,7 +149,7 @@ Setting a value: the name by `editing.rename()`, the description by `editing.des
   - `test_a_value_that_is_not_allowed`: an upper bound below the lower one is red with exactly the reason of `parameters_problem()`, and the model keeps the old one. `test_it_is_dropped_when_another_element_is_selected`
   - `test_a_new_name`: the card and the formulas that read it follow in one step. `test_a_name_that_is_taken_is_refused`
   - `test_undo_and_redo_are_shown`: the value before and after; the element that was added last is gone after undo and the panel shows the model; it is back after redo
-  - `test_units_offer_the_common_ones`, `test_an_axis_of_a_chart_says_automatic`
+  - `test_units_offer_the_common_ones`, for `units`, `output_units` and `y_axis_units`, and an empty one is "-". `test_a_choice_shows_a_value_that_is_not_in_its_list` (a Reservoir with the volume units "gal": shown, and not changed by selecting and leaving). `test_an_axis_of_a_chart_says_automatic`
   - `test_a_value_can_be_set_during_a_run`, as a dialog allows today
   - `test_selecting_among_200_elements_takes_less_than_50_ms` (the best of five)
 - [ ] **Step 2: Run them.** Expected: fail, the first with "has no attribute 'committed'".
