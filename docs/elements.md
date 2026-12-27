@@ -57,7 +57,7 @@ The **log** keeps a record of each run: when it began, what it warned about and 
 
 ## Building a model
 
-**A card** shows the icon of the element, its name and one more line. The line says what the element is set to, such as the value of a Constant, the number of rows of a Time Series or the units of an Expression. An Expression without units has its formula there. For a Water Store and a Reservoir it is what is in them at the start, and a small bar shows where that lies between the lower and the upper limit. A chart that has results gets a green dot.
+**A card** shows the icon of the element, its name and one more line. The line says what the element is set to, such as the value of a Constant, the number of rows of a Time Series or the units of an Expression. An Expression without units has its formula there. An element without such a setting has its kind there, such as *Sum*, and so has a new Expression. For a Water Store and a Reservoir it is what is in them at the start, and a small bar shows where that lies between the lower and the upper limit. Without an upper limit the bar stays empty, whatever is in the store at the start. A chart that has results gets a green dot.
 
 If there is no room for all of a name or a line, it ends with "…". Rest the mouse on the card to read the whole name, the kind of the element, its description, its formulas, its inputs and outputs with their units, and what is wrong with it.
 

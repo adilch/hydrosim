@@ -20,6 +20,7 @@ from hydrosim.engine.parser import _RESERVED, SAFE_AST_NODES, SAFE_FUNCTIONS, Ex
 from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.statistics import summarise
+from hydrosim.gui.canvas.element_item import _fullness, second_line
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.examples import EXAMPLES
@@ -27,8 +28,8 @@ from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RandomValue, Routing, Schedule,
-    Switch, TimeHistoryResult, TimeSeries, WaterStore,
+    ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RandomValue, Reservoir, Routing, Schedule,
+    Sum, Switch, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import sentences
@@ -252,6 +253,16 @@ def test_the_commands_for_arranging_and_copying_are_named(path):
     """That they are in the window is checked by test_every_path_leads_to_a_button."""
     named = {steps for steps, _ in PATH.findall(path.read_text(encoding="utf-8"))}
     assert {"Build > Tidy up", "Home > Copy", "Home > Paste"} <= named
+
+
+def test_what_the_line_and_the_bar_of_a_card_say(qapp):
+    text = section("Building a model")
+    assert (second_line(Sum("S")), second_line(Expression("E"))) == ("Sum", "Expression")
+    assert "An element without such a setting has its kind there, such as *Sum*, and so has a new Expression." in text
+    for store in (WaterStore("Dam"), Reservoir("Lake")):
+        assert _fullness(store) == 0
+    assert _fullness(WaterStore("Dam", 100.0, 0.0, None)) == 0
+    assert "Without an upper limit the bar stays empty, whatever is in the store at the start." in text
 
 
 def test_tidy_up_and_a_loop(window):

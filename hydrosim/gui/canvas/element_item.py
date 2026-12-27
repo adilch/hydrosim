@@ -86,7 +86,7 @@ def second_line(element: ElementBase, series: int = 0) -> str:
     if isinstance(element, Reservoir):
         return _amount(element.initial_volume, element.volume_units)
     if isinstance(element, Expression):
-        return _units(element.output_units) or " ".join(element.formula.split())
+        return _units(element.output_units) or " ".join(element.formula.split()) or _kind(element)
     if isinstance(element, TimeHistoryResult):
         return _count(series, "series", "series") if series else "No series"
     return element.summary() or _kind(element)

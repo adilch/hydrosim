@@ -204,6 +204,8 @@ def test_a_longer_second_line_widens_the_card(window, real_font):
     (Expression("E", "2 * 3", "mm/day"), "mm/day"),
     (Expression("E", "2 * 3"), "2 * 3"),
     (Expression("E", "2 * 3", ""), "2 * 3"),
+    (Expression("E"), "Expression"),
+    (Expression("E", " \n"), "Expression"),
     (TimeHistoryResult("H"), "No series"),
     (Lag("L", days=2.0), "2 days"),
     (Pool("P"), "starts at 0"),
@@ -214,7 +216,7 @@ def test_the_second_line(qapp, shown, text):
 
 def test_the_second_line_of_every_kind(qapp, monkeypatch):
     for entry in catalogue.ENTRIES:
-        assert second_line(ELEMENT_TYPES[entry.type_name]("New")) or entry.type_name == "Expression"
+        assert second_line(ELEMENT_TYPES[entry.type_name]("New"))
     monkeypatch.setattr(Lag, "summary", lambda lag: "")
     assert second_line(Lag("L")) == "Lag"
 
