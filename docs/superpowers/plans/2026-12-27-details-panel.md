@@ -259,7 +259,7 @@ In the form a table is a line with its number of rows and the button "Edit table
 - Produces: `FormulaBox(text: str, words: FormulaWords, units: str = "")` with `text() -> str`, `insert(names: str) -> None` and `committed = pyqtSignal()`; and `FormulaWindow(element, graph, parent=None)`, a `QDialog` with the same box, OK and Cancel.
 - Produces: `DetailsPanel.insert_into_formula(names: str) -> None` for the element that is shown.
 
-The box wraps its text over several lines, colours it as the present dialog does, and offers names while typing as the formulas of the newer elements do. "Insert name" opens that list with all names, typing narrows it, and Enter or a click puts the name in at the cursor. "Test" shows the value with 0 for every element at t = 0, or the error, in the words of today. "Larger" opens the box in a window, where OK is one undo step. Enter sets the formula and makes no new line; a formula from a file that has line breaks is shown and kept as it is until it is changed.
+The box wraps its text over several lines, colours it as the present dialog does, and offers names while typing as the formulas of the newer elements do. "Insert name" opens that list with all names, typing narrows it, and Enter or a click puts the name in at the cursor. "Test" shows the value with 0 for every element at t = 0, or the error, in the words of today. It never gives a value for a formula that names an element the model does not have: it says that reason in red, in the words that Enter gives. "Larger" opens the box in a window, where OK is one undo step. Enter sets the formula and makes no new line; a formula from a file that has line breaks is shown and kept as it is until it is changed.
 
 A drop of an element on an `Expression` that does not use it yet (`LinkChoice.to_port == ""`): if the formula is empty, it becomes the name at once, in one step. Otherwise the Expression is selected, the panel is shown, and `insert()` puts the name in where the cursor of the box was last, else at its end, with one space before and after where the neighbour is no space and no bracket; the box has the keyboard, and nothing is set until Enter or leaving. The reason for a drop on another element with formulas says "select" instead of "open".
 
@@ -267,7 +267,7 @@ A drop of an element on an `Expression` that does not use it yet (`LinkChoice.to
   - `test_the_formula_of_an_expression_is_a_box`, coloured, at 260 px without scrolling sideways
   - `test_enter_sets_the_formula_and_links_it`, `test_a_formula_with_a_line_break_stays`
   - `test_names_are_offered_and_inserted_at_the_cursor`, with 200 elements
-  - `test_the_test_says_the_value_or_the_error`
+  - `test_the_test_says_the_value_or_the_error`: "2 * Rain" gives "= 0" with the units, "2 *" the error, and "2 * Nobody" the reason "Unknown element(s): Nobody" in red and no value
   - `test_the_larger_window_sets_it_in_one_step`, and Cancel changes nothing
   - `test_a_drop_on_an_empty_formula_links_at_once`
   - `test_a_drop_on_a_formula_puts_the_name_at_the_cursor`: "2 * " and a drop of `Rain` gives "2 * Rain" in the box and no change of the model; Enter then sets it. "2" gives "2 Rain", red on Enter with the reason. Never two spaces
