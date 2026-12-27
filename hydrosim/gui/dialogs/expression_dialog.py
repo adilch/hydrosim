@@ -1,73 +1,51 @@
 """Property dialog for Expression elements — with syntax highlighting."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QRegularExpression
-from PyQt6.QtGui import (
-    QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument,
-)
+from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtGui import QSyntaxHighlighter, QTextDocument
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
+    QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs.formula_text import FormulaWords
+from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
-    CAT_COLOURS,
+    APP_BG, BORDER_SUBTLE, CHIP_BG, CHIP_BORDER, ERR_RED, ERR_TINT, OK_DARK, OK_TINT, SURFACE_QUIET,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 )
+from hydrosim.model import editing
 from hydrosim.model.elements.expression import Expression
-from hydrosim.engine.parser import ExpressionParser, SAFE_FUNCTIONS
+from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser
+
+_RESULT_SHAPE = "border-radius: 12px; padding: 4px 12px; "
 
 # ── Syntax highlighter ────────────────────────────────────────────────────────
 
-_FN_NAMES = "|".join(re.escape(k) for k in SAFE_FUNCTIONS) if False else \
-    "abs|sqrt|exp|log|log10|sin|cos|tan|min|max|round|floor|ceil|if_"
-
-import re as _re
-
 class _FormulaHighlighter(QSyntaxHighlighter):
-    def __init__(self, doc: QTextDocument, element_names: list[str]):
+    """The colours of a formula of any number of lines. One that is too long has none."""
+
+    def __init__(self, doc: QTextDocument, words: FormulaWords):
         super().__init__(doc)
-        self._rules: list[tuple[QRegularExpression, QTextCharFormat]] = []
-        self._element_names = set(n.lower() for n in element_names)
+        self._words = words
+        self._has_colours = not self._is_too_long()
+        doc.contentsChanged.connect(self._follow_length)
 
-        def fmt(colour: str, bold: bool = False) -> QTextCharFormat:
-            f = QTextCharFormat()
-            f.setForeground(QColor(colour))
-            if bold:
-                f.setFontWeight(700)
-            return f
+    def _is_too_long(self) -> bool:
+        return self.document().characterCount() - 1 > MOST_CHARACTERS   # it counts the end too
 
-        # Numbers
-        self._rules.append((
-            QRegularExpression(r'\b\d+\.?\d*([eE][+-]?\d+)?\b'),
-            fmt("#7B68C8", bold=True),
-        ))
-        # Built-in functions
-        self._rules.append((
-            QRegularExpression(r'\b(' + _FN_NAMES + r')\b'),
-            fmt("#00897B", bold=True),
-        ))
-        # Operators
-        self._rules.append((
-            QRegularExpression(r'[\+\-\*\/\>\<\=\!\^\(\)]'),
-            fmt("#8A93A0"),
-        ))
-
-        # Element names — built from known names
-        if element_names:
-            pattern = r'\b(' + '|'.join(_re.escape(n) for n in element_names) + r')\b'
-            self._rules.append((
-                QRegularExpression(pattern, QRegularExpression.PatternOption.CaseInsensitiveOption),
-                fmt("#4CAF82", bold=True),
-            ))
+    def _follow_length(self) -> None:
+        """At the limit all lines get or lose their colours, and not only the one that was edited."""
+        if self._has_colours == self._is_too_long():
+            self._has_colours = not self._has_colours
+            self.rehighlight()
 
     def highlightBlock(self, text: str) -> None:
-        for regex, fmt in self._rules:
-            it = regex.globalMatch(text)
-            while it.hasNext():
-                m = it.next()
-                self.setFormat(m.capturedStart(), m.capturedLength(), fmt)
+        if self._is_too_long():
+            return
+        for start, length, look in self._words.coloured_parts(text):
+            self.setFormat(start, length, look)
 
 
 # ── Expression Dialog ─────────────────────────────────────────────────────────
@@ -77,12 +55,8 @@ class ExpressionDialog(BaseElementDialog):
         self._name_field  = None
         self._name_err    = None
         self._formula_edit = None
-        self._known_names = [
-            el.name for el in graph.elements.values()
-            if el.id != element.id
-        ]
+        self._words = FormulaWords(graph, element)
         super().__init__(element, graph, parent, min_width=580)
-        self.setWindowTitle(f"Expression — {element.name}")
         self.resize(580, 520)
 
     def _build_body(self) -> QWidget:
@@ -109,33 +83,39 @@ class ExpressionDialog(BaseElementDialog):
         lay.addWidget(self._field_label("Formula"))
         editor_wrap = QWidget()
         editor_wrap.setStyleSheet(
-            "border: 1px solid #E5E7EB; border-radius: 8px; background: #FBFBFD;"
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 8px; background: {SURFACE_QUIET};"
         )
         ewl = QVBoxLayout(editor_wrap); ewl.setContentsMargins(0,0,0,0); ewl.setSpacing(0)
+        ewl.setSizeConstraint(QLayout.SizeConstraint.SetMaximumSize)    # no higher than what is in it
 
         # Gutter bar
         gutter = QLabel("ƒ(x)  ·  expression")
-        gutter.setFont(QFont(FONT_MONO, 10))
+        gutter.setFont(theme.font(13))
         gutter.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; background: #F5F6FA; "
-            "border-bottom: 1px solid #EEF0F4; padding: 6px 12px; border-radius: 8px 8px 0 0;"
+            f"color: {TEXT_SECONDARY}; background: {APP_BG}; "
+            f"border-bottom: 1px solid {BORDER_SUBTLE}; padding: 6px 12px; border-radius: 8px 8px 0 0;"
         )
+        gutter.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         ewl.addWidget(gutter)
 
         self._formula_edit = QTextEdit()
         self._formula_edit.setPlainText(self.element.formula)
-        self._formula_edit.setFont(QFont(FONT_MONO, 13))
+        self._old_formula = self._formula()
+        self._formula_edit.setFont(theme.font(13, mono=True))
         self._formula_edit.setMinimumHeight(90)
         self._formula_edit.setMaximumHeight(150)
+        # It takes the room that is left, but asks for no more than its minimum. Or it would
+        # grow, and push the rest down, as soon as a label below it has text that wraps.
+        self._formula_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self._formula_edit.setStyleSheet(
-            "border: none; background: #FBFBFD; padding: 10px 14px; border-radius: 0 0 8px 8px;"
+            f"border: none; background: {SURFACE_QUIET}; padding: 10px 14px; border-radius: 0 0 8px 8px;"
         )
         ewl.addWidget(self._formula_edit)
-        lay.addWidget(editor_wrap)
+        lay.addWidget(editor_wrap, 1)
 
         # Apply syntax highlighting
         self._highlighter = _FormulaHighlighter(
-            self._formula_edit.document(), self._known_names
+            self._formula_edit.document(), self._words
         )
 
         # Validation error label
@@ -153,14 +133,25 @@ class ExpressionDialog(BaseElementDialog):
         # Test button + result
         test_row = QHBoxLayout(); test_row.setSpacing(10)
         self._test_btn = QPushButton("Test at t=0")
-        self._test_btn.setFixedHeight(30)
-        self._test_btn.setFont(QFont(FONT_UI, 11))
+        self._test_btn.setProperty("compact", True)
         self._test_btn.clicked.connect(self._run_test)
-        test_row.addWidget(self._test_btn)
+        test_row.addWidget(self._test_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._test_result = QLabel()
-        self._test_result.setFont(QFont(FONT_MONO, 11))
-        test_row.addWidget(self._test_result)
+        self._test_result.setFont(theme.font(15))
+        self._test_result.setMinimumWidth(1)    # or a long reason would push the form sideways
+        test_row.addWidget(self._test_result, 1, Qt.AlignmentFlag.AlignTop)
         test_row.addStretch()
+        # The button is as high as the first line. There is room for two lines from the
+        # start, so that a result moves nothing. Some of it is taken from the margin, so
+        # that both lines can be seen in the lowest window too.
+        self._test_result.setStyleSheet(_RESULT_SHAPE)
+        self._test_result.setText("1")
+        self._test_btn.setMinimumHeight(self._test_result.sizeHint().height())
+        self._test_result.setText("1\n2")
+        test_row.addStrut(self._test_result.sizeHint().height())
+        self._test_result.clear()
+        left, top, right, bottom = lay.getContentsMargins()
+        lay.setContentsMargins(left, top, right, bottom // 4)
         lay.addLayout(test_row)
         lay.addStretch()
 
@@ -170,20 +161,15 @@ class ExpressionDialog(BaseElementDialog):
         return w
 
     def _build_chips(self) -> None:
-        for el in self.graph.elements.values():
-            if el.id == self.element.id:
-                continue
-            for port_name in el.output_ports:
-                ref = f"{el.name}.{port_name}" if len(el.output_ports) > 1 else el.name
-                self._add_chip(ref)
+        for ref in self._words.references:
+            self._add_chip(ref)
 
     def _add_chip(self, ref: str) -> None:
         btn = QPushButton(ref)
-        btn.setFont(QFont(FONT_MONO, 11))
         btn.setStyleSheet(
-            "QPushButton { background: #F2F8F4; border: 1px solid #D9EBE0; "
-            "border-radius: 12px; padding: 4px 10px; color: #1A1A2E; }"
-            "QPushButton:hover { background: #E7F3EB; border-color: #BFE0CB; }"
+            f"QPushButton {{ background: {CHIP_BG}; border: 1px solid {CHIP_BORDER}; "
+            f"border-radius: 12px; padding: 4px 10px; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:hover {{ background: {CHIP_BORDER}; }}"
         )
         btn.clicked.connect(lambda _, r=ref: self._insert_ref(r))
         self._chips_layout.addWidget(btn)
@@ -193,26 +179,35 @@ class ExpressionDialog(BaseElementDialog):
         cursor.insertText(ref)
         self._formula_edit.setFocus()
 
+    def _formula(self) -> str:
+        return self._formula_edit.toPlainText().strip()
+
     def _run_test(self) -> None:
-        formula = self._formula_edit.toPlainText().strip()
+        formula = self._formula()
         if not formula:
             return
         try:
-            result = ExpressionParser("", {}).evaluate.__func__ if False else None
             # Simple evaluation with 0 for all inputs
             inputs = {ref: 0.0 for ref in ExpressionParser.extract_references(formula)}
             parser = ExpressionParser(formula, {k.lower(): k for k in inputs})
             val = parser.evaluate(inputs, t=0.0, dt=1.0)
-            self._test_result.setStyleSheet(
-                "background: #E8F5E9; color: #2f7d33; border-radius: 12px; "
-                "padding: 4px 12px; font-weight: 600;"
-            )
-            self._test_result.setText(f"= {val:.6g}  {self._units_field.text()}")
+            self._show_result(f"= {val:.6g}  {self._units_field.text()}",
+                              f"background: {OK_TINT}; color: {OK_DARK}; font-weight: 600;")
         except Exception as exc:
-            self._test_result.setStyleSheet(
-                "background: #FEF2F2; color: #E53935; border-radius: 12px; padding: 4px 12px;"
-            )
-            self._test_result.setText(f"Error: {exc}")
+            self._show_result(f"Error: {exc}", f"background: {ERR_TINT}; color: {ERR_RED};")
+
+    def _show_result(self, text: str, look: str) -> None:
+        """In one line if there is room for it, and else in as many as it needs."""
+        result = self._test_result
+        result.setStyleSheet(_RESULT_SHAPE + look)
+        result.setText(text)
+        result.setWordWrap(False)
+        result.setMaximumWidth(result.sizeHint().width())   # that of one line
+        result.setWordWrap(True)
+        # It gets its place, and the form its height, before the form can scroll to it
+        self._body_widget.layout().activate()
+        QApplication.sendPostedEvents(self._scroll.viewport(), QEvent.Type.LayoutRequest)
+        self._scroll.ensureWidgetVisible(result, 0, 0)
 
     def _validate(self) -> list[str]:
         errors = []
@@ -224,55 +219,52 @@ class ExpressionDialog(BaseElementDialog):
         else:
             self._show_error(self._name_err, "")
 
-        formula = self._formula_edit.toPlainText().strip() if self._formula_edit else ""
-        syntax_errs = ExpressionParser.validate_syntax(formula)
-        if syntax_errs:
-            msg = "; ".join(syntax_errs[:2])
-            errors.append(msg); self._show_error(self._formula_err, msg)
-        else:
-            # Check references exist
-            refs = ExpressionParser.extract_references(formula)
-            unknown = [
-                r.split(".")[0] for r in refs
-                if self.graph.get_element_by_name(r.split(".")[0]) is None
-            ]
-            if unknown:
-                msg = f"Unknown element(s): {', '.join(unknown)}"
-                errors.append(msg); self._show_error(self._formula_err, msg)
-            else:
-                self._show_error(self._formula_err, "")
+        formula = self._formula()
+        problem = (editing.formula_problem(self.graph, self.element.id, formula)
+                   or editing.unknown_names(self.graph, formula))
+        self._show_error(self._formula_err, problem)
+        # A formula that is left alone is no reason to refuse the other changes
+        if problem and formula != self._old_formula:
+            errors.append(problem)
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name         = self._name_field.text().strip()
+        # The formula first, because _validate() checked it under the old name.
+        # Neither can be refused any more, so OK changes everything or nothing.
+        if self._formula() != self._old_formula:
+            editing.set_formula(self.graph, self.element.id, self._formula())
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description  = self._desc_field.text().strip()
         self.element.output_units = self._units_field.text().strip() or "-"
-        self.element.set_formula(self._formula_edit.toPlainText().strip())
-        self.element._prepared    = False
+        self.element._define_ports()   # ports repeat the units
 
 
 # ── Minimal flow layout (no Qt5Compat dependency) ─────────────────────────────
 
 class _FlowLayout:
     """Wraps widgets in a flow — simple implementation using QHBoxLayout rows."""
+
+    ROW_WIDTH = 520   # what the dialog has room for at its default size
+
     def __init__(self, parent: QWidget):
         self._parent = parent
         self._outer  = QVBoxLayout(parent)
         self._outer.setContentsMargins(0, 0, 0, 0)
         self._outer.setSpacing(4)
         self._current_row: QHBoxLayout | None = None
-        self._row_count = 0
-        self._per_row   = 3
+        self._row_width = 0
 
     def setSpacing(self, s: int) -> None:
         self._outer.setSpacing(s)
 
     def addWidget(self, w: QWidget) -> None:
-        if self._current_row is None or self._row_count >= self._per_row:
+        w.setMaximumWidth(self.ROW_WIDTH)   # one with a very long text is cut
+        width = min(w.sizeHint().width(), self.ROW_WIDTH) + 6
+        if self._current_row is None or self._row_width + width > self.ROW_WIDTH + 6:
             self._current_row = QHBoxLayout()
             self._current_row.setSpacing(6)
             self._current_row.setContentsMargins(0,0,0,0)
             self._outer.addLayout(self._current_row)
-            self._row_count = 0
+            self._row_width = 0
         self._current_row.addWidget(w)
-        self._row_count += 1
+        self._row_width += width

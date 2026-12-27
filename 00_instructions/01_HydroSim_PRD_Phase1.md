@@ -624,7 +624,7 @@ The simulation engine resolves the correct order to evaluate elements at each ti
 **Algorithm:**
 1. Build directed acyclic graph (DAG) of element dependencies from connections
 2. Apply Kahn's algorithm to produce a topologically sorted execution order
-3. Stock elements (WaterStore) are treated as state variables — their output at timestep `t` is their stored value from timestep `t-1`, so they do not create dependency cycles
+3. Stock elements (WaterStore, Reservoir) are treated as state variables. Their **levels** (storage, volume, level, area) are read by other elements at the start-of-step value, i.e. the stored value from timestep `t-1`, so they do not create dependency cycles. Their **flows** (overflow, deficit) reach other elements in the same timestep, so the stock is computed first. If such flows form a loop (A spills to B, B spills to A), every stock flow in the loop arrives one timestep late and a `FEEDBACK_DELAY` warning is logged
 4. If a circular dependency exists among non-stock elements, raise `CircularDependencyError`
 
 **Execution order example:**
@@ -1065,7 +1065,7 @@ Each element type has a dedicated property dialog that opens on double-click. Al
 
 - Name field: validated as unique within model (no spaces, alphanumeric + underscore)
 - OK button applies changes; Cancel discards
-- Live validation: errors shown inline, OK button disabled if any validation errors
+- Live validation: errors shown inline, OK button disabled if any validation errors. A formula that was not changed is an exception: its problem is shown, but OK stays available for the other fields
 
 ### 12.1 Constant Dialog
 
@@ -1214,7 +1214,7 @@ The TimeHistoryResult viewer opens as a separate floating window (not a dialog) 
 - Run Simulation (F5 or Ctrl+R)
 - Stop Simulation (Escape, only active while running)
 - ─────
-- Clear Results
+- Clear Results (not active while running)
 
 **View menu:**
 - Zoom In (Ctrl+=)
@@ -1376,7 +1376,7 @@ Errors occurring during simulation (caught per-timestep):
 |---|---|
 | File not found | Show dialog: "File not found: {path}" |
 | Invalid JSON | Show dialog: "Could not open file — file may be corrupted" |
-| Unsupported version | Show dialog: "File was created by a newer version of HydroSim" |
+| Unsupported version | Show dialog: "The file was saved by a newer version of HydroSim". It is not opened |
 | Permission denied | Show dialog: "Could not save — permission denied" |
 
 ### 16.4 Unsaved Changes

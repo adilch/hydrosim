@@ -21,27 +21,13 @@ def test_no_output_ports():
     assert len(th.output_ports) == 0
 
 
-def test_add_series_port():
+def test_up_to_eight_series():
     th = TimeHistoryResult(name="Plot")
-    name = th.add_series_port()
-    assert name == "series_2"
-    assert "series_2" in th.input_ports
-
-
-def test_add_series_ports_up_to_max():
-    th = TimeHistoryResult(name="Plot")
-    for i in range(2, TimeHistoryResult.MAX_SERIES + 1):
-        name = th.add_series_port()
-        assert name == f"series_{i}"
-    assert len(th.input_ports) == TimeHistoryResult.MAX_SERIES
-
-
-def test_add_series_port_beyond_max_raises():
-    th = TimeHistoryResult(name="Plot")
-    for _ in range(TimeHistoryResult.MAX_SERIES - 1):
-        th.add_series_port()
-    with pytest.raises(ValueError, match="Maximum"):
-        th.add_series_port()
+    for count in (2, 8, 3):
+        th.set_input_count(count)
+        assert list(th.input_ports) == [f"series_{n}" for n in range(1, count + 1)]
+    with pytest.raises(ValueError):
+        th.set_input_count(9)
 
 
 # ── compute is a no-op ────────────────────────────────────────────────────────

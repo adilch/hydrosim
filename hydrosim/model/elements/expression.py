@@ -1,13 +1,37 @@
 """Expression element — evaluates a user-defined formula at each timestep."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
     ERR_INVALID_FORMULA,
+    RunInfo,
     SimState,
     ValidationError,
 )
+from hydrosim.model.troubles import THERE
+
+if TYPE_CHECKING:
+    from hydrosim.engine.parser import ExpressionParser
+
+
+def value_or_zero(
+    parser: ExpressionParser, inputs: dict[str, float], state: SimState, place: str
+) -> float:
+    """
+    The result of a formula in this step. If it fails, that is 0, and the log says so after the
+    run with the place of the formula, such as "Expression 'Loss'".
+    """
+    try:
+        return parser.work_out(inputs, state.t, state.dt)
+    except ZeroDivisionError:
+        state.troubles.add(f"{place}: a division by 0", f". The whole formula was taken as 0 {THERE}.")
+        return 0.0
+    except Exception as exc:
+        state.troubles.add(f"{place} could not be worked out", f", and was 0 {THERE}: {exc}")
+        return 0.0
 
 
 class Expression(ElementBase):
@@ -46,6 +70,13 @@ class Expression(ElementBase):
         # Only the fixed output port; inputs are added dynamically
         self._add_output_port("value", self.output_units, "Formula result")
 
+    def formulas(self) -> list[str]:
+        return [self.formula]
+
+    def set_formulas(self, texts: list[str]) -> None:
+        (formula,) = texts
+        self.set_formula(formula)
+
     def set_formula(self, formula: str) -> None:
         """Update the formula and rebuild dynamic input ports."""
         self.formula   = formula
@@ -75,22 +106,14 @@ class Expression(ElementBase):
 
     def validate(self) -> list[ValidationError]:
         from hydrosim.engine.parser import ExpressionParser
-        errors = []
-        if not self.formula.strip():
-            errors.append(ValidationError(
+        return [
+            ValidationError(
                 code=ERR_INVALID_FORMULA,
                 element_id=self.id,
-                message=f"'{self.name}': formula is empty",
-            ))
-            return errors
-        syntax_errors = ExpressionParser.validate_syntax(self.formula)
-        for msg in syntax_errors:
-            errors.append(ValidationError(
-                code=ERR_INVALID_FORMULA,
-                element_id=self.id,
-                message=f"'{self.name}': {msg}",
-            ))
-        return errors
+                message=f"'{self.name}': {problem}",
+            )
+            for problem in ExpressionParser.validate_syntax(self.formula)
+        ]
 
     def prepare(self, name_to_id: dict[str, str]) -> None:
         """
@@ -101,18 +124,16 @@ class Expression(ElementBase):
         self._parser   = ExpressionParser(self.formula, name_to_id)
         self._prepared = True
 
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare(run.name_to_id)
+
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:
             raise RuntimeError(
                 f"Expression '{self.name}': prepare() must be called before compute()"
             )
-        import logging
-        try:
-            result = self._parser.evaluate(connections_in, state.t, state.dt)
-        except Exception as exc:
-            logging.warning("Expression '%s' at t=%.3f: %s — using 0.0", self.name, state.t, exc)
-            result = 0.0
-        state.set(self.id, "value", result)
+        state.set(self.id, "value", value_or_zero(
+            self._parser, connections_in, state, f"Expression '{self.name}'"))
 
     def evaluate_test(
         self,
@@ -149,7 +170,7 @@ class Expression(ElementBase):
         p = data["parameters"]
         return cls(
             name=data["name"],
-            formula=p.get("formula", ""),
+            formula=p.get("formula") or "",      # a file can have null
             output_units=p.get("output_units", "-"),
             description=data.get("description", ""),
             element_id=data.get("id"),

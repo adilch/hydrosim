@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Hourglass -->
+  <path d="M5 3h10M5 17h10M6.5 3v2.6C6.5 7.8 10 8.6 10 10s-3.5 2.2-3.5 4.4V17M13.5 3v2.6C13.5 7.8 10 8.6 10 10s3.5 2.2 3.5 4.4V17"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

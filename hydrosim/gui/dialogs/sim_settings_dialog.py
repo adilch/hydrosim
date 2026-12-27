@@ -3,22 +3,23 @@ from __future__ import annotations
 
 from datetime import date
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QDateEdit, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QHBoxLayout, QLabel, QRadioButton,
-    QVBoxLayout, QWidget,
+    QDateEdit, QDialog, QDialogButtonBox,
+    QHBoxLayout, QLabel, QRadioButton,
+    QVBoxLayout,
 )
 
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, PANEL_BG, TEXT_SECONDARY
-from hydrosim.model.base import SimulationSettings
+from hydrosim.gui.dialogs import NumberBox
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import PANEL_BG, TEXT_SECONDARY, WARN_AMBER
+from hydrosim.model.base import HIGHEST_SEED, MOST_RUNS, SimulationSettings
+from hydrosim.model.fields import count_text, number_text
 
 
 class SimulationSettingsDialog(QDialog):
     """
-    Dialog for start time, end time, timestep, and time mode.
-    Computes n_steps live; warns if > 100 000 steps.
+    Dialog for start time, end time, timestep, time mode, number of runs, and random seed.
+    Computes n_steps live; warns if > 100 000 steps, and refuses a run without any.
     """
 
     def __init__(self, settings: SimulationSettings, parent=None):
@@ -29,7 +30,6 @@ class SimulationSettingsDialog(QDialog):
         self.setStyleSheet(f"QDialog {{ background: {PANEL_BG}; }}")
         self._settings = settings
         self._build_ui()
-        self._update_computed()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -41,8 +41,6 @@ class SimulationSettingsDialog(QDialog):
         mode_row = QHBoxLayout()
         self._elapsed_rb  = QRadioButton("Elapsed Days")
         self._calendar_rb = QRadioButton("Calendar")
-        self._elapsed_rb.setFont(QFont(FONT_UI, 12))
-        self._calendar_rb.setFont(QFont(FONT_UI, 12))
         if self._settings.time_mode == "elapsed":
             self._elapsed_rb.setChecked(True)
         else:
@@ -57,7 +55,7 @@ class SimulationSettingsDialog(QDialog):
         root.addWidget(self._start_date_lbl)
         self._start_date_edit = QDateEdit()
         self._start_date_edit.setCalendarPopup(True)
-        self._start_date_edit.setFont(QFont(FONT_UI, 12))
+        self._start_date_edit.setFont(theme.font(16))
         if self._settings.start_date:
             from PyQt6.QtCore import QDate
             self._start_date_edit.setDate(
@@ -88,21 +86,38 @@ class SimulationSettingsDialog(QDialog):
 
         # Timestep
         root.addWidget(self._label("Timestep (days)"))
-        self._dt_spin = self._make_spin(self._settings.dt, 1e-6, 365, decimals=6)
+        self._dt_spin = self._make_spin(self._settings.dt, 1e-6, 365)
         root.addWidget(self._dt_spin)
 
         # Computed info
         self._computed_lbl = QLabel()
-        self._computed_lbl.setFont(QFont(FONT_MONO, 11))
+        self._computed_lbl.setFont(theme.font(15))
         self._computed_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
         root.addWidget(self._computed_lbl)
 
         self._warn_lbl = QLabel()
-        self._warn_lbl.setFont(QFont(FONT_UI, 11))
-        self._warn_lbl.setStyleSheet("color: #FB8C00;")
+        self._warn_lbl.setFont(theme.font(15))
+        self._warn_lbl.setStyleSheet(f"color: {WARN_AMBER};")
         self._warn_lbl.setWordWrap(True)
         self._warn_lbl.setVisible(False)
         root.addWidget(self._warn_lbl)
+
+        # Several runs
+        several_row = QHBoxLayout(); several_row.setSpacing(14)
+        self._runs_box = self._make_spin(self._settings.runs, 1, MOST_RUNS, decimals=0)
+        self._seed_box = self._make_spin(self._settings.seed, 0, HIGHEST_SEED, decimals=0)
+        for title, box, help_text in (
+            ("Number of runs", self._runs_box, "More runs give a smoother range, but take longer."),
+            ("Random seed", self._seed_box, "The same seed gives the same numbers, another one gives others."),
+        ):
+            column = QVBoxLayout()
+            column.addWidget(self._label(title))
+            column.addWidget(box)
+            column.addWidget(self._help(help_text))
+            column.addStretch()
+            several_row.addLayout(column, 1)
+        root.addLayout(several_row)
+        root.addWidget(self._help("Only used when the model has a Random Value or Rain Generator."))
 
         # Buttons
         btns = QDialogButtonBox(
@@ -111,6 +126,7 @@ class SimulationSettingsDialog(QDialog):
         )
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
+        self._ok_btn = btns.button(QDialogButtonBox.StandardButton.Ok)
         root.addWidget(btns)
 
         # Wiring
@@ -126,35 +142,45 @@ class SimulationSettingsDialog(QDialog):
         self._start_date_lbl.setVisible(calendar)
         self._start_date_edit.setVisible(calendar)
         self._start_spin.setEnabled(not calendar)
+        self._update_computed()   # a calendar run starts at 0
 
     def _update_computed(self) -> None:
-        try:
-            n = max(1, round((self._end_spin.value() - self._start_spin.value())
-                             / self._dt_spin.value()))
-            self._computed_lbl.setText(f"Computed: {n:,} timesteps")
-            if n > 100_000:
-                self._warn_lbl.setText(f"⚠ {n:,} timesteps may be slow. Consider a larger Δt.")
-                self._warn_lbl.setVisible(True)
-            else:
-                self._warn_lbl.setVisible(False)
-        except ZeroDivisionError:
-            self._computed_lbl.setText("Invalid timestep")
+        settings = self.get_settings()
+        n = max(0, settings.n_steps)
+        text = f"Computed: {count_text(n)} timesteps"
+        last_day = number_text(settings.runs_to)
+        if n and last_day != number_text(settings.exact_end):
+            text += f", up to day {last_day}"
+        self._computed_lbl.setText(text)
+        self._ok_btn.setEnabled(n > 0)
+        warning = ""
+        if n == 0:
+            warning = ("A run needs at least 1 timestep. "
+                       "Enter a later end time or a smaller timestep.")
+        elif n > 100_000:
+            warning = f"⚠ {count_text(n)} timesteps may be slow. Consider a larger Δt."
+        self._warn_lbl.setText(warning)
+        self._warn_lbl.setVisible(bool(warning))
 
     @staticmethod
     def _label(text: str) -> QLabel:
         lbl = QLabel(text)
-        lbl.setFont(QFont(FONT_UI, 11))
+        lbl.setFont(theme.font(15))
         lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-weight: 600;")
         return lbl
 
     @staticmethod
-    def _make_spin(value: float, lo: float, hi: float, decimals: int = 4) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(lo, hi)
-        s.setDecimals(decimals)
-        s.setValue(value)
-        s.setFont(QFont(FONT_MONO, 12))
-        return s
+    def _help(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setFont(theme.font(15))
+        lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        lbl.setWordWrap(True)
+        return lbl
+
+    @staticmethod
+    def _make_spin(value: float, lo: float, hi: float, decimals: int = 6) -> NumberBox:
+        # A time needs six, such as 0.010417 for a quarter hour: see the guide, "Times and dates"
+        return NumberBox(value, decimals, lo, hi)
 
     def get_settings(self) -> SimulationSettings:
         """Return a new SimulationSettings from dialog values."""
@@ -163,14 +189,18 @@ class SimulationSettingsDialog(QDialog):
         if time_mode == "calendar":
             qd = self._start_date_edit.date()
             start_date = date(qd.year(), qd.month(), qd.day())
-            start_time = 0.0
+            # One in the file is kept, because the box cannot be changed here
+            was_calendar = self._settings.time_mode == "calendar"
+            start_time = self._settings.start_time if was_calendar else 0.0
         else:
-            start_time = self._start_spin.value()
+            start_time = self._start_spin.number()
 
         return SimulationSettings(
             start_time=start_time,
-            end_time=self._end_spin.value(),
-            dt=self._dt_spin.value(),
+            end_time=self._end_spin.number(),
+            dt=self._dt_spin.number(),
             time_mode=time_mode,
             start_date=start_date,
+            runs=int(self._runs_box.number()),
+            seed=int(self._seed_box.number()),
         )

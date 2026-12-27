@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- An exclamation mark in a triangle -->
+  <path d="M10 2.8l7.8 13.8H2.2z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.7 7.2h2.6l-.6 4.7H9.3z" fill="currentColor"/>
+  <circle cx="10" cy="13.9" r="1.15" fill="currentColor"/>
+</svg>

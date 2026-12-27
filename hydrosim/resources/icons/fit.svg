@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- The model spread out to the four corners -->
+  <path d="M2.2 2.2h5L2.2 7.2zM17.8 2.2v5l-5-5zM17.8 17.8h-5l5-5zM2.2 17.8v-5l5 5z" fill="currentColor"/>
+  <path d="M6.6 7.6h6.8v4.8H6.6z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+</svg>

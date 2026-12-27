@@ -1,28 +1,27 @@
 """Property dialog for TimeSeries elements."""
 from __future__ import annotations
 
-from pathlib import Path
-
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
-    QLineEdit, QMessageBox, QPushButton,
+    QComboBox, QHBoxLayout, QHeaderView,
+    QLineEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.gui.dialogs import BaseElementDialog, number_text
+from hydrosim.gui.dialogs.number_table import import_csv, read_table
+from hydrosim.model import editing
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements.timeseries import TimeSeries
 
 
 class TimeSeriesDialog(BaseElementDialog):
+    _HEADINGS = ["Time (days)", "Value"]
+
     def __init__(self, element: TimeSeries, graph, parent=None):
         self._name_field  = None
         self._name_err    = None
         super().__init__(element, graph, parent, min_width=520)
-        self.setWindowTitle(f"TimeSeries — {element.name}")
         self.resize(520, 580)
 
     def _build_body(self) -> QWidget:
@@ -69,13 +68,12 @@ class TimeSeriesDialog(BaseElementDialog):
         # Data table
         lay.addWidget(self._field_label("Data  (Time [days] / Value)"))
         self._table = QTableWidget(0, 2)
-        self._table.setHorizontalHeaderLabels(["Time (days)", "Value"])
+        self._table.setHorizontalHeaderLabels(self._HEADINGS)
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table.setFont(QFont(FONT_MONO, 11))
         self._table.setAlternatingRowColors(True)
         self._table.setMinimumHeight(160)
-        for t, v in self.element.data:
-            self._add_table_row(t, v)
+        for row in self.element.data:
+            self._add_table_row(*row[:2])
         lay.addWidget(self._table)
 
         # Table buttons
@@ -87,8 +85,7 @@ class TimeSeriesDialog(BaseElementDialog):
             ("Clear All",      self._clear_all),
         ]:
             b = QPushButton(label)
-            b.setFixedHeight(28)
-            b.setFont(QFont(FONT_UI, 11))
+            b.setProperty("compact", True)
             b.clicked.connect(slot)
             btn_row.addWidget(b)
         lay.addLayout(btn_row)
@@ -106,8 +103,8 @@ class TimeSeriesDialog(BaseElementDialog):
     def _add_table_row(self, t: float = 0.0, v: float = 0.0) -> None:
         row = self._table.rowCount()
         self._table.insertRow(row)
-        self._table.setItem(row, 0, QTableWidgetItem(str(t)))
-        self._table.setItem(row, 1, QTableWidgetItem(str(v)))
+        self._table.setItem(row, 0, QTableWidgetItem(number_text(t)))
+        self._table.setItem(row, 1, QTableWidgetItem(number_text(v)))
 
     def _add_empty_row(self) -> None:
         last_t = 0.0
@@ -129,38 +126,15 @@ class TimeSeriesDialog(BaseElementDialog):
         self._run_validation()
 
     def _import_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import CSV", "", "CSV files (*.csv);;All files (*)"
-        )
-        if not path:
-            return
-        try:
-            import pandas as pd
-            df = pd.read_csv(path, header=None)
-            if df.shape[1] < 2:
-                raise ValueError(f"Expected 2 columns, got {df.shape[1]}")
-            df = df.iloc[:, :2]
-            df.columns = ["time", "value"]
-            df["time"]  = pd.to_numeric(df["time"],  errors="coerce")
-            df["value"] = pd.to_numeric(df["value"], errors="coerce")
-            df = df.dropna().sort_values("time").reset_index(drop=True)
-            self._table.setRowCount(0)
-            for _, row in df.iterrows():
-                self._add_table_row(float(row["time"]), float(row["value"]))
-            self._run_validation()
-        except Exception as exc:
-            QMessageBox.warning(self, "Import Error", str(exc))
+        import_csv(self, "Import CSV", self._HEADINGS, 2, self._show_rows)
 
-    def _get_data(self) -> list[list[float]]:
-        data = []
-        for r in range(self._table.rowCount()):
-            try:
-                t = float(self._table.item(r, 0).text())
-                v = float(self._table.item(r, 1).text())
-                data.append([t, v])
-            except (ValueError, AttributeError):
-                pass
-        return data
+    def _show_rows(self, rows: list[list[float]]) -> None:
+        """Put rows of [time, value] into the table in place of its own, by time."""
+        with QSignalBlocker(self._table):   # or each cell would check the whole table
+            self._table.setRowCount(0)
+            for row in sorted(rows, key=lambda row: row[0]):
+                self._add_table_row(*row)
+        self._run_validation()
 
     def _validate(self) -> list[str]:
         errors = []
@@ -173,28 +147,26 @@ class TimeSeriesDialog(BaseElementDialog):
         else:
             self._show_error(self._name_err, "")
 
-        data = self._get_data()
+        data, msg = read_table(self._table, required=2)
         if not data:
-            msg = "Time series must have at least one row"
+            msg = msg or "Time series must have at least one row"
+        numbers = list(data)
+        for before, row in zip(numbers, numbers[1:]):
+            if not msg and data[row][0] <= data[before][0]:
+                msg = f"Time values must be strictly increasing (row {row})"
+        if msg:
             errors.append(msg)
             self._show_error(self._data_err, msg)
             return errors
-
-        times = [r[0] for r in data]
-        for i in range(1, len(times)):
-            if times[i] <= times[i-1]:
-                msg = f"Time values must be strictly increasing (row {i+1})"
-                errors.append(msg)
-                self._show_error(self._data_err, msg)
-                return errors
         self._show_error(self._data_err, "")
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name          = self._name_field.text().strip()
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description   = self._desc_field.text().strip()
         self.element.units         = self._units_field.text().strip() or "-"
         self.element.data_type     = self._dtype_combo.currentData()
         self.element.interpolation = self._interp_combo.currentData()
-        self.element.data          = self._get_data()
+        self.element.data          = list(read_table(self._table, required=2)[0].values())
         self.element._prepared     = False   # force rebuild on next simulate
+        self.element._define_ports()   # ports repeat the units

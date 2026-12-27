@@ -1,4 +1,6 @@
 """Tests for TimeSeries element."""
+import math
+
 import pytest
 from hydrosim.model.elements.timeseries import TimeSeries
 from hydrosim.model.base import (
@@ -30,6 +32,24 @@ def test_step_at_exact_time():
     state = _state(1.0)
     ts.compute(state, {})
     assert state.get(ts.id, "value") == pytest.approx(5.0)
+
+
+@pytest.mark.parametrize("day", [1, 3, 36500, 10 ** 6])
+def test_a_step_a_hair_before_a_point_reads_it(day):
+    """
+    The times of a run are rounded: at 0.7 day, step 90 begins at 62.99999999999999. So are
+    those of data with six decimals, such as exported results.
+    """
+    data = [[0, 1], [day, 5]]
+    steps = TimeSeries("R", data=data, interpolation=InterpolationType.STEP)
+    line  = TimeSeries("R", data=data, interpolation=InterpolationType.LINEAR)
+    steps.prepare()
+    for t, value in ((math.nextafter(day, 0), 5), (day - 5e-10, 5), (day - 5e-7, 5), (day - 2e-6, 1), (day, 5)):
+        state = _state(t)
+        steps.compute(state, {})
+        assert state.get(steps.id, "value") == steps.get_value_at(t) == value
+    # A line has no jump, and stays as it is
+    assert line.get_value_at(0.5) == pytest.approx(1 + 2 / day, rel=1e-15)
 
 
 # ── Linear interpolation ──────────────────────────────────────────────────────

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A cloud, and the uneven rain of three days -->
+  <path d="M5.6 10.5a3.1 3.1 0 0 1 .3-6.2 4.3 4.3 0 0 1 8.1.8 2.75 2.75 0 0 1 .2 5.4z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M5.6 10.5a3.1 3.1 0 0 1 .3-6.2 4.3 4.3 0 0 1 8.1.8 2.75 2.75 0 0 1 .2 5.4zM6 13.6v1.2M10 13.6v3.9M14 13.6v2.3"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

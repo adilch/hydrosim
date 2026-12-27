@@ -1,14 +1,15 @@
 """Property dialog for TimeHistoryResult elements."""
 from __future__ import annotations
 
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel,
+    QCheckBox, QHBoxLayout,
     QLineEdit, QListWidget, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import BORDER_SUBTLE, SURFACE_QUIET
+from hydrosim.model import editing
 from hydrosim.model.elements.timehistory import TimeHistoryResult
 
 
@@ -17,7 +18,6 @@ class TimeHistoryDialog(BaseElementDialog):
         self._name_field = None
         self._name_err   = None
         super().__init__(element, graph, parent, min_width=480)
-        self.setWindowTitle(f"Time History Result — {element.name}")
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()
@@ -38,6 +38,8 @@ class TimeHistoryDialog(BaseElementDialog):
         row1 = QHBoxLayout(); row1.setSpacing(12)
         tc = QVBoxLayout(); tc.addWidget(self._field_label("Chart Title"))
         self._title_field = QLineEdit(self.element.title or self.element.name)
+        # Until it is edited, a title that is the name follows the name
+        self._title_is_name = self._title_field.text() == self.element.name
         tc.addWidget(self._title_field); row1.addLayout(tc)
         yc = QVBoxLayout(); yc.addWidget(self._field_label("Y-axis Label"))
         self._ylabel_field = QLineEdit(self.element.y_axis_label)
@@ -51,7 +53,6 @@ class TimeHistoryDialog(BaseElementDialog):
         uc.addWidget(self._yunits_field); row2.addLayout(uc)
         gc = QVBoxLayout(); gc.addWidget(self._field_label("Grid"))
         self._grid_cb = QCheckBox("Show grid lines")
-        self._grid_cb.setFont(QFont(FONT_UI, 12))
         self._grid_cb.setChecked(self.element.show_grid)
         gc.addWidget(self._grid_cb); row2.addLayout(gc)
         lay.addLayout(row2)
@@ -66,7 +67,6 @@ class TimeHistoryDialog(BaseElementDialog):
             self.element.y_min if self.element.y_min is not None else 0.0
         )
         self._ymin_auto = QCheckBox("Auto")
-        self._ymin_auto.setFont(QFont(FONT_UI, 12))
         self._ymin_auto.setChecked(self.element.y_min is None)
         self._ymin_spin.setEnabled(self.element.y_min is not None)
         mrow.addWidget(self._ymin_spin); mrow.addWidget(self._ymin_auto)
@@ -78,7 +78,6 @@ class TimeHistoryDialog(BaseElementDialog):
             self.element.y_max if self.element.y_max is not None else 150.0
         )
         self._ymax_auto = QCheckBox("Auto")
-        self._ymax_auto.setFont(QFont(FONT_UI, 12))
         self._ymax_auto.setChecked(self.element.y_max is None)
         self._ymax_spin.setEnabled(self.element.y_max is not None)
         xrow.addWidget(self._ymax_spin); xrow.addWidget(self._ymax_auto)
@@ -94,9 +93,9 @@ class TimeHistoryDialog(BaseElementDialog):
         lay.addWidget(self._field_label("Connected Series (read-only)"))
         self._series_list = QListWidget()
         self._series_list.setMaximumHeight(90)
-        self._series_list.setFont(QFont(FONT_MONO, 11))
+        self._series_list.setFont(theme.font(15))
         self._series_list.setStyleSheet(
-            "border: 1px solid #E5E7EB; border-radius: 6px; background: #F9FAFB;"
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; background: {SURFACE_QUIET};"
         )
         # Populate with connected sources
         conns_to = self.graph.get_connections_to(self.element.id)
@@ -110,21 +109,27 @@ class TimeHistoryDialog(BaseElementDialog):
         lay.addStretch()
 
         # Wiring
-        self._name_field.textChanged.connect(self._run_validation)
+        self._name_field.textChanged.connect(self._on_name_change)
+        self._title_field.textEdited.connect(self._on_title_edited)
         self._ymin_auto.toggled.connect(lambda v: self._ymin_spin.setEnabled(not v))
         self._ymax_auto.toggled.connect(lambda v: self._ymax_spin.setEnabled(not v))
+        self._ymin_auto.toggled.connect(self._run_validation)
+        self._ymax_auto.toggled.connect(self._run_validation)
         self._ymin_spin.valueChanged.connect(self._run_validation)
         self._ymax_spin.valueChanged.connect(self._run_validation)
         return w
 
     @staticmethod
-    def _make_spin(value: float) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(-1e9, 1e9)
-        s.setDecimals(2)
-        s.setValue(value)
-        s.setFont(QFont(FONT_MONO, 12))
-        return s
+    def _make_spin(value: float) -> NumberBox:
+        return NumberBox(value, 2, -1e9, 1e9)
+
+    def _on_title_edited(self) -> None:
+        self._title_is_name = False
+
+    def _on_name_change(self, name: str) -> None:
+        if self._title_is_name:
+            self._title_field.setText(name)
+        self._run_validation()
 
     def _validate(self) -> list[str]:
         errors = []
@@ -137,7 +142,7 @@ class TimeHistoryDialog(BaseElementDialog):
             self._show_error(self._name_err, "")
 
         if not self._ymin_auto.isChecked() and not self._ymax_auto.isChecked():
-            if self._ymin_spin.value() >= self._ymax_spin.value():
+            if self._ymin_spin.number() >= self._ymax_spin.number():
                 msg = "Y-axis minimum must be less than maximum"
                 errors.append(msg); self._show_error(self._bounds_err, msg)
                 return errors
@@ -145,11 +150,15 @@ class TimeHistoryDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name         = self._name_field.text().strip()
+        name, title = self._name_field.text().strip(), self._title_field.text().strip()
+        # An empty title is shown as the name. OK without a change leaves it empty,
+        # or there would be a step to undo that nobody made.
+        if (name, title) != (self.element.name, self.element.title or self.element.name):
+            self.element.title    = title
+        self.removed_links += editing.rename(self.graph, self.element.id, name)
         self.element.description  = self._desc_field.text().strip()
-        self.element.title        = self._title_field.text().strip()
         self.element.y_axis_label = self._ylabel_field.text().strip()
         self.element.y_axis_units = self._yunits_field.text().strip() or "-"
         self.element.show_grid    = self._grid_cb.isChecked()
-        self.element.y_min        = None if self._ymin_auto.isChecked() else self._ymin_spin.value()
-        self.element.y_max        = None if self._ymax_auto.isChecked() else self._ymax_spin.value()
+        self.element.y_min = None if self._ymin_auto.isChecked() else self._ymin_spin.number()
+        self.element.y_max = None if self._ymax_auto.isChecked() else self._ymax_spin.number()

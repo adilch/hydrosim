@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QBrush, QPen
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QBrush, QPen
 from PyQt6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel,
+    QCheckBox, QHBoxLayout,
     QLineEdit, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog, COMMON_UNITS
-from hydrosim.gui.styles.theme import FONT_MONO, FONT_UI, TEXT_SECONDARY
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox
+from hydrosim.gui.styles import theme
+from hydrosim.gui.styles.theme import (
+    BORDER_SUBTLE, CAT_STOCK, ON_ACCENT, STORAGE_FILL_TOP, SURFACE_ACTIVE, TEXT_SECONDARY,
+)
+from hydrosim.model import editing
 from hydrosim.model.elements.waterstore import WaterStore
 
 
@@ -35,8 +39,8 @@ class _StorageBar(QWidget):
         w, h = self.width(), self.height()
 
         # Track
-        p.setBrush(QBrush(QColor("#EEF1F5")))
-        p.setPen(QPen(QColor("#E5E7EB"), 1))
+        p.setBrush(QBrush(QColor(SURFACE_ACTIVE)))
+        p.setPen(QPen(QColor(BORDER_SUBTLE), 1))
         p.drawRoundedRect(0, 4, w, h-8, 6, 6)
 
         # Fill
@@ -45,15 +49,15 @@ class _StorageBar(QWidget):
         fw   = int(w * pct)
         if fw > 4:
             grad = QLinearGradient(0, 0, fw, 0)
-            grad.setColorAt(0, QColor("#4aa3da"))
-            grad.setColorAt(1, QColor("#2E86C1"))
+            grad.setColorAt(0, QColor(STORAGE_FILL_TOP))
+            grad.setColorAt(1, QColor(CAT_STOCK))
             p.setBrush(QBrush(grad))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(0, 4, fw, h-8, 6, 6)
 
         # Labels
-        p.setPen(QColor("#6B7280"))
-        p.setFont(QFont(FONT_MONO, 9))
+        p.setPen(QColor(TEXT_SECONDARY))
+        p.setFont(theme.font(12))
         lo_str = f"{self._lo:.0f}"
         hi_str = f"{self._hi:.0f}"
         val_str = f"{self._val:.1f}"
@@ -61,7 +65,7 @@ class _StorageBar(QWidget):
         p.drawText(w - p.fontMetrics().horizontalAdvance(hi_str) - 2, h-2, hi_str)
         # Centre label
         cx = fw // 2
-        p.setPen(QColor("#FFFFFF") if fw > 40 else QColor("#2E86C1"))
+        p.setPen(QColor(ON_ACCENT if fw > 40 else CAT_STOCK))
         p.drawText(cx - 20, h // 2 + 4, val_str)
 
 
@@ -70,7 +74,6 @@ class WaterStoreDialog(BaseElementDialog):
         self._name_field = None
         self._name_err   = None
         super().__init__(element, graph, parent, min_width=500)
-        self.setWindowTitle(f"WaterStore — {element.name}")
 
     def _build_body(self) -> QWidget:
         w, lay = self._body_layout()
@@ -117,7 +120,6 @@ class WaterStoreDialog(BaseElementDialog):
             self.element.upper_bound if self.element.upper_bound is not None else 150.0
         )
         self._unbounded_cb = QCheckBox("Unbounded")
-        self._unbounded_cb.setFont(QFont(FONT_UI, 11))
         self._unbounded_cb.setChecked(self.element.upper_bound is None)
         self._upper_spin.setEnabled(self.element.upper_bound is not None)
         inner.addWidget(self._upper_spin)
@@ -146,13 +148,8 @@ class WaterStoreDialog(BaseElementDialog):
         return w
 
     @staticmethod
-    def _make_spin(value: float) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(-1e9, 1e9)
-        s.setDecimals(4)
-        s.setValue(value)
-        s.setFont(QFont(FONT_MONO, 12))
-        return s
+    def _make_spin(value: float) -> NumberBox:
+        return NumberBox(value, 4, -1e9, 1e9)
 
     def _on_value_change(self) -> None:
         self._update_bar()
@@ -166,9 +163,9 @@ class WaterStoreDialog(BaseElementDialog):
     def _update_bar(self) -> None:
         if not hasattr(self, "_bar"):
             return
-        lo  = self._lower_spin.value()
-        hi  = None if self._unbounded_cb.isChecked() else self._upper_spin.value()
-        val = self._initial_spin.value()
+        lo  = self._lower_spin.number()
+        hi  = None if self._unbounded_cb.isChecked() else self._upper_spin.number()
+        val = self._initial_spin.number()
         self._bar.update_values(lo, hi, val)
 
     def _validate(self) -> list[str]:
@@ -181,10 +178,10 @@ class WaterStoreDialog(BaseElementDialog):
         else:
             self._show_error(self._name_err, "")
 
-        lo  = self._lower_spin.value()
-        val = self._initial_spin.value()
+        lo  = self._lower_spin.number()
+        val = self._initial_spin.number()
         unbounded = self._unbounded_cb.isChecked()
-        hi  = None if unbounded else self._upper_spin.value()
+        hi  = None if unbounded else self._upper_spin.number()
 
         if hi is not None and hi <= lo:
             msg = "Upper bound must be greater than lower bound"
@@ -203,12 +200,13 @@ class WaterStoreDialog(BaseElementDialog):
         return errors
 
     def apply_changes(self) -> None:
-        self.element.name            = self._name_field.text().strip()
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description     = self._desc_field.text().strip()
-        self.element.units           = self._units_field.text().strip() or "m3"
-        self.element.initial_storage = self._initial_spin.value()
-        self.element.lower_bound     = self._lower_spin.value()
+        self.element.units           = self._units_field.text().strip() or "-"
+        self.element.initial_storage = self._initial_spin.number()
+        self.element.lower_bound     = self._lower_spin.number()
         self.element.upper_bound     = (
             None if self._unbounded_cb.isChecked()
-            else self._upper_spin.value()
+            else self._upper_spin.number()
         )
+        self.element._define_ports()   # ports repeat the units

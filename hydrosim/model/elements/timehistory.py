@@ -8,16 +8,16 @@ from hydrosim.model.base import (
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import number_text
 
 
 class TimeHistoryResult(ElementBase):
     """
     Terminal/sink element. Collects connected outputs during simulation.
     compute() is a no-op — the ResultsStore handles data recording.
-    New series ports are added dynamically as connections are made.
     """
 
-    MAX_SERIES = 8
+    GROWING_INPUT = ("series_", 8)
 
     def __init__(
         self,
@@ -48,20 +48,7 @@ class TimeHistoryResult(ElementBase):
         return ElementCategory.RESULT
 
     def _define_ports(self) -> None:
-        self._add_input_port("series_1", "-", "First time series to display", required=True)
-
-    def add_series_port(self) -> str:
-        """
-        Add the next series input port (series_2, series_3 …).
-        Called by ModelGraph when the current last port gets connected.
-        Returns the new port name.
-        """
-        n = len(self._input_ports) + 1
-        if n > self.MAX_SERIES:
-            raise ValueError(f"Maximum {self.MAX_SERIES} series per TimeHistoryResult")
-        port_name = f"series_{n}"
-        self._add_input_port(port_name, "-", f"Series {n} to display", required=False)
-        return port_name
+        self._add_input_port("series_1", "-", "Time series to display", required=True)
 
     def validate(self) -> list[ValidationError]:
         errors = []
@@ -71,8 +58,8 @@ class TimeHistoryResult(ElementBase):
                     code=ERR_INVALID_PARAMETER,
                     element_id=self.id,
                     message=(
-                        f"'{self.name}': y_min ({self.y_min}) must be "
-                        f"less than y_max ({self.y_max})"
+                        f"'{self.name}': Y-axis minimum ({number_text(self.y_min)}) must be "
+                        f"less than maximum ({number_text(self.y_max)})"
                     ),
                 ))
         return errors

@@ -1,0 +1,1580 @@
+"""Changes to a model (hydrosim.model.editing)."""
+import pytest
+
+from hydrosim.engine.runner import SimulationRunner
+from hydrosim.model import editing, snapshot
+from hydrosim.model.base import Connection, SimulationSettings
+from hydrosim.model.elements import ELEMENT_TYPES
+from hydrosim.model.elements.constant    import Constant
+from hydrosim.model.elements.expression  import Expression
+from hydrosim.model.elements.lag         import Lag
+from hydrosim.model.elements.reservoir   import Reservoir
+from hydrosim.model.elements.selector    import Selector
+from hydrosim.model.elements.splitter    import Splitter
+from hydrosim.model.elements.timehistory import TimeHistoryResult
+from hydrosim.model.elements.waterstore  import WaterStore
+from hydrosim.model.graph import ModelGraph
+from hydrosim.model.serialiser import ModelSerialiser
+from hydrosim.model.validator import ModelValidator
+from tests.helpers import run_settings
+from tests.test_elements.test_field_element import Dam, Sample
+from tests.test_model.test_examples import EXAMPLES
+
+
+def model(**formulas):
+    """Constants Rain, Rainfall, Max and store S; one Expression per keyword, inputs linked by hand.
+    Returns the graph and the first Expression."""
+    g = ModelGraph()
+    for name in ("Rain", "Rainfall", "Max"):
+        g.add_element(Constant(name=name, value=1.0))
+    g.add_element(WaterStore(name="S"))
+    expressions = []
+    for name, formula in formulas.items():
+        x = Expression(name=name, formula=formula)
+        g.add_element(x)
+        expressions.append(x)
+        for port in x.input_ports:
+            source_name, _, output = port.partition(".")
+            source = g.get_element_by_name(source_name)
+            if source is None:
+                continue  # an unknown name stays unlinked
+            output = output or ("storage" if source.is_stock() else "value")
+            g.add_connection(Connection("", source.id, output, x.id, port))
+    return g, expressions[0]
+
+
+def _sources(g, element):
+    return {c.id: (c.from_element_id, c.from_port_name)
+            for c in g.get_connections_to(element.id)}
+
+
+def _link_ports(g, element):
+    return {c.to_port_name for c in g.get_connections_to(element.id)}
+
+
+def inputs(g, x):
+    """{input: (source name, output)} for the linked inputs of x."""
+    return {c.to_port_name: (g.get_element(c.from_element_id).name, c.from_port_name)
+            for c in g.get_connections_to(x.id)}
+
+
+def by_name(g, name):
+    return g.get_element_by_name(name)
+
+
+def state(g):
+    """Everything about a model that an edit could change."""
+    settings = SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+    data = ModelSerialiser.to_dict(g, settings)
+    ports = {el.id: list(el.all_ports) for el in g.elements.values()}
+    return data["elements"], data["connections"], ports, set(g._nx_graph.edges)
+
+
+def reopened(g):
+    """state() after the model was saved and opened, which undo and a run do too."""
+    settings = SimulationSettings(0.0, 10.0, 1.0, "elapsed", None)
+    return state(snapshot.restore(snapshot.take(g, settings))[0])
+
+
+def refused(g, edit, *args):
+    """The message of an edit that must be refused and must change nothing."""
+    before = state(g)
+    with pytest.raises(editing.EditError) as caught:
+        edit(g, *args)
+    assert state(g) == before
+    return str(caught.value)
+
+
+# ── Renaming ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("old, new, before, after", [
+    ("Rain", "Wet", "Rain * 2 + Rainfall", "Wet * 2 + Rainfall"),
+    ("Rain", "Wet", "rain * 2", "Wet * 2"),
+    ("Max", "Top", "max(Max, 1)", "max(Top, 1)"),
+    ("S", "Lake", "S.overflow + S", "Lake.overflow + Lake"),
+])
+def test_rename_updates_formulas_and_keeps_links(old, new, before, after):
+    g, x = model(X=before)
+    links = _sources(g, x)
+    editing.rename(g, g.get_element_by_name(old).id, new)
+    assert x.formula == after
+    assert _sources(g, x) == links
+    assert _link_ports(g, x) == set(x.input_ports)
+
+
+def test_rename_updates_every_expression():
+    g, x = model(X="Rain * 2", Y="1 + Rain")
+    y = g.get_element_by_name("Y")
+    editing.rename(g, g.get_element_by_name("Rain").id, "Wet")
+    assert (x.formula, y.formula) == ("Wet * 2", "1 + Wet")
+    assert _link_ports(g, y) == set(y.input_ports) == {"Wet"}
+
+
+def test_rename_merges_two_spellings():
+    g, x = model(X="rain + Rain")
+    first = g.get_connections_to(x.id)[0]
+    editing.rename(g, g.get_element_by_name("Rain").id, "Wet")
+    assert x.formula == "Wet + Wet"
+    assert list(x.input_ports) == ["Wet"]
+    assert [c.id for c in g.get_connections_to(x.id)] == [first.id]
+    assert g.get_execution_order()[-1] is x
+
+
+@pytest.mark.parametrize("formula, by_hand, new, left, removed", [
+    # In both spellings it is Rain, but one of the two reads something else
+    ("Rain + rain", {"rain": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("rain + Rain", {"rain": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("Rain + rain", {"rain": "Max"}, "RAIN", {}, ["RAIN.value → X", "Max.value → X"]),
+    ("Rain + rain", {"Rain": None, "rain": "Max"}, "Wet", {}, ["Max.value → X"]),
+    ("Rain + rain", {"Rain": "Rainfall", "rain": "Max"}, "Wet", {}, ["Max.value → X", "Rainfall.value → X"]),
+    # So does the input that had the new name already
+    ("Rain + Wet", {"Wet": "Max"}, "Wet", {}, ["Wet.value → X", "Max.value → X"]),
+    ("Rain + Wet", {"Rain": None, "Wet": "Max"}, "Wet", {}, ["Max.value → X"]),
+    ("Rain + Wet", {"Rain": "Max"}, "Wet", {}, ["Max.value → X"]),
+    # They read the same, and one link is for both
+    ("Rain + rain", {"Rain": "Max", "rain": "Max"}, "Wet", {"Wet": ("Max", "value")}, []),
+    ("Rain + Wet", {"Wet": "Rain"}, "Wet", {"Wet": ("Wet", "value")}, []),
+    ("Rain + rain", {"rain": None}, "Wet", {"Wet": ("Wet", "value")}, []),
+    # They stay two
+    ("Rain + S.overflow", {"Rain": "Max"}, "Wet", {"Wet": ("Max", "value"), "S.overflow": ("S", "overflow")}, []),
+])
+def test_rename_of_inputs_that_become_one_but_read_two_outputs(formula, by_hand, new, left, removed):
+    """No formula reads another value than before without a word."""
+    g, x = model(X=formula)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name in by_hand])
+    for port, source in by_hand.items():
+        if source:
+            editing.link(g, by_name(g, source).id, "value", x.id, port)
+    assert sorted(editing.rename(g, by_name(g, "Rain").id, new)) == sorted(removed)
+    assert inputs(g, x) == left and list(x.input_ports)[0] == new
+    assert reopened(g) == state(g)
+
+
+def test_rename_returns_no_links_if_none_is_removed():
+    g, x = model(X="Rain * 2")
+    rain = by_name(g, "Rain").id
+    assert editing.rename(g, rain, "Rain") == editing.rename(g, rain, "RAIN") == editing.rename(g, rain, "Wet") == []
+
+
+@pytest.mark.parametrize("old, new, before, after", [
+    ("Rain", "Wet", "Rain * 2", "Wet * 2"),
+    ("Rain", "RAIN", "rain * 2 + Rain.value", "RAIN * 2 + RAIN.value"),
+    ("S", "Lake", "S.overflow - s", "Lake.overflow - Lake"),
+    ("Rain", "Wet", "Rain + Wet", "Wet + Wet"),     # it was open before it got the name that is new
+])
+def test_rename_leaves_an_open_input_open(old, new, before, after):
+    """The user removed its link, and did not ask for another one."""
+    g, x = model(X=before)
+    editing.delete(g, [], g.connections)
+    editing.rename(g, by_name(g, old).id, new)
+    assert x.formula == after and inputs(g, x) == {}
+
+
+def test_rename_links_only_what_waited_for_the_new_name():
+    g, x = model(X="Rain + wet + Wet.nothing", Y="Rain + Wet")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert x.formula == "Wet + wet + Wet.nothing"
+    assert inputs(g, x) == {"wet": ("Wet", "value")}
+    assert inputs(g, by_name(g, "Y")) == {"Wet": ("Wet", "value")}
+
+
+def test_rename_leaves_an_output_after_a_spaced_dot():
+    g, x = model(X="S . overflow * 2")
+    editing.add(g, Constant(name="overflow"))
+    editing.rename(g, by_name(g, "overflow").id, "Wet")
+    assert x.formula == "S . overflow * 2"
+    assert inputs(g, x) == {"S.overflow": ("S", "overflow")}
+
+
+def test_rename_to_the_same_name_changes_nothing():
+    g, x = model(X="rain + Rain")
+    editing.rename(g, g.get_element_by_name("Rain").id, "Rain")
+    assert x.formula == "rain + Rain"
+    assert _link_ports(g, x) == {"rain", "Rain"}
+
+
+@pytest.mark.parametrize("old, before, after", [
+    # Models made before reserved names were refused may hold such elements
+    ("t", "t.overflow + t", "Lake.overflow + t"),
+    ("max", "max(max.overflow, 1)", "max(Lake.overflow, 1)"),
+    ("if", "1 if Rain else 2", "1 if Rain else 2"),
+])
+def test_rename_from_a_reserved_name_leaves_formula_words(old, before, after):
+    g = ModelGraph()
+    store = WaterStore(name=old)
+    x = Expression(name="X", formula=before)
+    g.add_element(store)
+    g.add_element(x)
+    editing.rename(g, store.id, "Lake")
+    assert x.formula == after
+
+
+@pytest.mark.parametrize("before, after", [
+    ("(S).overflow + (S)", "(Lake).overflow + (Lake)"),
+    ("(S\n . overflow  # of S\n)", "(Lake\n . overflow  # of S\n)"),
+])
+def test_rename_with_brackets_and_line_breaks(before, after):
+    g, x = model(X=before)
+    links = _sources(g, x)
+    assert links
+    editing.rename(g, by_name(g, "S").id, "Lake")
+    assert x.formula == after and _sources(g, x) == links
+    assert reopened(g) == state(g)
+
+
+def test_rename_with_two_names_that_differ_in_case():
+    """Only a file that was changed by hand has them. A formula follows the one that it spells."""
+    g = ModelGraph()
+    first, second = Constant("Rain", 1.0), Constant("rain", 2.0)
+    x = Expression("X", "Rain + rain + RAIN")
+    for element in (first, second, x):
+        g.add_element(element)
+    for source, port in ((first, "Rain"), (second, "rain"), (first, "RAIN")):
+        editing.link(g, source.id, "value", x.id, port)
+    editing.rename(g, second.id, "Wet")
+    assert x.formula == "Rain + Wet + RAIN"
+    assert inputs(g, x) == {"Rain": ("Rain", "value"), "Wet": ("Wet", "value"), "RAIN": ("Rain", "value")}
+    editing.rename(g, first.id, "Dry")      # the only one now, in any case
+    assert x.formula == "Dry + Wet + Dry"
+
+
+def test_formulas_that_cannot_be_read():
+    """rename() leaves them alone, and this tells which ones they are."""
+    g, x = model(X="Rain + ", Y="max(rain, 2", Z="Rain * 2", U="Rainfall +", V="S.overflow + 1  # Rain",
+                 W="Rain " + "+ 1" * 40_000, T="'Rain' + 1", R="")
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert (x.formula, by_name(g, "Z").formula) == ("Rain + ", "Wet * 2")
+    assert editing.formulas_left_alone(g, "Rain") == ["X", "Y", "W", "T"]
+    assert editing.formulas_left_alone(g, "Snow") == []
+
+
+@pytest.mark.parametrize("new_name, is_left", [("Rain_at_Penrith", True), ("Rain_gauge", True), ("Snow", False)])
+def test_a_formula_that_a_new_name_would_make_too_long(new_name, is_left):
+    """It stays as it is, and so do its links. This is told with those that cannot be read."""
+    long = "Rain" + " + RAIN" * 1_400
+    long += " " * (10_000 - len(long))
+    g, x = model(X=long, Y="Rain * 2", Z="Rain +", V="S.overflow + 1  # Rain")
+    before = inputs(g, x)
+    editing.rename(g, by_name(g, "Rain").id, new_name)
+    assert (x.formula == long) == is_left and by_name(g, "Y").formula == f"{new_name} * 2"
+    assert editing.formulas_left_alone(g, "Rain") == (["X", "Z"] if is_left else ["Z"])
+    if is_left:
+        assert before == dict.fromkeys(("Rain", "RAIN"), ("Rain", "value"))
+        assert inputs(g, x) == dict.fromkeys(("Rain", "RAIN"), (new_name, "value"))
+
+
+def test_formulas_that_name_another_element_are_not_left_alone():
+    """A file that was changed by hand can have Rain and rain. The formulas of rain are fine."""
+    g, x = model(X="rain * 2", Y="RAIN + 1", Z="rain +", V="Rain +", W="Rain" + " " * 9_990 + "* 2")
+    g.add_element(Constant("rain", 2.0))
+    editing.rename(g, by_name(g, "Rain").id, "Rain_gauge")
+    assert x.formula == "rain * 2" and by_name(g, "W").formula.startswith("Rain  ")
+    assert editing.formulas_left_alone(g, "Rain") == ["V", "W"]
+    editing.rename(g, by_name(g, "rain").id, "Snow")        # the only one now, in any case
+    assert (x.formula, by_name(g, "Y").formula) == ("Snow * 2", "Snow + 1")
+    assert editing.formulas_left_alone(g, "rain") == ["Z", "V"]
+
+
+def test_a_link_to_a_formula_that_stays_as_it_is():
+    """With the new name it would be too long, so its two spellings do not become one input."""
+    g, x = model(X="Rain + rain" + " " * 9_985)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == "rain"])
+    editing.link(g, by_name(g, "Max").id, "value", x.id, "rain")
+    assert editing.rename(g, by_name(g, "Rain").id, "Rain_at_Penrith") == []
+    assert inputs(g, x) == {"Rain": ("Rain_at_Penrith", "value"), "rain": ("Max", "value")}
+
+
+@pytest.mark.parametrize("name", ["", "2nd", "a b", "Rainfall", "rainfall", "max", "t", "if"])
+def test_rename_refuses_bad_names(name):
+    g, x = model(X="Rain * 2")
+    with pytest.raises(editing.EditError):
+        editing.rename(g, g.get_element_by_name("Rain").id, name)
+    assert x.formula == "Rain * 2" and g.get_element_by_name("Rain")
+
+
+# ── name_problem ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name, problem", [
+    (" ", "Name is required"),
+    ("2nd", "Name must start with a letter/underscore and contain only "
+            "letters, digits, underscores"),
+    ("rain", "Name 'rain' is already used by another element"),
+    ("max", "Name 'max' has its own meaning in formulas and cannot be used"),
+    ("lambda", "Name 'lambda' has its own meaning in formulas and cannot be used"),
+    ("__Wet", "Name must not start with two underscores"),
+    ("_Wet", ""),
+    ("Wet__soil", ""),
+    ("Wet", ""),
+])
+def test_name_problem_for_a_new_element(name, problem):
+    g, _ = model(X="1")
+    assert editing.name_problem(g, name) == problem
+
+
+@pytest.mark.parametrize("name", ["max", "__Wet"])
+def test_present_name_is_always_fine(name):
+    g = ModelGraph()
+    old = Constant(name=name, value=1.0)
+    g.add_element(old)
+    assert editing.name_problem(g, name, old.id) == ""
+
+
+# ── Formulas and links ────────────────────────────────────────────────────────
+
+def test_formula_links_follow_the_text():
+    g, x = model(X="Rain * 2")
+    kept = g.get_connections_to(x.id)[0].id
+    editing.set_formula(g, x.id, "Rain + S.overflow + S")
+    assert inputs(g, x) == {"Rain": ("Rain", "value"), "S.overflow": ("S", "overflow"), "S": ("S", "storage")}
+    assert kept in g.connections
+    editing.set_formula(g, x.id, "S * 2")
+    assert inputs(g, x) == {"S": ("S", "storage")}
+
+
+def test_existing_link_is_not_repointed():
+    g, x = model(X="Rain")
+    s = by_name(g, "S")
+    editing.set_formula(g, x.id, "S * 2")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    by_hand = editing.link(g, s.id, "overflow", x.id, "S")
+    editing.set_formula(g, x.id, "S * 3")
+    assert inputs(g, x) == {"S": ("S", "overflow")}
+    assert by_hand.id in g.connections
+
+
+def test_link_by_hand_is_kept_where_the_name_would_loop():
+    g, x = model(X="Y", Y="X")
+    editing.link(g, by_name(g, "S").id, "storage", x.id, "Y")
+    editing.set_formula(g, x.id, "Y * 2")
+    assert inputs(g, x) == {"Y": ("S", "storage")}
+
+
+def test_links_are_matched_by_exact_name_first():
+    g, x = model(X="rain + Rain")
+    lower, exact = (g.get_connections_to_port(x.id, port)[0].id for port in ("rain", "Rain"))
+    editing.set_formula(g, x.id, "RAIN + Rain")
+    assert g.get_connection(exact).to_port_name == "Rain"
+    assert g.get_connection(lower).to_port_name == "RAIN"
+    editing.set_formula(g, x.id, "rain + RAIN")
+    assert g.get_connection(exact).to_port_name == "rain"
+    assert g.get_connection(lower).to_port_name == "RAIN"
+
+
+def test_bare_reservoir_name_links_volume():
+    g, x = model(X="Rain")
+    editing.add(g, Reservoir(name="R"))
+    editing.set_formula(g, x.id, "R")
+    assert inputs(g, x) == {"R": ("R", "volume")}
+
+
+def test_names_and_outputs_are_found_in_any_case():
+    g, x = model(X="Rain")
+    editing.set_formula(g, x.id, "rainfall + s.Overflow")
+    assert inputs(g, x) == {"rainfall": ("Rainfall", "value"), "s.Overflow": ("S", "overflow")}
+
+
+def test_names_without_a_value_stay_unlinked():
+    g, x = model(X="Rain")
+    editing.add(g, TimeHistoryResult(name="Plot"))
+    formula = "Rain + Unknown + S.unknown + Plot"
+    assert editing.formula_problem(g, x.id, formula) == ""
+    editing.set_formula(g, x.id, formula)
+    assert list(x.input_ports) == ["Rain", "Unknown", "S.unknown", "Plot"]
+    assert inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+@pytest.mark.parametrize("formula", ["Rain * (", "", "[Rain]"])
+def test_formula_with_a_syntax_error_is_refused(formula):
+    g, x = model(X="Rain * 2")
+    message = refused(g, editing.set_formula, x.id, formula)
+    assert message and message == editing.formula_problem(g, x.id, formula)
+    assert x.formula == "Rain * 2" and inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_formula_that_loops_is_refused():
+    g, x = model(X="Rain", Y="X * 2")
+    message = refused(g, editing.set_formula, x.id, "Y")
+    assert "'X'" in message and "'Y'" in message
+    for itself in ("X + 1", "x + 1", "X.value"):
+        assert "'X'" in refused(g, editing.set_formula, x.id, itself)
+    assert x.formula == "Rain" and inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_formula_that_loops_through_another_is_refused():
+    g, x = model(X="Rain", Y="X * 2", Z="Y + S")
+    message = refused(g, editing.set_formula, x.id, "Rain + Z")
+    assert "'X'" in message and "'Z'" in message
+
+
+def test_formula_reading_a_store_it_feeds_is_allowed():
+    g, x = model(X="Rain")
+    editing.link(g, x.id, "value", by_name(g, "S").id, "inflow")
+    editing.set_formula(g, x.id, "S * 0.1")
+    assert inputs(g, x) == {"S": ("S", "storage")}
+
+
+def test_would_loop():
+    g, x = model(X="Rain", Y="X * 2")
+    y, s = by_name(g, "Y"), by_name(g, "S")
+    editing.link(g, y.id, "value", s.id, "inflow")
+    assert g.would_loop(y.id, x.id)
+    assert g.would_loop(x.id, x.id)
+    assert not g.would_loop(x.id, y.id)
+    assert not g.would_loop(s.id, x.id)
+
+
+# ── Linking by hand ───────────────────────────────────────────────────────────
+
+def test_link():
+    g, x = model(X="Rain")
+    s = by_name(g, "S")
+    made = editing.link(g, x.id, "value", s.id, "inflow")
+    assert g.connections[made.id] is made
+    assert inputs(g, s) == {"inflow": ("X", "value")}
+
+
+def test_links_that_are_not_possible_are_refused():
+    g, y = model(Y="Rain", X="Rain + Y")
+    rain, s, x = (by_name(g, name).id for name in ("Rain", "S", "X"))
+    assert "already connected" in refused(g, editing.link, s, "storage", x, "Rain")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(y.id)])
+    assert "nope" in refused(g, editing.link, s, "nope", y.id, "Rain")
+    assert "nope" in refused(g, editing.link, rain, "value", y.id, "nope")
+    refused(g, editing.link, s, "overflow", s, "inflow")
+    refused(g, editing.link, "gone", "value", s, "inflow")
+    message = refused(g, editing.link, x, "value", y.id, "Rain")   # X uses Y
+    assert "'X'" in message and "'Y'" in message
+
+
+# ── Adding, deleting and moving ───────────────────────────────────────────────
+
+def test_main_output():
+    assert editing.main_output(Constant(name="C")) == "value"
+    assert editing.main_output(Expression(name="X", formula="C")) == "value"
+    assert editing.main_output(WaterStore(name="S")) == "storage"
+    assert editing.main_output(Reservoir(name="R")) == "volume"
+    assert editing.main_output(TimeHistoryResult(name="Plot")) is None
+
+
+def test_add_links_the_formulas_that_name_the_element():
+    g, x = model(X="Rain + Wet")
+    editing.add(g, Constant(name="Wet"))
+    editing.add(g, Expression(name="Y", formula="x + S.deficit"))
+    assert inputs(g, x)["Wet"] == ("Wet", "value")
+    assert inputs(g, by_name(g, "Y")) == {"x": ("X", "value"), "S.deficit": ("S", "deficit")}
+
+
+def test_added_formula_that_would_loop_stays_unlinked():
+    g, x = model(X="Y")
+    y = Expression(name="Y", formula="X + Y")
+    editing.add(g, y)
+    assert not g.has_cycle()
+    assert inputs(g, y) == {"X": ("X", "value")} and inputs(g, x) == {}
+
+
+def test_add_refuses_a_bad_name_or_a_known_id():
+    g, x = model(X="Rain")
+    assert "rain" in refused(g, editing.add, Constant(name="rain"))
+    refused(g, editing.add, Constant(name="2nd"))
+    refused(g, editing.add, Constant(name="Wet", element_id=x.id))
+
+
+def test_delete():
+    g, x = model(X="Rain * Rainfall", Y="Rain + S")
+    rain, y = by_name(g, "Rain"), by_name(g, "Y")
+    link = g.get_connections_to_port(x.id, "Rainfall")[0].id
+    editing.delete(g, [rain.id], [link])
+    assert rain.id not in g.elements and link not in g.connections
+    assert inputs(g, x) == {} and inputs(g, y) == {"S": ("S", "storage")}
+    assert (x.formula, y.formula) == ("Rain * Rainfall", "Rain + S")
+    before = state(g)
+    editing.delete(g, [rain.id], [link])
+    assert state(g) == before
+
+
+def test_new_element_with_the_missing_name_is_linked():
+    g, x = model(X="Rain * 2")
+    editing.delete(g, [by_name(g, "Rain").id])
+    c = Constant(name="C")
+    editing.add(g, c)
+    assert inputs(g, x) == {}
+    editing.rename(g, c.id, "Rain")
+    assert inputs(g, x) == {"Rain": ("Rain", "value")}
+
+
+def test_new_name_that_would_loop():
+    g, x = model(X="Rain * 2", Y="X")
+    editing.delete(g, [by_name(g, "Rain").id])
+    editing.rename(g, by_name(g, "Y").id, "Rain")
+    assert by_name(g, "Rain").formula == "X"
+    assert inputs(g, x) == {} and not g.has_cycle()
+
+
+def test_free_name_after_delete():
+    g = ModelGraph()
+    for _ in range(2):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    assert [el.name for el in g.elements.values()] == ["Constant_1", "Constant_2"]
+    editing.delete(g, [by_name(g, "Constant_1").id])
+    assert editing.free_name(g, "Constant") == "Constant_1"
+    editing.add(g, Expression(name="X", formula="constant_1.value * 2"))
+    assert editing.free_name(g, "Constant") == "Constant_3"
+
+
+def test_new_elements_after_a_delete_have_different_names():
+    g = ModelGraph()
+    for _ in range(3):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    editing.delete(g, [by_name(g, "Constant_1").id])
+    for _ in range(2):
+        editing.add(g, Constant(name=editing.free_name(g, "Constant")))
+    assert len({el.name for el in g.elements.values()}) == 4
+
+
+def test_move():
+    g, x = model(X="Rain")
+    rain = by_name(g, "Rain")
+    editing.move(g, {x.id: (40.0, -20.0), "gone": (1.0, 1.0)})
+    assert x.position == (40.0, -20.0) and rain.position == (0.0, 0.0)
+
+
+def test_describe():
+    g, x = model(X="Rain")
+    editing.describe(g, x.id, "Twice the rain")
+    assert x.description == "Twice the rain"
+
+
+# ── Values of the elements with fields ────────────────────────────────────────
+
+def test_set_parameters():
+    g, x = model(X="Rain")
+    lag = Lag("L")
+    g.add_element(lag)
+    assert editing.set_parameters(g, lag.id, {"days": 3, "units": "ML"}) == []
+    assert lag.parameters() == {"days": 3, "starting_value": 0, "units": "ML"}
+    assert lag.output_ports["value"].units == "ML"
+
+
+@pytest.mark.parametrize("values, message", [
+    ({"days": 0}, "'L': Delay (days) must be above 0"),
+    ({"units": "ML", "days": "2"}, "'L': Delay (days) must be a number"),
+    ({"starting_value": None, "days": 0}, "'L': Starting value must be a number"),
+])
+def test_set_parameters_refuses(values, message):
+    g, x = model(X="Rain")
+    lag = Lag("L", days=2)
+    g.add_element(lag)
+    ports = dict(lag.all_ports)
+    assert refused(g, editing.set_parameters, lag.id, values) == message
+    assert lag.all_ports == ports
+
+
+def test_set_parameters_refuses_an_unknown_key():
+    g, _ = model(X="Rain")
+    lag = Lag("L")
+    g.add_element(lag)
+    with pytest.raises(TypeError, match="colour"):
+        editing.set_parameters(g, lag.id, {"days": 3, "colour": 1})
+    assert lag.days == 1
+
+
+def test_set_parameters_changes_the_links(monkeypatch):
+    """The number of outputs of a Sample is one of its values."""
+    monkeypatch.setitem(ELEMENT_TYPES, "Sample", Sample)
+    g, x = model(X="Smp.out_1 + Smp.out_3")
+    sample, chart = Sample("Smp", count=2), TimeHistoryResult("Chart")
+    editing.add(g, sample)
+    g.add_element(chart)
+    editing.link(g, sample.id, "out_2", chart.id, "series_1")
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1")}
+
+    assert editing.set_parameters(g, sample.id, {"count": 3}) == []
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1"), "Smp.out_3": ("Smp", "out_3")}
+    assert editing.set_parameters(g, sample.id, {"count": 1}) == ["Smp.out_2 → Chart", "Smp.out_3 → X"]
+    assert inputs(g, x) == {"Smp.out_1": ("Smp", "out_1")} and inputs(g, chart) == {}
+
+
+def test_set_parameters_to_the_same_values_changes_nothing():
+    """As with a rename: a link that was removed by hand stays away."""
+    g, x = model(X="L * 2")
+    lag = Lag("L", days=2)
+    editing.add(g, lag)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    before = state(g)
+    assert editing.set_parameters(g, lag.id, lag.parameters()) == []
+    assert state(g) == before
+    assert editing.set_parameters(g, lag.id, {"days": 3}) == []
+    assert lag.days == 3 and inputs(g, x) == {}
+
+
+# ── Outlets ───────────────────────────────────────────────────────────────────
+
+def test_renaming_an_outlet_keeps_links_and_formulas():
+    g, chart, x = ModelGraph(), TimeHistoryResult("Chart_1"), Expression("X", "Weir.Town * 2")
+    weir = Splitter("Weir", outlets=[["Town", 0.2], ["Farm", 0.3]])
+    for element in (weir, chart, x):
+        editing.add(g, element)
+    editing.link(g, weir.id, "Town", chart.id, "series_1")
+    ids = set(g.connections)
+
+    assert editing.set_parameters(g, weir.id, {"outlets": [["City", 0.2], ["Farm", 0.3]]}) == []
+    assert x.formula == "Weir.City * 2" and set(g.connections) == ids
+    assert inputs(g, chart) == {"series_1": ("Weir", "City")}
+    assert inputs(g, x) == {"Weir.City": ("Weir", "City")}
+
+
+def test_removing_an_outlet_removes_its_links():
+    g, chart, x = ModelGraph(), TimeHistoryResult("Chart_1"), Expression("X", "Weir.Town * 2")
+    weir = Splitter("Weir", outlets=[["Town", 0.2], ["Farm", 0.3]])
+    for element in (weir, chart, x):
+        editing.add(g, element)
+    editing.link(g, weir.id, "Town", chart.id, "series_1")
+    removed = editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.3]]})
+    assert sorted(removed) == ["Weir.Town → Chart_1", "Weir.Town → X"]
+    assert g.connections == {} and x.formula == "Weir.Town * 2"
+    # It is linked again by its name when it comes back
+    editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.1], ["Farm", 0.3]]})
+    assert inputs(g, x) == {"Weir.Town": ("Weir", "Town")}
+
+
+def dam_model(formula="Dam.Town - Dam.Farm"):
+    """
+    Constant A feeds inflow_1 of a Dam, B and C the demands of its outlets Town (1) and
+    Farm (2), which are linked to series 1 and 2 of a chart and are used by X. Other
+    things are called Town as well: a Constant, and an outlet of another element.
+    """
+    g, dam, chart, x = ModelGraph(), Dam("Dam"), TimeHistoryResult("Chart"), Expression("X", formula)
+    others = [Constant(name=n, value=1.0) for n in ("A", "B", "C", "Town")]
+    weir, big = Splitter("Weir", outlets=[["Town", 0.5]]), Dam("BigDam")
+    for element in (dam, chart, *others, weir, big, x):
+        editing.add(g, element)
+    for source, port in zip(others, ("inflow_1", "Town_demand", "Farm_demand")):
+        editing.link(g, source.id, "value", dam.id, port)
+    for port, series in (("Town", "series_1"), ("Farm", "series_2")):
+        editing.link(g, dam.id, port, chart.id, series)
+    return g, dam, chart, x
+
+
+@pytest.mark.parametrize("before, after", [
+    ("Dam.Town * 2", "Dam.City * 2"),
+    ("Dam . Town + Dam.Farm", "Dam . City + Dam.Farm"),
+    ("(Dam\n  .\tTown)", "(Dam\n  .\tCity)"),
+    ("dam.TOWN + Town", "dam.City + Town"),
+    ("Weir.Town - Dam.Town", "Weir.Town - Dam.City"),
+    ("BigDam.Town + Dam.Town/BigDam.Farm", "BigDam.Town + Dam.City/BigDam.Farm"),
+    ("max(Dam.Town, Dam) + 1", "max(Dam.City, Dam) + 1"),
+    ("Dam.Town + Dam.town + DAM.Town", "Dam.City + Dam.City + DAM.City"),
+    ("Town + BigDam.Town + Weir . Town", "Town + BigDam.Town + Weir . Town"),
+])
+def test_renaming_an_outlet_changes_only_that_word(before, after):
+    g, dam, chart, x = dam_model(before)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert x.formula == after
+    # Every input still has the link of what it names
+    assert set(inputs(g, x)) == set(x.input_ports)
+    for reference, (name, output) in inputs(g, x).items():
+        source, port = editing.named_output(g, reference)
+        assert (source.name, port) == (name, output)
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("Dam.Townsend + Dam.Town", "Dam.Townsend + Dam.City"),
+    ("Dam.Town+Dam.Old_Town+Dam.Townsend", "Dam.City+Dam.Old_Town+Dam.Townsend"),
+])
+def test_renaming_an_outlet_that_is_part_of_another_name(formula, expected):
+    g, dam, chart, x = dam_model("1")
+    users = [["Town", 1], ["Townsend", 2], ["Old_Town", 3]]
+    editing.set_parameters(g, dam.id, {"users": users})
+    editing.set_formula(g, x.id, formula)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], *users[1:]]}) == []
+    assert x.formula == expected
+    assert set(inputs(g, x)) == set(x.input_ports)
+
+
+@pytest.mark.parametrize("new", ["City", "TOWN", "Farmer"])
+def test_every_link_of_a_renamed_outlet_stays(new, monkeypatch):
+    monkeypatch.setitem(ELEMENT_TYPES, "Dam", Dam)
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    # The number of another outlet may change at the same time
+    assert editing.set_parameters(g, dam.id, {"users": [[new, 1], ["Farm", 7]], "units": "ML"}) == []
+    assert set(g.connections) == ids
+    assert inputs(g, dam) == {
+        "inflow_1": ("A", "value"), f"{new}_demand": ("B", "value"), "Farm_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", new), "series_2": ("Dam", "Farm")}
+    assert x.formula == f"Dam.{new} - Dam.Farm"
+    assert list(dam.input_ports) == ["rain", "inflow_1", "inflow_2", f"{new}_demand", "Farm_demand"]
+    settings = SimulationSettings(0.0, 1.0, 1.0, "elapsed", None)
+    restored, _, _ = ModelSerialiser.from_dict(ModelSerialiser.to_dict(g, settings))
+    assert state(restored) == state(g)
+
+
+def test_two_outlets_swap_their_names():
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    assert editing.set_parameters(g, dam.id, {"users": [["Farm", 1], ["Town", 2]]}, [0, 1]) == []
+    assert set(g.connections) == ids
+    assert inputs(g, dam) == {
+        "inflow_1": ("A", "value"), "Farm_demand": ("B", "value"), "Town_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Farm"), "series_2": ("Dam", "Town")}
+    assert x.formula == "Dam.Farm - Dam.Town"
+    assert inputs(g, x) == {"Dam.Farm": ("Dam", "Farm"), "Dam.Town": ("Dam", "Town")}
+
+
+@pytest.mark.parametrize("users", [
+    [["Farm", 2], ["Town", 1]], [["Farm", 1], ["Town", 2]], [["Farm", 8], ["Mill", 1], ["Town", 9]],
+], ids=["order", "numbers", "one more"])
+def test_an_outlet_that_keeps_its_name_is_the_same_one(users):
+    """In a call from code, that does not say which row is which."""
+    g, dam, chart, x = dam_model()
+    before = [inputs(g, element) for element in (dam, chart, x)]
+    assert editing.set_parameters(g, dam.id, {"users": users}) == []
+    assert [inputs(g, element) for element in (dam, chart, x)] == before
+    assert x.formula == "Dam.Town - Dam.Farm"
+
+
+@pytest.mark.parametrize("users, rows", [
+    ([["City", 9], ["Farm", 2]], None),                     # another number: another outlet
+    ([["City", 1], ["Farm", 2], ["Mill", 3]], None),        # another number of rows
+    ([["Farm", 2], ["City", 1]], None),                     # another place
+    ([["Farm", 2]], None),
+    ([["City", 1], ["Farm", 2]], [None, 1]),                # another row, as the form says
+    ([["Farm", 1]], [1]),
+])
+def test_an_outlet_that_is_gone_loses_its_links(users, rows):
+    g, dam, chart, x = dam_model()
+    removed = editing.set_parameters(g, dam.id, {"users": users}, rows)
+    assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart", "Dam.Town → X"]
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Farm_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Farm")}
+    assert x.formula == "Dam.Town - Dam.Farm" and inputs(g, x) == {"Dam.Farm": ("Dam", "Farm")}
+
+
+def test_a_name_that_passes_to_another_outlet():
+    """The old Town is gone, and what was Farm is called Town: only its links remain."""
+    g, dam, chart, x = dam_model("Dam.Farm")
+    removed = editing.set_parameters(g, dam.id, {"users": [["Mill", 9], ["Town", 2]]}, [None, 1])
+    assert sorted(removed) == ["B.value → Dam", "Dam.Town → Chart"]
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), "Town_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", "Town")}
+    assert x.formula == "Dam.Town" and inputs(g, x) == {"Dam.Town": ("Dam", "Town")}
+
+
+@pytest.mark.parametrize("users, rows, town, farm", [
+    ([["Mill", 9], ["Town", 2]], [0, 1], "Mill", "Town"),       # typed over
+    ([["Mill", 9], ["City", 8]], [1, 0], "City", "Mill"),
+    ([["Farm", 1], ["Mill", 9], ["Town", 1]], [0, None, 1], "Farm", "Town"),
+    ([["TOWN", 1], ["Town_2", 5]], [0, 1], "TOWN", "Town_2"),
+])
+def test_a_row_that_was_there_is_the_same_outlet(users, rows, town, farm):
+    """Whatever changed in it, as long as the caller says which one it was."""
+    g, dam, chart, x = dam_model()
+    ids = set(g.connections)
+    assert editing.set_parameters(g, dam.id, {"users": users}, rows) == []
+    assert set(g.connections) == ids and dam.parameters()["users"] == users
+    assert inputs(g, dam) == {"inflow_1": ("A", "value"), f"{town}_demand": ("B", "value"),
+                              f"{farm}_demand": ("C", "value")}
+    assert inputs(g, chart) == {"series_1": ("Dam", town), "series_2": ("Dam", farm)}
+    assert x.formula == f"Dam.{town} - Dam.{farm}" and len(inputs(g, x)) == 2
+
+
+@pytest.mark.parametrize("rows, gone", [([None, 1], ["Town"]), ([None, None], ["Town", "Farm"])])
+def test_an_added_row_is_new_even_if_it_is_like_the_one_that_is_gone(rows, gone):
+    g, dam, chart, x = dam_model()
+    removed = editing.set_parameters(g, dam.id, dam.parameters(), rows)
+    demands = {"Town": "B.value → Dam", "Farm": "C.value → Dam"}
+    assert sorted(removed) == sorted(text for name in gone for text in (
+        demands[name], f"Dam.{name} → Chart", f"Dam.{name} → X"))
+    assert x.formula == "Dam.Town - Dam.Farm"
+    assert set(inputs(g, x)) == {f"Dam.{name}" for name in ("Town", "Farm") if name not in gone}
+
+
+def test_rows_of_the_same_table_change_nothing():
+    g, dam, chart, x = dam_model("Dam.Town + 1")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    before = state(g)
+    assert editing.set_parameters(g, dam.id, dam.parameters(), [0, 1]) == []
+    assert state(g) == before
+
+
+@pytest.mark.parametrize("rows", [
+    [], [0], [0, 1, None], [0, 0], [0, 2], [-1, 0], [None, 5], ["0", None],
+], ids=str)
+@pytest.mark.parametrize("values", [{"users": [["City", 1], ["Farm", 9]]}, {"units": "ML"}, {}],
+                         ids=["table", "units", "nothing"])
+def test_rows_that_do_not_fit_are_a_fault_of_the_caller(rows, values):
+    g, dam, chart, x = dam_model()
+    before = state(g)
+    with pytest.raises(ValueError) as caught:
+        editing.set_parameters(g, dam.id, values, rows)
+    assert not isinstance(caught.value, editing.EditError) and state(g) == before
+
+
+@pytest.mark.parametrize("damaged", [5, None, [], [None, 1], ["", 1]], ids=str)
+@pytest.mark.parametrize("rows", [None, [0]], ids=["names", "rows"])
+def test_a_damaged_row_that_gets_a_name_is_a_new_outlet(damaged, rows):
+    g, dam, x = ModelGraph(), Dam("Dam", users=[damaged]), Expression("X", "Dam.Town")
+    for element in (dam, x):
+        g.add_element(element)
+    assert editing.set_parameters(g, dam.id, {"users": [["Town", 1]]}, rows) == []
+    assert inputs(g, x) == {"Dam.Town": ("Dam", "Town")}
+
+
+@pytest.mark.parametrize("rows", [None, [1]], ids=["names", "rows"])
+def test_names_that_differ_only_in_their_letters_in_a_damaged_table(rows):
+    g, dam, chart = ModelGraph(), Dam("Dam", users=[["town", 1], ["Town", 2]]), TimeHistoryResult("Chart")
+    for element in (dam, chart):
+        g.add_element(element)
+    for n, output in enumerate(("town", "Town"), 1):
+        editing.link(g, dam.id, output, chart.id, f"series_{n}")
+    assert editing.set_parameters(g, dam.id, {"users": [["Town", 5]]}, rows) == ["Dam.town → Chart"]
+    assert inputs(g, chart) == {"series_1": ("Dam", "Town")}
+
+
+class Taps(Dam):
+    """Without its outlets it has no output at all."""
+
+    def _define_ports(self):
+        for name in self.outlet_names():
+            self._add_output_port(name, self.units, "")
+
+
+def test_the_last_output_is_gone():
+    """The name alone does not stand for the next output that is added."""
+    g, taps, x = ModelGraph(), Taps("Taps", users=[["Town", 1]]), Expression("X", "Taps")
+    for element in (taps, x):
+        editing.add(g, element)
+    assert inputs(g, x) == {"Taps": ("Taps", "Town")}
+    assert editing.set_parameters(g, taps.id, {"users": []}, []) == ["Taps.Town → X"]
+    assert x.formula == "Taps.Town"
+    assert editing.set_parameters(g, taps.id, {"users": [["Farm", 1]]}, [None]) == []
+    assert x.formula == "Taps.Town" and inputs(g, x) == {}
+
+
+def test_rows_of_an_element_without_outlets():
+    g, _ = model(X="1")
+    lag = Lag("L", days=2)
+    editing.add(g, lag)
+    with pytest.raises(ValueError):
+        editing.set_parameters(g, lag.id, {"days": 3}, [0])
+    assert lag.days == 2
+
+
+def test_a_link_by_hand_follows_the_outlet():
+    """The formula says Town and is linked to Farm, which stays so."""
+    g, dam, chart, x = dam_model("Dam.Town")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    editing.link(g, dam.id, "Farm", x.id, "Dam.Town")
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert x.formula == "Dam.City" and inputs(g, x) == {"Dam.City": ("Dam", "Farm")}
+
+
+def test_a_formula_that_waits_for_an_outlet_is_not_linked_to_a_renamed_one():
+    g, dam, chart, x = dam_model("Dam.City + 1")
+    assert inputs(g, x) == {}
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert x.formula == "Dam.City + 1" and inputs(g, x) == {}
+
+
+@pytest.mark.parametrize("formula, after, expected", [
+    ("Dam.town + Dam.Town", "Dam.town + Dam.City", {"Dam.town": "town", "Dam.City": "City"}),
+    ("Dam.TOWN * 2", "Dam.TOWN * 2", {"Dam.TOWN": "town"}),     # nobody can say which one it means
+])
+def test_outlets_that_differ_in_case(formula, after, expected):
+    """Only a file that was changed by hand has them. Town gets a new name, and town does not."""
+    g, x = ModelGraph(), Expression("X", formula)
+    dam = Dam("Dam", users=[["town", 1], ["Town", 2]])
+    for element in (dam, x):
+        g.add_element(element)
+    for port in x.input_ports:
+        editing.link(g, dam.id, "Town" if port == "Dam.Town" else "town", x.id, port)
+    assert editing.set_parameters(g, dam.id, {"users": [["town", 1], ["City", 2]]}, [0, 1]) == []
+    assert x.formula == after
+    assert inputs(g, x) == {port: ("Dam", output) for port, output in expected.items()}
+
+
+def test_an_outlet_that_differs_in_case_from_another_output():
+    """A formula that says "remainder" does not follow the outlet that was called Remainder."""
+    g, x = ModelGraph(), Expression("X", "Weir.remainder + Weir.Remainder")
+    weir = Splitter("Weir", outlets=[["Remainder", 0.3]])
+    for element in (weir, x):
+        g.add_element(element)
+    for port in ("remainder", "Remainder"):
+        editing.link(g, weir.id, port, x.id, f"Weir.{port}")
+    assert editing.set_parameters(g, weir.id, {"outlets": [["City", 0.3]]}) == []
+    assert x.formula == "Weir.remainder + Weir.City"
+    assert inputs(g, x) == {"Weir.remainder": ("Weir", "remainder"), "Weir.City": ("Weir", "City")}
+
+
+@pytest.mark.parametrize("name", ["farm", "max", "rain", "unmet", "inflow_2", "Town_demand", ""])
+def test_a_bad_outlet_name_changes_nothing(name):
+    g, dam, chart, x = dam_model()
+    message = refused(g, editing.set_parameters, dam.id, {"users": [["Farm", 1], [name, 2]]})
+    assert message.startswith("'Dam': Users, row 2") and name in message
+
+
+@pytest.mark.parametrize("damaged", [None, "abc", [["Town"], []], [["Town", None], [None, 2]]])
+def test_a_damaged_table_can_be_repaired(damaged):
+    g, dam = ModelGraph(), Dam("Dam", users=damaged)
+    g.add_element(dam)
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}) == []
+    assert dam.outlet_names() == ["City", "Farm"]
+
+
+@pytest.mark.parametrize("damaged, rows", [
+    ([["Town", None], [None, 2]], [0, 1]), (["abc", ["Town"]], [1, None]), ([[], 5, ["Town", "x"]], [2, 0]),
+])
+def test_an_outlet_of_a_damaged_table_keeps_its_links(damaged, rows):
+    g, dam, x = ModelGraph(), Dam("Dam", users=damaged), Expression("X", "Dam.Town")
+    for element in (dam, x):
+        g.add_element(element)
+    editing.link(g, dam.id, "Town", x.id, "Dam.Town")
+    assert editing.set_parameters(g, dam.id, {"users": [["City", 1], ["Farm", 2]]}, rows) == []
+    assert x.formula == "Dam.City" and inputs(g, x) == {"Dam.City": ("Dam", "City")}
+
+
+# ── What a formula reads after a change of outlets ────────────────────────────
+
+TOWN_AND_FARM = [["Town", 0.1], ["Farm", 0.2]]
+FARM_AND_TOWN = [["Farm", 0.2], ["Town", 0.1]]
+OTHER_TOWN    = [["Mill", 0.3], ["Town", 0.2]]      # Town is gone, and Farm is called Town
+CITY_AND_FARM = [["City", 0.1], ["Farm", 0.2]]      # Town is called City
+
+OPEN_TOWN = ["'X': The formula uses 'Weir.Town', but the link is missing"]
+OPEN_CITY = ["'X': The formula uses 'Weir.City', but the link is missing"]
+NO_TOWN   = ["'X': The formula uses 'Weir.Town', but 'Weir' has no output 'Town'"]
+
+
+def rows_of(outlets):
+    """What a form says of OTHER_TOWN: the first row was added, and the second one was Farm."""
+    return [None, 1] if outlets == OTHER_TOWN else None
+
+
+def weir_model(formula, outlets=TOWN_AND_FARM):
+    """Weir divides a flow of 100. X has the formula, and a chart shows it."""
+    g, weir, x = ModelGraph(), Splitter("Weir", outlets=outlets), Expression("X", formula)
+    feed, chart = Constant("Feed", 100.0), TimeHistoryResult("Chart")
+    for element in (feed, weir, x, chart):
+        editing.add(g, element)
+    editing.link(g, feed.id, "value", weir.id, "inflow")
+    editing.link(g, x.id, "value", chart.id, "series_1")
+    return g, weir, x
+
+
+def unlink(g, x, *ports):
+    """Delete the links of these inputs of x, or of all."""
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)
+                           if not ports or c.to_port_name in ports])
+
+
+def result(g, x):
+    """What a run gives for x, or what the model check has against a run."""
+    problems = [error.message for error in ModelValidator(g).validate_all()]
+    return problems or SimulationRunner(g, run_settings(1)).run().get_series(x.id, "value")[0]
+
+
+@pytest.mark.parametrize("formula, before, after, new_formula, removed, expected", [
+    # The first outlet is gone, and another one is the first
+    ("Weir", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town", ["Weir.Town → X"], NO_TOWN),
+    ("Weir", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Town", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    # It is only in another place
+    ("Weir", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town", [], 10),
+    ("Weir.Town", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town", [], 10),
+    ("weir * 2", TOWN_AND_FARM, [["Mill", 0.3], *TOWN_AND_FARM], "weir.Town * 2", [], 20),
+    # There was none
+    ("Weir", [], TOWN_AND_FARM, "Weir.remainder", [], pytest.approx(70)),
+    # It is still the first
+    ("Weir", TOWN_AND_FARM, [["City", 0.1], ["Farm", 0.2]], "Weir", [], 10),
+    ("Weir", TOWN_AND_FARM, [["Town", 0.4]], "Weir", [], 40),
+    ("Weir + Weir.Farm", TOWN_AND_FARM, [["City", 0.1], ["Mill", 0.2]], "Weir + Weir.Mill", [], 30),
+    # Both names, which become one input
+    ("Weir + Weir.Town", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir.Town + Weir", TOWN_AND_FARM, FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir + Weir.Town", TOWN_AND_FARM, [["Farm", 0.2]], "Weir.Town + Weir.Town",
+     ["Weir.Town → X"], NO_TOWN),
+    # The outlet that is gone and the one that has its name now would become one input
+    ("Weir.Town + Weir.Farm", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X", "Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm + Weir", TOWN_AND_FARM, OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X", "Weir.Town → X"], OPEN_TOWN),
+])
+def test_a_formula_keeps_reading_the_same_outlet_or_none(
+        formula, before, after, new_formula, removed, expected):
+    g, weir, x = weir_model(formula, before)
+    assert set(inputs(g, x)) == set(x.input_ports)
+    assert sorted(editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after))) == removed
+    assert x.formula == new_formula
+    assert result(g, x) == expected
+    assert len(g.get_connections_to(x.id)) == (0 if removed else len(x.input_ports))
+
+
+@pytest.mark.parametrize("town", [
+    "(Weir).{}", "((Weir)) . {}", "(Weir\n  .\n  {})", "(Weir  # Weir.Town\n.{})", "Weir . \\\n {}",
+])
+def test_names_are_found_however_a_formula_is_written(town):
+    g, weir, x = weir_model(town.format("Town") + " * 10 + Weir.Farm")
+    assert set(inputs(g, x)) == {"Weir.Town", "Weir.Farm"} and result(g, x) == 120
+    outlets = [["City", 0.1], ["Mill", 0.2]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
+    assert x.formula == town.format("City") + " * 10 + Weir.Mill"
+    assert inputs(g, x) == {"Weir.City": ("Weir", "City"), "Weir.Mill": ("Weir", "Mill")}
+    assert result(g, x) == 120 and reopened(g) == state(g)
+
+    outlets = [["Mill", 0.1], ["City", 0.2]]                        # their names are swapped
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}, [0, 1]) == []
+    assert x.formula == town.format("Mill") + " * 10 + Weir.City"
+    assert result(g, x) == 120 and reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("formula", [
+    "(Weir := 2) + Weir.Farm", "[Weir for Weir in Weir.Town]", "lambda Weir: Weir + Weir.Town",
+    "f'{Weir} {Weir.Town!r:>{Weir.Farm}}'", "Weir.Town.Town + Weir", "Weir(Weir, Town=Weir.Town)",
+    "Weir +",
+])
+@pytest.mark.parametrize("outlets", [FARM_AND_TOWN, OTHER_TOWN, CITY_AND_FARM, [["Farm", 0.1]]])
+def test_a_formula_that_cannot_be_used_does_not_spoil_the_model(formula, outlets):
+    """The dialog refuses it, but a file can hold it."""
+    g, weir, x = weir_model(formula)
+    editing.set_parameters(g, weir.id, {"outlets": outlets}, rows_of(outlets))
+    assert reopened(g) == state(g)
+    editing.rename(g, weir.id, "Lake")
+    assert reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("formula, after, rows, new_formula, removed, expected", [
+    # Town and Farm are typed over: two renames
+    ("Weir.Town + Weir.Farm", OTHER_TOWN, [0, 1], "Weir.Mill + Weir.Town", [], 50),
+    ("Weir", OTHER_TOWN, [0, 1], "Weir", [], 30),
+    ("Weir + Weir.Farm", [["Town", 0.5], ["Mill", 0.3]], [1, 0], "Weir.Mill + Weir.Town", [], 80),
+    # Town is removed, and Farm is called Town. Only the rows can tell
+    ("Weir.Town", [["Town", 0.2]], [1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir", [["Town", 0.2]], [1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm", [["Town", 0.2]], [1], "Weir.Town", [], 20),
+    ("Weir.Town", [["Town", 0.2]], None, "Weir.Town", [], 20),
+    ("Weir.Farm", [["Town", 0.2]], None, "Weir.Farm", ["Weir.Farm → X"],
+     ["'X': The formula uses 'Weir.Farm', but 'Weir' has no output 'Farm'"]),
+    # Town is removed, and another Town is added
+    ("Weir", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Town", ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Farm", [["Town", 0.5], ["Farm", 0.2]], [None, 1], "Weir.Farm", [], 20),
+    # In other letters it is the same name
+    ("Weir.Town + Weir.town", [["Farm", 0.2], ["TOWN", 0.4]], None, "Weir.TOWN + Weir.TOWN", [], 80),
+])
+def test_what_a_formula_reads_goes_by_the_rows(formula, after, rows, new_formula, removed, expected):
+    g, weir, x = weir_model(formula)
+    assert editing.set_parameters(g, weir.id, {"outlets": after}, rows) == removed
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("rows", [[1, 2, None], None], ids=["rows", "names"])
+@pytest.mark.parametrize("formula, removed, expected", [
+    ("Weir.Mill", [], 40),
+    ("Weir.Farm + Weir.Mill * 10", [], 440),
+    ("Weir.Town", ["Weir.Town → X"], NO_TOWN),
+    ("Weir", ["Weir.Town → X"], NO_TOWN),
+    ("Weir.remainder", [], 0),
+])
+def test_equal_amounts_do_not_shift_the_links(formula, removed, expected, rows):
+    """Town is removed and Lake is added. Each outlet takes 40, so the rows look alike."""
+    g, weir, x = weir_model(formula, [["Town", 0.1], ["Farm", 0.1], ["Mill", 0.1]])
+    editing.set_parameters(g, weir.id, {
+        "mode": "amount", "outlets": [["Town", 40], ["Farm", 40], ["Mill", 40]]})
+    chart = TimeHistoryResult("Levels")
+    editing.add(g, chart)
+    editing.link(g, weir.id, "Mill", chart.id, "series_1")
+
+    outlets = [["Farm", 40], ["Mill", 40], ["Lake", 40]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}, rows) == removed
+    assert inputs(g, chart) == {"series_1": ("Weir", "Mill")}
+    assert result(g, x) == expected
+
+
+def test_an_open_input_takes_part_in_the_next_edit():
+    g, weir, x = weir_model("Weir")
+    editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]})
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == "Weir.Town" and result(g, x) == 10
+
+
+@pytest.mark.parametrize("values", [
+    {"units": "ML"},
+    {"outlets": [["Mill", 0.3], ["Town", 0.25]]},
+    {"outlets": [["Town", 0.2], ["Mill", 0.3]]},
+    {"outlets": [["Mill", 0.3], ["Town", 0.2], ["Farm", 0.1]]},     # new, but not what X names
+], ids=["units", "share", "order", "another outlet"])
+def test_an_input_that_an_edit_left_open_stays_so_after_the_next(values):
+    """What is called Town now is not the outlet that X was linked to."""
+    g, weir, x = weir_model("Weir.Town")
+    editing.set_parameters(g, weir.id, {"outlets": OTHER_TOWN}, rows_of(OTHER_TOWN))
+    assert editing.set_parameters(g, weir.id, values) == []
+    assert x.formula == "Weir.Town" and inputs(g, x) == {} and result(g, x) == OPEN_TOWN
+
+
+@pytest.mark.parametrize("outlets, linked", [
+    ([*TOWN_AND_FARM, ["City", 0.4]], True),
+    ([["City", 0.4]], True),
+    ([["City", 0.1]], True),                                        # another number of rows
+    ([["City", 0.4], ["Farm", 0.2]], True),                         # another name and number
+    (CITY_AND_FARM, False),                                         # Town has this name now
+])
+def test_an_open_input_is_linked_only_to_an_outlet_that_is_added(outlets, linked):
+    g, weir, x = weir_model("weir.CITY + Weir.remainder")
+    unlink(g, x)
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == []
+    # (The remainder was there before)
+    assert inputs(g, x) == ({"weir.CITY": ("Weir", "City")} if linked else {})
+
+
+@pytest.mark.parametrize("formula, unlinked, after, new_formula, removed, expected", [
+    # They named two outlets, or one of them named none: the common input is open
+    ("Weir.Town + Weir.Farm", "Weir.Town", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir.Town - Weir.Farm", "Weir.Town", OTHER_TOWN, "Weir.Town - Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir + Weir.Farm", "Weir", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Farm → X"], OPEN_TOWN),
+    ("Weir.Town + Weir.Farm", "Weir.Farm", OTHER_TOWN, "Weir.Town + Weir.Town",
+     ["Weir.Town → X"], OPEN_TOWN),
+    ("Weir.Town + Weir.City", "Weir.City", CITY_AND_FARM, "Weir.City + Weir.City",
+     ["Weir.Town → X"], OPEN_CITY),
+    # They named the same outlet: the one link is for both
+    ("Weir + Weir.Town", "Weir", FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir + Weir.Town", "Weir.Town", FARM_AND_TOWN, "Weir.Town + Weir.Town", [], 20),
+    ("Weir.town + Weir.Town", "Weir.town", CITY_AND_FARM, "Weir.City + Weir.City", [], 20),
+])
+def test_an_open_input_that_becomes_one_with_a_linked_one(
+        formula, unlinked, after, new_formula, removed, expected):
+    g, weir, x = weir_model(formula)
+    unlink(g, x, unlinked)
+    assert len(inputs(g, x)) == 1
+    assert editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after)) == removed
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("formula, new_formula, removed", [
+    ("Weir", "Weir.Town", []),
+    ("Weir.Town", "Weir.Town", []),
+    ("Weir.Town + Weir.Farm", "Weir.Town + Weir.Town", ["Weir.Farm → X"]),
+    ("Weir + Weir.Farm", "Weir.Town + Weir.Town", ["Weir.Farm → X"]),
+])
+def test_a_later_edit_gives_the_name_of_a_removed_outlet_to_another(formula, new_formula, removed):
+    g, weir, x = weir_model(formula)
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.Town → X"]
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.2]]}) == removed
+    assert x.formula == new_formula and result(g, x) == OPEN_TOWN
+
+
+@pytest.mark.parametrize("formula, new_formula", [("Weir", "Weir"), ("Weir.Town", "Weir.City")])
+def test_a_link_that_was_deleted_does_not_come_back_with_a_new_name(formula, new_formula):
+    g, weir, x = weir_model(formula)
+    unlink(g, x)
+    assert editing.set_parameters(g, weir.id, {"outlets": CITY_AND_FARM}) == []
+    assert x.formula == new_formula and inputs(g, x) == {}
+
+
+@pytest.mark.parametrize("values", [
+    {"units": "ML"}, {"outlets": [["Town", 0.3], ["Farm", 0.2]]}, {"outlets": FARM_AND_TOWN},
+    {"outlets": OTHER_TOWN}, {"outlets": [["TOWN", 0.4], ["Farm", 0.2]]},
+], ids=["units", "share", "order", "name passed on", "capitals"])
+@pytest.mark.parametrize("formula", ["Weir", "Weir.Town", "Weir.remainder"])
+def test_a_link_that_was_deleted_stays_deleted(formula, values):
+    g, weir, x = weir_model(formula)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    assert editing.set_parameters(g, weir.id, values, rows_of(values.get("outlets"))) == []
+    assert inputs(g, x) == {}
+
+
+@pytest.mark.parametrize("formula, port, source, new_formula, expected", [
+    ("Weir", "Weir", ("Weir", "Farm"), "Weir.Town", 20),
+    ("Weir", "Weir", ("Feed", "value"), "Weir.Town", 100),
+    # As one input they could not both keep their link, so they stay two
+    ("Weir + Weir.Town", "Weir.Town", ("Weir", "Farm"), "Weir + Weir.Town", 30),
+    ("Weir + Weir.Town", "Weir", ("Feed", "value"), "Weir + Weir.Town", 110),
+])
+def test_links_by_hand_give_the_same_after_another_order(formula, port, source, new_formula, expected):
+    g, weir, x = weir_model(formula)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == port])
+    name, output = source
+    editing.link(g, by_name(g, name).id, output, x.id, port)
+    assert result(g, x) == expected
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == new_formula and result(g, x) == expected
+
+
+@pytest.mark.parametrize("by_hand, unlinked", [("Weir", "Weir.Town"), ("Weir.Town", "Weir")])
+def test_an_open_input_does_not_get_a_link_by_hand(by_hand, unlinked):
+    """Both say Town, but the one that is linked reads Farm. So they stay two inputs."""
+    g, weir, x = weir_model("Weir + Weir.Town")
+    unlink(g, x)
+    editing.link(g, weir.id, "Farm", x.id, by_hand)
+    assert editing.set_parameters(g, weir.id, {"outlets": FARM_AND_TOWN}) == []
+    assert x.formula == "Weir + Weir.Town" and inputs(g, x) == {by_hand: ("Weir", "Farm")}
+    assert result(g, x) == [f"'X': The formula uses '{unlinked}', but the link is missing"]
+
+
+@pytest.mark.parametrize("other_link, removed", [
+    (True, ["Weir.Farm → X", "Weir.Town → X"]), (False, ["Weir.Farm → X"])])
+def test_inputs_that_get_one_name_but_read_two_outlets(other_link, removed):
+    """Both say Town, in two spellings, and one is linked by hand to Farm."""
+    g, weir, x = weir_model("Weir.Town + Weir.town")
+    unlink(g, x, *(["Weir.town"] if other_link else []))
+    editing.link(g, weir.id, "Farm", x.id, "Weir.town")
+    assert sorted(editing.set_parameters(g, weir.id, {"outlets": CITY_AND_FARM})) == removed
+    assert x.formula == "Weir.City + Weir.City" and result(g, x) == OPEN_CITY
+
+
+@pytest.mark.parametrize("formula, port, source, after, expected", [
+    ("Weir.Town + Weir.Farm", "Weir.Town", "Farm", OTHER_TOWN, OPEN_TOWN),
+    ("Weir.Town + Weir.City", "Weir.City", "Town", CITY_AND_FARM, OPEN_CITY),
+])
+def test_inputs_that_get_one_name_but_named_two_outlets(formula, port, source, after, expected):
+    """By hand both were linked to the same outlet, but the formula said something else."""
+    g, weir, x = weir_model(formula)
+    unlink(g, x, port)
+    editing.link(g, weir.id, source, x.id, port)
+    removed = editing.set_parameters(g, weir.id, {"outlets": after}, rows_of(after))
+    assert removed == [f"Weir.{source} → X"] * 2
+    assert result(g, x) == expected
+
+
+def test_a_renamed_element_is_linked_only_where_it_is_named():
+    g, weir, x = weir_model("Lake + Weir")
+    unlink(g, x)
+    editing.rename(g, by_name(g, "Feed").id, "Lake")
+    assert inputs(g, x) == {"Lake": ("Lake", "value")}
+
+
+def test_an_input_that_lost_its_link_is_not_given_to_an_added_outlet():
+    """X says City, which there is not, and is linked by hand to Town. Town goes, City comes."""
+    g, weir, x = weir_model("Weir.City")
+    editing.link(g, weir.id, "Town", x.id, "Weir.City")
+    outlets = [["City", 0.4], ["Farm", 0.2]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == ["Weir.Town → X"]
+    assert x.formula == "Weir.City" and result(g, x) == OPEN_CITY
+
+
+def test_an_input_that_lost_its_link_is_not_given_to_a_new_name():
+    """X says Farm and is linked by hand to Town, which goes. Farm gets a name that is new."""
+    g, weir, x = weir_model("Weir.Farm")
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id)])
+    editing.link(g, weir.id, "Town", x.id, "Weir.Farm")
+    outlets = [["Mill", 0.3], ["City", 0.2]]
+    assert editing.set_parameters(g, weir.id, {"outlets": outlets}) == ["Weir.Town → X"]
+    assert x.formula == "Weir.City" and inputs(g, x) == {}
+
+
+def test_an_outlet_that_no_formula_can_name():
+    """Only a damaged file has one. The bare name stays, and is not linked to another outlet."""
+    g, weir, x = weir_model("Weir", [["a b", 0.1], ["Farm", 0.2]])
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Farm", 0.2]]}) == ["Weir.a b → X"]
+    assert x.formula == "Weir"
+    assert result(g, x) == ["'X': The formula uses 'Weir', but the link is missing"]
+
+
+# ── Several formulas in one element ───────────────────────────────────────────
+
+CASES = [["Storage < 20", "0"], ["Storage < 50 and Rain > 0", "Rain * 2"]]
+
+
+def picking(cases=CASES, otherwise="10.5", **formulas):
+    """
+    A Selector "Pick" with the Constants Storage, Rain and Snow and the Splitter Weir, all
+    linked by name. One Expression per keyword is added after it. Returns the graph and Pick.
+    """
+    g, pick = ModelGraph(), Selector("Pick", cases=cases, otherwise=otherwise)
+    weir = Splitter("Weir", outlets=[["Town", 0.1], ["Farm", 0.2]])
+    others = [Expression(name, formula) for name, formula in formulas.items()]
+    for element in (Constant("Storage", 30.0), Constant("Rain", 5.0), Constant("Snow", 7.0), weir, pick, *others):
+        editing.add(g, element)
+    return g, pick
+
+
+def link_by_hand(g, element, port, source):
+    """Whatever it is linked to now."""
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(element.id, port)])
+    editing.link(g, by_name(g, source).id, "value", element.id, port)
+
+
+STORAGE, RAIN, SNOW = (("Storage", "value"), ("Rain", "value"), ("Snow", "value"))
+
+
+def test_an_added_selector_is_linked_by_name():
+    g, pick = picking()
+    assert inputs(g, pick) == {"Storage": STORAGE, "Rain": RAIN}
+    assert reopened(g) == state(g)
+
+
+def test_rename_updates_every_formula_of_an_element():
+    g, pick = picking([*CASES, ["storage > 90", "Weir.Farm"]], "Storage")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "storage")])
+    links = _sources(g, pick)
+    assert editing.rename(g, by_name(g, "Rain").id, "Wet") == []
+    editing.rename(g, by_name(g, "Weir").id, "Gate")
+    assert pick.formulas() == ["Storage < 20", "0", "Storage < 50 and Wet > 0", "Wet * 2",
+                               "storage > 90", "Gate.Farm", "Storage"]
+    assert _sources(g, pick) == links and _link_ports(g, pick) == {"Storage", "Wet", "Gate.Farm"}
+    editing.rename(g, by_name(g, "Storage").id, "Tank")
+    assert pick.formulas()[::2] == ["Tank < 20", "Tank < 50 and Wet > 0", "Tank > 90", "Tank"]
+    assert inputs(g, pick)["Tank"] == ("Tank", "value") and list(pick.input_ports) == ["Tank", "Wet", "Gate.Farm"]
+    assert reopened(g) == state(g)
+
+
+def test_rename_of_two_spellings_in_two_formulas():
+    """They become one input, as if they were in one formula."""
+    g, pick = picking([["Rain > 0", "rain"]], "Storage")
+    link_by_hand(g, pick, "rain", "Snow")
+    assert sorted(editing.rename(g, by_name(g, "Rain").id, "Wet")) == ["Snow.value → Pick", "Wet.value → Pick"]
+    assert pick.cases == [["Wet > 0", "Wet"]] and inputs(g, pick) == {"Storage": STORAGE}
+
+
+def test_rename_that_one_formula_has_no_room_for():
+    """All of them stay, or two rows with the same name would be two inputs."""
+    long = "Rain" + " " * 9_990 + "* 2"
+    g, pick = picking([["Rain > 0", long], ["Rain >", "1"]], X="Rain")
+    before = pick.formulas()
+    assert editing.rename(g, by_name(g, "Rain").id, "Rain_gauge") == []
+    assert pick.formulas() == before and inputs(g, pick) == {"Rain": ("Rain_gauge", "value")}
+    assert editing.formulas_left_alone(g, "Rain") == ["Pick"]
+
+
+def test_rename_beside_a_formula_that_cannot_be_read():
+    g, pick = picking([["Rain > 0", "Rain + "]], "Rain")
+    editing.rename(g, by_name(g, "Rain").id, "Wet")
+    assert pick.formulas() == ["Wet > 0", "Rain + ", "Wet"] and inputs(g, pick) == {"Wet": ("Wet", "value")}
+    assert editing.formulas_left_alone(g, "Rain") == ["Pick"]
+
+
+def test_rename_links_every_formula_that_waited():
+    g, pick = picking([["Wet > 0", "1"]], "Rain")
+    editing.rename(g, by_name(g, "Snow").id, "Wet")
+    assert inputs(g, pick) == {"Wet": ("Wet", "value"), "Rain": RAIN}
+
+
+def test_free_name_knows_every_formula():
+    g, _ = picking([["1", "Lake_1 + 2"]], "Lake_2.value")
+    assert editing.free_name(g, "Lake") == "Lake_3"
+
+
+def test_a_name_that_is_new_in_a_formula_is_linked():
+    """The others stay as they are: linked by hand, or not at all."""
+    g, pick = picking([["Storage < 20", "Rain"]], "0")
+    link_by_hand(g, pick, "Rain", "Snow")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "Storage")])
+    rows = [["Storage < 30", "Rain * 2"], ["Snow > 0", "Weir.farm + Nothing"]]
+    assert editing.set_parameters(g, pick.id, {"cases": rows}) == []
+    assert pick.cases == rows and list(pick.input_ports) == ["Storage", "Rain", "Snow", "Weir.farm", "Nothing"]
+    assert inputs(g, pick) == {"Rain": SNOW, "Snow": SNOW, "Weir.farm": ("Weir", "Farm")}
+    assert reopened(g) == state(g)
+
+
+def test_a_name_that_is_gone_from_a_formula():
+    """Its link stays as long as another formula has the name. This is what the user typed, so nobody is told."""
+    g, pick = picking()
+    links = _sources(g, pick)
+    assert editing.set_parameters(g, pick.id, {"cases": [["storage < 20", "Rain"]]}) == []
+    assert _sources(g, pick) == links and _link_ports(g, pick) == {"storage", "Rain"}
+    assert editing.set_parameters(g, pick.id, {"cases": [], "otherwise": "RAIN"}) == []
+    assert inputs(g, pick) == {"RAIN": RAIN}
+
+
+def test_other_values_of_an_element_with_formulas_leave_its_links():
+    g, pick = picking([["Storage < 20", "Nothing"]], "Rain")
+    editing.delete(g, [], [c.id for c in g.get_connections_to_port(pick.id, "Rain")])
+    links = _sources(g, pick)
+    assert editing.set_parameters(g, pick.id, {"units": "ML"}) == [] and pick.units == "ML"
+    assert _sources(g, pick) == links and len(links) == 1
+
+
+@pytest.mark.parametrize("kind", [Expression, Selector])
+def test_an_open_input_stays_open_when_the_formula_changes(kind):
+    """The user removed its link. Only a name that is new in the formula is linked."""
+    g = ModelGraph()
+    x = Expression("X", "Rain") if kind is Expression else Selector("X", otherwise="Rain")
+    for element in (Constant("Rain"), Constant("Snow"), x):
+        editing.add(g, element)
+    editing.delete(g, [], g.connections)
+    if kind is Expression:
+        editing.set_formula(g, x.id, "rain * 2 + Snow")
+    else:
+        editing.set_parameters(g, x.id, {"otherwise": "rain * 2 + Snow"})
+    assert list(x.input_ports) == ["rain", "Snow"] and inputs(g, x) == {"Snow": SNOW}
+
+
+def test_an_open_input_does_not_get_the_link_of_a_spelling_that_is_gone():
+    """The user changes only the otherwise. The condition would test Snow instead of Rain, without a word."""
+    g, pick = picking([["rain > 6", "1"]], "Rain", X="Pick")
+    link_by_hand(g, pick, "Rain", "Snow")
+    unlink(g, pick, "rain")
+    is_open = ["'Pick': A formula uses 'rain', but the link is missing"]
+    assert result(g, pick) == is_open
+    assert editing.set_parameters(g, pick.id, {"otherwise": "0"}) == []
+    assert inputs(g, pick) == {} and result(g, pick) == is_open
+
+
+@pytest.mark.parametrize("kind", [Expression, Selector])
+@pytest.mark.parametrize("still_open, linked, after, links", [
+    ("rain", "Rain", ["rain", "0"], {}),
+    ("Rain", "rain", ["Rain", "0"], {}),
+    ("rain", "Rain", ["rain", "RAIN"], {"RAIN": SNOW}),         # only the new one takes the link over
+    ("rain", "Rain", ["RAIN", "rain"], {"RAIN": SNOW}),
+    ("rain", "Rain", ["rain", "Rain + RAIN"], {"Rain": SNOW}),  # it is still in use
+    ("rain", "Rain", ["RAIN", "0"], {"RAIN": SNOW}),
+    ("weir.Town", "Weir.Town", ["weir.Town", "0"], {}),
+    ("Weir.town", "Weir.Town", ["Weir.town", "WEIR.Town"], {"WEIR.Town": SNOW}),
+])
+def test_two_spellings_when_the_formula_changes(kind, still_open, linked, after, links):
+    """An input that was there has the same link afterwards, or none. Only a new one can get one."""
+    g, pick = picking([[f"{still_open} > 6", "1"]], linked, X=f"{still_open} + {linked}")
+    x = pick if kind is Selector else by_name(g, "X")
+    link_by_hand(g, x, linked, "Snow")
+    unlink(g, x, still_open)
+    first, second = after
+    if kind is Selector:
+        assert editing.set_parameters(g, x.id, {"cases": [[f"{first} > 6", "1"]], "otherwise": second}) == []
+    else:
+        editing.set_formula(g, x.id, f"{first} + {second}")
+    assert inputs(g, x) == links
+    assert reopened(g) == state(g)
+
+
+@pytest.mark.parametrize("new_name", ["Wet", "rain", "RAIN"])
+def test_an_open_spelling_when_the_element_is_renamed(new_name):
+    """Both become one input. It is open, because they did not read the same, and that is told."""
+    g, pick = picking([["rain > 6", "1"]], "Rain")
+    link_by_hand(g, pick, "Rain", "Snow")
+    unlink(g, pick, "rain")
+    assert editing.rename(g, by_name(g, "Rain").id, new_name) == ["Snow.value → Pick"]
+    assert pick.formulas() == [f"{new_name} > 6", "1", new_name] and inputs(g, pick) == {}
+
+
+@pytest.mark.parametrize("before, after, removed, links", [
+    # Two spellings of the element stay two inputs, and each has what it had
+    (("weir.Town", "Weir.Town"), ("weir.City", "Weir.City"), [], {"Weir.City": SNOW}),
+    # Two spellings of the outlet become one, and they did not read the same
+    (("Weir.town", "Weir.Town"), ("Weir.City", "Weir.City"), ["Snow.value → Pick"], {}),
+])
+def test_an_open_spelling_when_the_outlet_is_renamed(before, after, removed, links):
+    g, pick = picking([[f"{before[0]} > 6", "1"]], before[1])
+    link_by_hand(g, pick, before[1], "Snow")
+    unlink(g, pick, before[0])
+    assert editing.set_parameters(
+        g, by_name(g, "Weir").id, {"outlets": [["City", 0.1], ["Farm", 0.2]]}) == removed
+    assert pick.formulas() == [f"{after[0]} > 6", "1", after[1]] and inputs(g, pick) == links
+
+
+@pytest.mark.parametrize("values, message", [
+    ({"cases": [["1", "2"], ["Rain > (", "2"]]}, "'Pick': Cases, row 2, If: "),
+    ({"cases": [["1", "2"], ["Rain", ""]]}, "'Pick': Cases, row 2, Then: Formula is empty"),
+    ({"otherwise": "pick + 1"}, "'Pick': Otherwise: 'Pick' cannot use its own value"),
+    ({"cases": [["Rain", "2"], ["1", "Later"]]},
+     "'Pick': Cases, row 2, Then: 'Pick' cannot use 'Later', because 'Later' is itself calculated from 'Pick'. "
+     "Put a Lag between them to break the loop. If the element after the Lag has a formula, "
+     "use the Lag in the formula."),
+    # In another case it is linked by hand, but not in this one
+    ({"cases": [["late", "Late"]]}, "'Pick': Cases, row 1, Then: 'Pick' cannot use 'Late'"),
+])
+def test_a_refused_formula_is_named_with_its_place(values, message):
+    g, pick = picking([["late", "0"]], Late="Pick * 2", Later="Late + 1")
+    assert inputs(g, pick) == {}
+    editing.link(g, by_name(g, "Snow").id, "value", pick.id, "late")
+    assert refused(g, editing.set_parameters, pick.id, values).startswith(message)
+    assert editing.parameters_problem(g, pick.id, values).startswith(message.removeprefix("'Pick': "))
+
+
+def test_a_loop_through_a_store_is_none():
+    g, pick = picking()
+    editing.add(g, WaterStore("Tank"))
+    editing.link(g, pick.id, "value", by_name(g, "Tank").id, "inflow")
+    editing.set_parameters(g, pick.id, {"cases": [["Tank < 5", "1"]]})
+    assert inputs(g, pick) == {"Tank": ("Tank", "storage")}
+
+
+def test_a_formula_that_is_left_alone_does_not_stop_other_changes():
+    """Late came after Pick, and uses it. So the input stays open, and the model check names it."""
+    g, pick = picking([["Late > 0", "1"]], Late="Pick * 2")
+    assert inputs(g, pick) == {}
+    editing.set_parameters(g, pick.id, {"cases": [["Rain", "2"], ["Late > 0", "1"]], "units": "ML"})
+    assert inputs(g, pick) == {"Rain": RAIN}
+    assert "cannot use 'Late'" in refused(g, editing.set_parameters, pick.id, {"cases": [["Late > 1", "1"]]})
+
+
+def test_deleting_what_a_selector_names():
+    g, pick = picking()
+    editing.delete(g, [by_name(g, "Rain").id])
+    assert pick.cases == CASES and inputs(g, pick) == {"Storage": STORAGE}
+    assert "'Pick': A formula uses 'Rain', but no element has that name" in {
+        error.message for error in ModelValidator(g).validate_all()}
+    editing.add(g, Constant("rain"))
+    assert inputs(g, pick) == {"Storage": STORAGE, "Rain": ("rain", "value")}
+
+
+def test_outlets_that_a_selector_names():
+    g, pick = picking([["Weir > 1", "Weir.Town"], ["weir.farm < 1", "Weir.Farm"]], "Weir.remainder")
+    weir = by_name(g, "Weir")
+    town, farm, rest = (("Weir", name) for name in ("Town", "Farm", "remainder"))
+    assert inputs(g, pick) == {
+        "Weir": town, "Weir.Town": town, "weir.farm": farm, "Weir.Farm": farm, "Weir.remainder": rest}
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Town", 0.1], ["Mill", 0.2]]}) == []
+    assert pick.formulas() == ["Weir > 1", "Weir.Town", "weir.Mill < 1", "Weir.Mill", "Weir.remainder"]
+    assert editing.set_parameters(g, weir.id, {"outlets": [["Mill", 0.2]]}) == ["Weir.Town → Pick"]
+    assert pick.formulas()[:2] == ["Weir.Town > 1", "Weir.Town"]        # one input now
+    assert inputs(g, pick) == {
+        "weir.Mill": ("Weir", "Mill"), "Weir.Mill": ("Weir", "Mill"), "Weir.remainder": rest}
+    assert reopened(g) == state(g)
+
+
+# ── Outputs that come and go ──────────────────────────────────────────────────
+
+BLUE_MOUNTAINS = next(p for p in EXAMPLES if p.stem.startswith("BlueMountains"))
+
+
+def test_an_input_that_lost_its_link_stays_open():
+    """It was linked by hand to an output that is gone, not to the one that it names."""
+    g, x = ModelGraph(), Expression("X", "R + R.volume")
+    reservoir = Reservoir("R", bathymetry=[[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]])
+    for element in (reservoir, x):
+        editing.add(g, element)
+    editing.delete(g, [], [c.id for c in g.get_connections_to(x.id) if c.to_port_name == "R"])
+    editing.link(g, reservoir.id, "area", x.id, "R")
+    reservoir.bathymetry = []
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id) == ["R.area → X"]
+    assert inputs(g, x) == {"R.volume": ("R", "volume")}
+
+
+def test_clearing_the_curve(tmp_path):
+    g, settings, _ = ModelSerialiser.load(BLUE_MOUNTAINS)
+    reservoir, evaporation = by_name(g, "BlueReservoir"), by_name(g, "EvapLoss")
+    curve = reservoir.bathymetry
+    reservoir.bathymetry = []
+    reservoir.rebuild_output_ports()
+    assert sorted(editing.refresh_links(g, reservoir.id)) == [
+        "BlueReservoir.area → EvapLoss", "BlueReservoir.level → Level_Plot"]
+    assert "BlueReservoir.area" not in inputs(g, evaporation)
+
+    ModelSerialiser.save(g, settings, tmp_path / "copy.hydrosim")
+    repairs = []
+    reopened, _, _ = ModelSerialiser.load(tmp_path / "copy.hydrosim", repairs)
+    assert repairs == [] and state(reopened) == state(g)
+
+    reservoir.bathymetry = curve
+    before = list(reservoir.output_ports)
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id, before) == []
+    assert inputs(g, evaporation)["BlueReservoir.area"] == ("BlueReservoir", "area")
+
+
+def test_refresh_links_fills_only_what_names_an_added_output():
+    """The user removed the link to the volume. The curve brings back the level, and no more."""
+    g, x = ModelGraph(), Expression("X", "R + r.volume + R.level")
+    reservoir = Reservoir("R")
+    for element in (reservoir, x):
+        editing.add(g, element)
+    editing.delete(g, [], g.connections)
+    before = list(reservoir.output_ports)
+    assert editing.refresh_links(g, reservoir.id, before) == [] and inputs(g, x) == {}
+    reservoir.bathymetry = [[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]]
+    reservoir.rebuild_output_ports()
+    assert editing.refresh_links(g, reservoir.id, before) == []
+    assert inputs(g, x) == {"R.level": ("R", "level")}

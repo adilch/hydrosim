@@ -4,12 +4,12 @@ Child of ElementItem; positioned at card edge.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QBrush, QColor, QPen
-from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem, QToolTip
+from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem
 
 from hydrosim.gui.styles.theme import (
-    CAT_COLOURS,
+    CAT_COLOURS, ERR_RED, OK_GREEN, PANEL_BG,
     PORT_DIAMETER, PORT_HOVER_D,
 )
 from hydrosim.model.base import Port, PortType
@@ -34,7 +34,7 @@ class PortItem(QGraphicsEllipseItem):
         self.port          = port
         self.category      = category
         self._connected    = False
-        self._cat_colour   = QColor(CAT_COLOURS.get(category, "#888888"))
+        self._cat_colour   = QColor(CAT_COLOURS[category])
 
         self.setAcceptHoverEvents(True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
@@ -63,7 +63,7 @@ class PortItem(QGraphicsEllipseItem):
                 self.setBrush(QBrush(col))
                 self.setPen(QPen(Qt.PenStyle.NoPen))
             else:
-                self.setBrush(QBrush(QColor("#FFFFFF")))
+                self.setBrush(QBrush(QColor(PANEL_BG)))
                 pen = QPen(col, 1.5)
                 self.setPen(pen)
 
@@ -75,9 +75,9 @@ class PortItem(QGraphicsEllipseItem):
         Shows a coloured glow ring around the port.
         """
         if state == "compatible":
-            self.setPen(QPen(QColor("#43A047"), 2.5))
+            self.setPen(QPen(QColor(OK_GREEN), 2.5))
         elif state == "incompatible":
-            self.setPen(QPen(QColor("#E53935"), 2.5))
+            self.setPen(QPen(QColor(ERR_RED), 2.5))
         else:
             self._apply_style()
 
@@ -108,10 +108,6 @@ class PortItem(QGraphicsEllipseItem):
         super().mousePressEvent(event)
 
     # ── Geometry helpers ──────────────────────────────────────────────────────
-
-    def scene_centre(self) -> QPointF:
-        """Scene-coordinate centre of this port dot."""
-        return self.mapToScene(QPointF(0, 0))
 
     def scene_connection_point(self) -> QPointF:
         """

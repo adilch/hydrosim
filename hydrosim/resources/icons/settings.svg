@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Three sliders of a desk -->
+  <path d="M4.2 3v14M10 3v14M15.8 3v14"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2 10.8h4.4v3.4H2zM7.8 5h4.4v3.4H7.8zM13.6 9h4.4v3.4h-4.4z" fill="currentColor"/>
+</svg>

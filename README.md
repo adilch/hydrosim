@@ -2,23 +2,27 @@
 
 **Open-source probabilistic hydrological simulation platform** — purpose-built for hydrologists.
 
-Build water balance models visually by dragging and connecting elements on a canvas, run time-stepping simulations, and view interactive hydrograph results.
+Build a water balance model by putting elements on a canvas and linking them, run it step by step through time, and look at the results as charts, tables and statistics.
 
-![HydroSim canvas showing the Hawkesbury Water Balance model](docs/screenshot.png)
+![The HydroSim window with the example "Water supply system" after 100 runs](docs/screenshot.png)
 
-> Phase 1 MVP — all 14 acceptance criteria passing, 213 unit tests green.
+**[Guide to the elements](docs/elements.md)** — what each element does, with small examples to follow by hand
 
 ---
 
 ## Features
 
-- **Drag-and-drop canvas** — place and connect elements visually; bezier arrows show data flow
-- **5 element types** — Constant, TimeSeries, WaterStore, Expression, TimeHistoryResult
-- **Simulation engine** — forward-Euler integration with topological sort execution order
-- **Interactive results viewer** — PyQtGraph hydrograph with zoom/pan/crosshair and CSV export
+- **Canvas** — put elements on it with a click or by dragging, and draw links between them; arrows show where each value goes
+- **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
+- **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
+- **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
+- **Simulation engine** — fixed time steps; the order of calculation follows from the links
+- **List of problems** — the model is checked after every change; a click on a problem of an element shows that element
+- **Results window** — chart with zoom and pan, data table, statistics and CSV export
+- **Undo and redo** — for every change of the model and of its settings
 - **Save/load** — `.hydrosim` JSON files with full model state
-- **Debug mode** — per-step element values, validation warnings, water balance diagnostics in the log panel
-- **Isolated element handling** — unused elements on canvas are silently skipped with a log notice
+- **Log** — opens on request; with *Debug* on, it also has the values of all elements and, for a single run, the water balance of each store
+- **Elements without links** — are left out of a run, and a note in the list of problems says so
 
 ---
 
@@ -27,15 +31,9 @@ Build water balance models visually by dragging and connecting elements on a can
 **Requirements:** Python 3.11+
 
 ```bash
-# Clone and install in editable mode with dev dependencies
 git clone https://github.com/adilch/hydrosim.git
 cd hydrosim
-pip install -e ".[dev]"
-```
-
-**Optional — download bundled fonts (Inter + Fira Code):**
-```bash
-python download_fonts.py
+pip install -e .
 ```
 
 ---
@@ -50,55 +48,150 @@ python -m hydrosim
 hydrosim
 ```
 
-On first launch, HydroSim will offer to open the bundled example model (`simple_water_balance.hydrosim`).
+At the first start, HydroSim offers to open a small example. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
 A more detailed example is also included:
 ```
 Hawkesbury_Water_Balance_2020.hydrosim   — dual-store daily water balance, 365 days
 ```
-Open it via **File → Open**, then press **F5** to run.
+Open it with **Home > Open**, then press F5 to run it.
 
 ---
 
 ## Quick Start
 
-1. **File → New** (or open the example model)
-2. Drag elements from the left palette onto the canvas
-3. Draw connections by dragging from an output port (right edge) to an input port (left edge)
-4. Press **F5** (or the green **Run** button) to simulate
-5. Double-click a **Time History Result** element to open the hydrograph viewer
+1. Choose **Home > New**, or an example in **Home > Examples**
+2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. The settings of a new element open at once, and later with a double click on its card
+3. Draw a link from a dot on the right side of a card (output) to a dot on the left side of another (input)
+4. Look at the number of problems in the bottom line. A click on it opens the list
+5. Press F5, or the green *Run* button at the top right
+6. Double-click a [Time History](docs/elements.md#time-history) to see its chart. Only outputs that are linked to one are kept
+
+The guide explains [the window](docs/elements.md#the-window) and has [a walk through an example](docs/elements.md#a-walk-through-water-supply-system).
+
+---
+
+## Shortcuts
+
+| Keys | Button |
+|---|---|
+| `Ctrl+N` | **Home > New** |
+| `Ctrl+O` | **Home > Open** |
+| `Ctrl+S` | **Home > Save** |
+| `Ctrl+Shift+S` | **Home > Save as** |
+| `Ctrl+Z` | **Home > Undo** |
+| `Ctrl+Y` or `Ctrl+Shift+Z` | **Home > Redo** |
+| `Del` or `Backspace` | **Home > Delete** |
+| `Ctrl+Q` | **Home > Exit** |
+| `Ctrl+T` | **Run > Settings** |
+| `F5` | **Run > Run** |
+| `Escape` | **Run > Stop** |
+| `Ctrl+D` | **Run > Debug** |
+| `Ctrl+Shift+F` | **View > Fit** |
+| `Ctrl+=` | **View > Zoom in** |
+| `Ctrl+-` | **View > Zoom out** |
+| `Ctrl+0` | **View > 100 %** |
+| `Ctrl+L` | **View > Log** |
+
+After you opened the list of problems or clicked in it, Escape closes the list and a run goes on. Del then deletes the element of a row, but only once you have clicked the row or pressed Enter on it.
+
+On the canvas, the mouse wheel zooms. Hold the middle button, or the space bar and the left button, and move the mouse to move the view.
+
+---
+
+## Where Things Are Now
+
+For those who know the earlier window with menus:
+
+| Before | Now |
+|---|---|
+| File > New Model, Open Model…, Save Model, Save Model As… | **Home > New**, **Home > Open**, **Home > Save**, **Home > Save as** |
+| File > Recent Models | **Home > Recent** |
+| File > Open Example | **Home > Examples** |
+| File > Exit | **Home > Exit** |
+| Edit > Undo, Redo, Delete | **Home > Undo**, **Home > Redo**, **Home > Delete** |
+| Simulation > Simulation Settings… | **Run > Settings** |
+| Simulation > Run Simulation, Stop Simulation | **Run > Run**, **Run > Stop**, or the button at the top right |
+| Simulation > Clear Results | **Run > Clear results** |
+| Simulation > Debug Mode | **Run > Debug** |
+| Simulation > Debug Verbosity | The arrow of **Run > Debug** |
+| View > Zoom In, Zoom Out | **View > Zoom in**, **View > Zoom out**, or - and + in the bottom line |
+| View > Zoom to Fit, and the button Zoom Extent | **View > Fit** |
+| View > Reset Zoom | **View > 100 %** |
+| View > Show Simulation Log | **View > Log** |
+| Help > About HydroSim | **Home > About** |
+| The list of elements on the left | The **Build** tab. The search field is gone |
+| The number of elements in the bottom line | Gone |
+| The button Results | **Results > Charts** |
+| The menus of the results window | They are still there. **Results > Export chart** and **Results > Export all** do the same as two of their entries |
+| Warnings in the log | The list of problems: click the number of problems in the bottom line, or **Run > Check** |
+| The yellow line about old results | *Results out of date* in the bottom line |
+
+---
+
+## Changes in Results
+
+Some models give different results than with earlier versions. If you compare with an earlier report, these are the reasons:
+
+- **Stored amounts.** Every element now reads the stored amount of a store as it stood at the start of the timestep, whatever the order in which the elements are calculated. Before, it could depend on that order whether this was the amount before or after the step. In the Hawkesbury example, the last storage of `ShallowGroundwater` changes from 64.15 to 63.24.
+- **Overflow and deficit.** They can now reach the next element in the same timestep. Before, they came one step late, so single steps can differ a lot.
+- **Rounded times.** A timestep, start or end typed as 0.0417, 0.0208 or 0.3333 is now exactly 1/24, 1/48 or 1/3 of a day, and so are such times in a table that is read step by step. Totals mostly change by less than 1%.
+- **`t` in a formula** is now a plain number, so `(t >= 1) + (t >= 2)` counts to 2. Before, it stopped at 1.
+- **Wrong number of values.** A formula such as `round(Rain, 1, 2)` has to be corrected before the model runs. Before, it gave 0 in every step.
 
 ---
 
 ## Architecture
 
-Three strictly separated layers — the model and engine have **zero PyQt6 dependencies**:
+Three layers. The model and the engine have **zero PyQt6 dependencies**:
 
 ```
-GUI (PyQt6)          — canvas, dialogs, palette, result viewer
+GUI (PyQt6)          — canvas, tabs, bottom line, dialogs, results window
    │
 Model (pure Python)  — elements, graph, validator, serialiser
    │
 Engine (pure Python) — runner, solver, expression parser, results store
 ```
 
+The layers are not strictly separated in one place: seven files of `hydrosim/model` use the expression parser of the engine, to read and check formulas.
+
 ---
 
-## Element Types
+## Elements
 
-| Element | Category | Description |
-|---------|----------|-------------|
-| **Constant** | Input | Fixed scalar value (parameter) |
-| **TimeSeries** | Input | Time-varying input from a data table (CSV import) |
-| **WaterStore** | Stock | Bounded storage with forward-Euler integration; tracks overflow and deficit |
-| **Expression** | Expression | User-defined formula referencing other elements; safe AST evaluation |
-| **TimeHistoryResult** | Result | Collects and displays time series as an interactive hydrograph |
+The names lead to the [guide](docs/elements.md). It gives the inputs and outputs of each element, its rule, and an example with numbers. It also lists the [words for formulas](docs/elements.md#words-that-can-be-used-in-formulas) and explains [many runs](docs/elements.md#many-runs).
+
+| Group | Element | What it is |
+|---|---|---|
+| Inputs | [Constant](docs/elements.md#constant) | One number that stays the same |
+| | [Time Series](docs/elements.md#time-series) | Values that change with time, typed in or from a CSV file |
+| | [Lookup Table](docs/elements.md#lookup-table) | Value read from a curve or pattern |
+| | [Schedule](docs/elements.md#schedule) | Value that applies at set times |
+| | [Random Value](docs/elements.md#random-value) | Value drawn from a distribution |
+| | [Rain Generator](docs/elements.md#rain-generator) | Made-up daily rain by month |
+| Stores | [Water Store](docs/elements.md#water-store) | Store with limits, one flow in and one out |
+| | [Reservoir](docs/elements.md#reservoir) | The same with water level and surface area |
+| | [Running Total](docs/elements.md#running-total) | Sum of a rate over time |
+| | [Pool](docs/elements.md#pool) | Store with several inflows and users |
+| Flows | [Lag](docs/elements.md#lag) | Value as it was some days ago |
+| | [Sum](docs/elements.md#sum) | Adds up everything linked to it |
+| | [Splitter](docs/elements.md#splitter) | Divides a flow among outlets |
+| | [Allocator](docs/elements.md#allocator) | Shares a supply by priority |
+| | [Routing](docs/elements.md#routing) | Delays and spreads a flow downstream |
+| Formulas and logic | [Expression](docs/elements.md#expression) | Formula using other elements |
+| | [Selector](docs/elements.md#selector) | One of several formulas, by conditions |
+| | [Switch](docs/elements.md#switch) | On at one level, off at another |
+| | [Peak](docs/elements.md#peak) | Highest or lowest value so far |
+| Results | [Time History](docs/elements.md#time-history) | Chart, data table and statistics of a run |
 
 ---
 
 ## Development
 
 ```bash
+# Tools for development
+pip install pytest pytest-qt pytest-cov black ruff
+
 # Run all tests
 pytest tests/
 
@@ -110,7 +203,7 @@ black hydrosim/ tests/
 ruff check hydrosim/
 ```
 
-**Test suite:** 213 tests across elements, engine, model graph, validator, and serialiser.
+The tests also read the [guide](docs/elements.md): they fail if an element is missing there, or if a number in an example is not what the element gives. In both files they look up every path in bold, such as **Run > Settings**, in the window, and they compare the table of shortcuts with its commands.
 
 ---
 
@@ -121,8 +214,9 @@ hydrosim/
 ├── hydrosim/
 │   ├── model/          # Pure Python — elements, graph, validator, serialiser
 │   ├── engine/         # Pure Python — runner, solver, parser, results
-│   ├── gui/            # PyQt6 — canvas, palette, dialogs, result viewer
-│   └── resources/      # SVG icons, fonts, example models
+│   ├── gui/            # PyQt6 — canvas, tabs, bottom line, dialogs, results window
+│   └── resources/      # SVG icons, example models
+├── docs/elements.md    # Guide to the elements
 ├── tests/              # pytest test suite
 ├── pyproject.toml
 └── Hawkesbury_Water_Balance_2020.hydrosim   # example model

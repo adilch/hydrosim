@@ -1,18 +1,22 @@
 """Property dialog for Reservoir elements."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+import math
+
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QCheckBox, QComboBox, QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
-    QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from hydrosim.gui.dialogs import BaseElementDialog
+from hydrosim.gui.dialogs import BaseElementDialog, NumberBox, number_text
+from hydrosim.gui.dialogs.number_table import import_csv, read_table
 from hydrosim.gui.styles.theme import (
-    BORDER_SUBTLE, FONT_MONO, FONT_UI, PANEL_BG, TEXT_PRIMARY, TEXT_SECONDARY,
+    APP_BG, BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CHART_FRAME, PANEL_BG, SURFACE_ACTIVE, SURFACE_QUIET,
+    TEXT_PRIMARY,
 )
+from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir, VOLUME_UNITS, FLOW_UNITS
 
 
@@ -46,30 +50,30 @@ class _CurvePreviewDialog(QDialog):
         has_area = len(ea_rows) >= 2
         ncols    = 2 if has_area else 1
 
-        fig = Figure(facecolor="white", figsize=(ncols * 4, 3.5), tight_layout=True)
+        fig = Figure(facecolor=PANEL_BG, figsize=(ncols * 4, 3.5), tight_layout=True)
         import matplotlib as mpl
-        mpl.rcParams.update({"axes.edgecolor": "#AAAAAA", "axes.labelsize": 10})
+        mpl.rcParams.update({"axes.edgecolor": CHART_FRAME, "axes.labelsize": 10})
 
         if ev_rows:
             vols  = [r[1] for r in ev_rows]
             elevs = [r[0] for r in ev_rows]
             ax1   = fig.add_subplot(1, ncols, 1)
-            ax1.plot(vols, elevs, "o-", color="#2E86C1", linewidth=1.8, markersize=5)
+            ax1.plot(vols, elevs, "o-", color=CAT_STOCK, linewidth=1.8, markersize=5)
             ax1.set_xlabel(f"Volume ({volume_units})")
             ax1.set_ylabel("Elevation (m)")
             ax1.set_title("E-V Curve")
-            ax1.grid(True, color="#EEEEEE", linewidth=0.7)
+            ax1.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
             ax1.set_axisbelow(True)
 
         if has_area:
             a_elevs = [r[0] for r in ea_rows]
             areas   = [r[1] for r in ea_rows]
             ax2     = fig.add_subplot(1, 2, 2)
-            ax2.plot(areas, a_elevs, "o-", color="#4CAF82", linewidth=1.8, markersize=5)
+            ax2.plot(areas, a_elevs, "o-", color=CAT_INPUT, linewidth=1.8, markersize=5)
             ax2.set_xlabel("Area (m²)")
             ax2.set_ylabel("Elevation (m)")
             ax2.set_title("E-A Curve")
-            ax2.grid(True, color="#EEEEEE", linewidth=0.7)
+            ax2.grid(True, color=BORDER_SUBTLE, linewidth=0.7)
             ax2.set_axisbelow(True)
 
         canvas = FigureCanvasQTAgg(fig)
@@ -91,7 +95,6 @@ class ReservoirDialog(BaseElementDialog):
         self._name_field  = None
         self._name_err    = None
         super().__init__(element, graph, parent, min_width=560)
-        self.setWindowTitle(f"Reservoir — {element.name}")
         self.resize(560, 620)
 
     def _build_body(self) -> QWidget:
@@ -147,7 +150,6 @@ class ReservoirDialog(BaseElementDialog):
             self.element.max_volume if self.element.max_volume is not None else 1e6
         )
         self._unbounded_cb = QCheckBox("Unbounded")
-        self._unbounded_cb.setFont(QFont(FONT_UI, 11))
         self._unbounded_cb.setChecked(self.element.max_volume is None)
         self._max_volume_spin.setEnabled(self.element.max_volume is not None)
         self._unbounded_cb.toggled.connect(
@@ -169,11 +171,10 @@ class ReservoirDialog(BaseElementDialog):
         hdr_row.addStretch()
         preview_btn = QPushButton("Preview Curves")
         preview_btn.setFixedHeight(24)
-        preview_btn.setFont(QFont(FONT_UI, 10))
         preview_btn.setStyleSheet(
             f"QPushButton {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 5px; "
             f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; padding: 0 10px; }}"
-            f"QPushButton:hover {{ background: #EEF0F4; }}"
+            f"QPushButton:hover {{ background: {SURFACE_ACTIVE}; }}"
         )
         preview_btn.clicked.connect(self._preview_curves)
         hdr_row.addWidget(preview_btn)
@@ -183,14 +184,13 @@ class ReservoirDialog(BaseElementDialog):
         self._table = QTableWidget(0, 3)
         self._table.setHorizontalHeaderLabels(["Elevation (m)", "Volume", "Area (m²)  optional"])
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table.setFont(QFont(FONT_MONO, 10))
         self._table.setAlternatingRowColors(True)
         self._table.setMinimumHeight(160)
         self._table.setStyleSheet(
             f"QTableWidget {{ border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; "
-            f"background: white; color: {TEXT_PRIMARY}; "
-            f"alternate-background-color: #F9FAFB; gridline-color: #F0F1F5; }}"
-            f"QHeaderView::section {{ background: #F5F6FA; color: {TEXT_PRIMARY}; "
+            f"background: {PANEL_BG}; color: {TEXT_PRIMARY}; "
+            f"alternate-background-color: {SURFACE_QUIET}; gridline-color: {BORDER_SUBTLE}; }}"
+            f"QHeaderView::section {{ background: {APP_BG}; color: {TEXT_PRIMARY}; "
             f"font-weight: 600; border: none; border-bottom: 1px solid {BORDER_SUBTLE}; "
             f"padding: 4px 8px; }}"
         )
@@ -201,6 +201,7 @@ class ReservoirDialog(BaseElementDialog):
                 row[1] if len(row) > 1 else "",
                 row[2] if len(row) > 2 else "",
             )
+        self._cells_at_opening = self._cells()
         lay.addWidget(self._table)
 
         # Table buttons
@@ -212,8 +213,7 @@ class ReservoirDialog(BaseElementDialog):
             ("Clear All",   self._clear_all),
         ]:
             b = QPushButton(label)
-            b.setFixedHeight(26)
-            b.setFont(QFont(FONT_UI, 10))
+            b.setProperty("compact", True)
             btn_row.addWidget(b)
             b.clicked.connect(slot)
         lay.addLayout(btn_row)
@@ -253,19 +253,26 @@ class ReservoirDialog(BaseElementDialog):
         return cb
 
     @staticmethod
-    def _spin(value: float, lo: float = 0.0, hi: float = 1e12) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
-        s.setRange(lo, hi)
-        s.setDecimals(4)
-        s.setValue(float(value))
-        s.setFont(QFont(FONT_MONO, 11))
+    def _spin(value: float) -> NumberBox:
+        s = NumberBox(value, 4, 0.0, 1e12)
+        s.setMinimumWidth(150)   # with room for 1e12, three in a row would be too wide
         return s
 
     def _add_table_row(self, elev="", vol="", area="") -> None:
+        # Curves imported from CSV long ago hold nan where the file had no area
+        if isinstance(area, float) and math.isnan(area):
+            area = None
         r = self._table.rowCount()
         self._table.insertRow(r)
         for c, val in enumerate([elev, vol, area]):
-            self._table.setItem(r, c, QTableWidgetItem("" if val == "" else str(val)))
+            text = "" if val is None else number_text(val)
+            self._table.setItem(r, c, QTableWidgetItem(text))
+
+    def _cells(self) -> list[list[str]]:
+        """The texts of the table."""
+        rows, columns = self._table.rowCount(), self._table.columnCount()
+        return [[self._table.item(r, c).text() for c in range(columns)]
+                for r in range(rows)]
 
     def _add_empty_row(self) -> None:
         self._add_table_row()
@@ -281,29 +288,22 @@ class ReservoirDialog(BaseElementDialog):
         self._run_validation()
 
     def _import_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import Bathymetry CSV", "", "CSV files (*.csv);;All files (*)"
-        )
-        if not path:
-            return
-        try:
-            import pandas as pd
-            df = pd.read_csv(path, header=None)
-            if df.shape[1] < 2:
-                raise ValueError(f"Expected ≥2 columns (Elevation, Volume [, Area]), got {df.shape[1]}")
+        import_csv(self, "Import Bathymetry CSV", ["Elevation (m)", "Volume", "Area (m²)"], 2, self._show_rows)
+
+    def _show_rows(self, rows: list[list[float]]) -> None:
+        """Put rows of [elevation, volume, area?] into the table in place of its own."""
+        with QSignalBlocker(self._table):   # or each cell would check the whole table
             self._table.setRowCount(0)
-            for _, row in df.iterrows():
-                elev = row.iloc[0]
-                vol  = row.iloc[1]
-                area = row.iloc[2] if df.shape[1] > 2 else ""
-                self._add_table_row(elev, vol, "" if (area == "" or str(area).strip() == "") else area)
-            self._run_validation()
-        except Exception as exc:
-            QMessageBox.warning(self, "Import Error", str(exc))
+            for row in rows:
+                self._add_table_row(*row)
+        self._run_validation()
 
     def _preview_curves(self) -> None:
-        data = self._get_bathymetry()
-        if len([r for r in data if len(r) >= 2]) < 2:
+        data, problem = self._get_bathymetry()
+        if problem:
+            QMessageBox.information(self, "No Preview", problem)
+            return
+        if len(data) < 2:
             QMessageBox.information(
                 self, "No Data",
                 "Enter at least 2 rows with Elevation and Volume values first."
@@ -313,30 +313,10 @@ class ReservoirDialog(BaseElementDialog):
         dlg = _CurvePreviewDialog(data, vol_units, parent=self)
         dlg.exec()
 
-    def _get_bathymetry(self) -> list[list]:
-        """Parse table rows into [[elev, vol, area?], ...], sorted by elevation."""
-        rows = []
-        for r in range(self._table.rowCount()):
-            try:
-                e_item = self._table.item(r, 0)
-                v_item = self._table.item(r, 1)
-                a_item = self._table.item(r, 2)
-                if e_item is None or v_item is None:
-                    continue
-                e_str = e_item.text().strip()
-                v_str = v_item.text().strip()
-                a_str = a_item.text().strip() if a_item else ""
-                if not e_str or not v_str:
-                    continue
-                elev = float(e_str)
-                vol  = float(v_str)
-                if a_str:
-                    rows.append([elev, vol, float(a_str)])
-                else:
-                    rows.append([elev, vol])
-            except (ValueError, AttributeError):
-                continue
-        return sorted(rows, key=lambda x: x[0])
+    def _get_bathymetry(self) -> tuple[list[list], str]:
+        """The rows as [elev, vol, area?], sorted by elevation, and as read_table() the problem."""
+        rows, problem = read_table(self._table, required=2)
+        return sorted(rows.values(), key=lambda row: row[0]), problem
 
     # ── Validation ─────────────────────────────────────────────────────────────
 
@@ -353,10 +333,10 @@ class ReservoirDialog(BaseElementDialog):
             self._show_error(self._name_err, "")
 
         # Bounds
-        lo  = self._min_volume_spin.value()
-        ini = self._initial_volume_spin.value()
+        lo  = self._min_volume_spin.number()
+        ini = self._initial_volume_spin.number()
         unbounded = self._unbounded_cb.isChecked()
-        hi  = None if unbounded else self._max_volume_spin.value()
+        hi  = None if unbounded else self._max_volume_spin.number()
 
         if hi is not None and hi <= lo:
             msg = "Maximum volume must be greater than minimum"
@@ -373,7 +353,10 @@ class ReservoirDialog(BaseElementDialog):
         self._show_error(self._bounds_err, "")
 
         # Bathymetry
-        data = self._get_bathymetry()
+        data, problem = self._get_bathymetry()
+        if problem:
+            errors.append(problem); self._show_error(self._table_err, problem)
+            return errors
         if len(data) >= 2:
             elevs = [r[0] for r in data]
             vols  = [r[1] for r in data]
@@ -393,16 +376,22 @@ class ReservoirDialog(BaseElementDialog):
     # ── Apply ──────────────────────────────────────────────────────────────────
 
     def apply_changes(self) -> None:
-        self.element.name           = self._name_field.text().strip()
+        outputs_before = list(self.element.output_ports)
+        self.removed_links += editing.rename(self.graph, self.element.id, self._name_field.text().strip())
         self.element.description    = self._desc_field.text().strip()
         self.element.volume_units   = self._vol_units.currentText()
         self.element.flow_units     = self._flow_units.currentText()
-        self.element.initial_volume = self._initial_volume_spin.value()
-        self.element.min_volume     = self._min_volume_spin.value()
+        self.element.initial_volume = self._initial_volume_spin.number()
+        self.element.min_volume     = self._min_volume_spin.number()
         self.element.max_volume     = (
             None if self._unbounded_cb.isChecked()
-            else self._max_volume_spin.value()
+            else self._max_volume_spin.number()
         )
-        self.element.bathymetry = self._get_bathymetry()
+        # A table that was left alone does not show all that the curve holds
+        if self._cells() != self._cells_at_opening:
+            self.element.bathymetry, _ = self._get_bathymetry()
         # Rebuild dynamic ports (level, area) based on new data
+        self.element._define_ports()   # ports repeat the units
         self.element.rebuild_output_ports()
+        self.removed_links += editing.refresh_links(
+            self.graph, self.element.id, outputs_before)

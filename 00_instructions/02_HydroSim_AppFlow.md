@@ -511,8 +511,8 @@ Connections are what make HydroSim a simulation tool rather than a collection of
 
 **Delete a connection:**
 - Select the connection arrow
-- Press Delete key
-- Or right-click → Delete Connection
+- Press Delete or Backspace
+- There is no confirmation question; undo brings the connection back
 
 ### 6.4 Reconnecting a Port
 
@@ -797,9 +797,9 @@ This prevents the user from forgetting that the displayed results are stale.
 
 **Delete an element:**
 1. Click to select
-2. Press Delete
-3. Confirm: `"Delete 'RunoffRate' and its connections? [Cancel] [Delete]"`
-4. Element and all its connections are removed
+2. Press Delete or Backspace
+3. Element and all its connections are removed, without a confirmation question
+4. Undo brings them back
 5. Re-run if needed
 
 **Modify a connection:**
@@ -900,19 +900,30 @@ This documentation is preserved in the `.hydrosim` file and makes the model unde
 
 HydroSim saves a backup copy automatically:
 - Every 5 minutes if the model has unsaved changes
-- Backup saved to `~/.hydrosim/autosave/ModelName_autosave.hydrosim`
+- Backup saved to `~/.hydrosim/autosave/ModelName_autosave_1a2b3c4d.hydrosim`. The last 8 characters are different for each model that is opened, so that two models with the same name do not share a backup
+- Also after an unexpected error, which is then shown in a message
+- The backup is deleted when the model is saved or given up. HydroSim does not save models in this folder
 - If the application crashes, on next launch:
 
 ```
 ┌────────────────────────────────────────────┐
-│  Auto-save found                           │
+│  Auto-save Found                           │
 │                                            │
-│  HydroSim found an auto-saved version of  │
-│  "Catchment_Analysis" from 10 minutes ago. │
+│  HydroSim found an auto-saved version of   │
+│  'Catchment_Analysis'                      │
+│  from 24 December 2026, 04:41.             │
 │                                            │
-│  [Use Auto-save]    [Open Original]        │
+│  Restore it?                               │
+│  If you choose No, the auto-saved version  │
+│  is deleted.                               │
+│                                            │
+│              [Yes]   [No]   [Cancel]       │
 └────────────────────────────────────────────┘
 ```
+
+- **Yes** opens the backup as a model without a file: Save asks where to put it
+- **No** deletes the backup
+- **Cancel** (also Escape) keeps it, and HydroSim asks again at the next launch
 
 ---
 
@@ -1068,7 +1079,7 @@ Connection 3 — Soil moisture storage goes to result:
 - As user types, live validation triggers
 - `Daily_Rainfal` is underlined in red
 - Error message below formula field: `Unknown element "Daily_Rainfal". Did you mean "Daily_Rainfall"?`
-- OK button is disabled
+- OK button is disabled, because the formula was changed. When a dialog opens with a formula that already has a problem, the message is shown too, but OK stays available as long as the formula is not changed, so that the other fields can be edited
 
 **Recovery:**
 - User corrects the typo
@@ -1135,17 +1146,17 @@ User selects correct columns and imports successfully.
 **What happens:**
 ```
 ┌──────────────────────────────────────────────┐
-│  Version Mismatch                            │
+│  Could Not Open                              │
 │                                              │
-│  "Advanced_Model.hydrosim" was created       │
-│  with HydroSim v2.0. You are running v1.0.  │
+│  The file was saved by a newer version of    │
+│  HydroSim. It has file format 2, and this    │
+│  version can open formats up to 1.           │
 │                                              │
-│  Some features may not load correctly.      │
-│  Unrecognised elements will be skipped.     │
-│                                              │
-│  [Cancel]          [Open Anyway]            │
+│                                  [OK]        │
 └──────────────────────────────────────────────┘
 ```
+
+The file is not opened, and the present model stays.
 
 ---
 
@@ -1159,13 +1170,16 @@ User selects correct columns and imports successfully.
 | Save | Ctrl+S |
 | Save As | Ctrl+Shift+S |
 | Exit | Ctrl+Q |
+| **Edit** | |
+| Undo | Ctrl+Z |
+| Redo | Ctrl+Y |
 | **Simulation** | |
 | Simulation Settings | Ctrl+T |
 | Run | F5 |
 | Stop | Escape (during run) |
 | **Canvas** | |
 | Select All | Ctrl+A |
-| Delete Selected | Delete |
+| Delete Selected | Delete or Backspace |
 | Zoom In | Ctrl+= |
 | Zoom Out | Ctrl+- |
 | Zoom to Fit | Ctrl+Shift+F |

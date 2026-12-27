@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A distribution, and a value that was drawn from it -->
+  <path d="M2.5 16.5c4.6 0 4-12 7-12s2.4 12 8 12z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.5 16.5c4.6 0 4-12 7-12s2.4 12 8 12z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="9.5" cy="12.4" r="1.8" fill="currentColor"/>
+</svg>

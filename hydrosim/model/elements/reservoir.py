@@ -11,17 +11,18 @@ Extends the WaterStore concept with:
 """
 from __future__ import annotations
 
-import math
 from typing import Optional
 
 from hydrosim.model.base import (
     ElementBase,
     ElementCategory,
-    ERR_BOUNDS_VIOLATION,
     ERR_INVALID_PARAMETER,
+    RunInfo,
     SimState,
     ValidationError,
 )
+from hydrosim.model.fields import amount_errors, is_finite
+from hydrosim.model.rounding import is_on, without_rounding
 
 # Common unit presets shown in the dialog dropdowns
 VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
@@ -40,7 +41,12 @@ class Reservoir(ElementBase):
         'level'  — present only when bathymetry has ≥2 valid [elevation, volume] rows
         'area'   — present only when bathymetry has ≥2 valid [elevation, area] rows
     Call rebuild_output_ports() after changing self.bathymetry.
+
+    Other elements read volume, level and area at their start-of-step values;
+    overflow and deficit are flows that reach them in the same step.
     """
+
+    LEVEL_PORTS = frozenset({"volume", "level", "area"})
 
     def __init__(
         self,
@@ -143,7 +149,7 @@ class Reservoir(ElementBase):
     def prepare(self) -> None:
         """
         Build scipy interpolators from bathymetry data.
-        Called by SimulationRunner._prepare_elements() before the timestep loop.
+        Called through prepare_run() before the timestep loop.
         """
         from scipy.interpolate import interp1d
 
@@ -174,6 +180,9 @@ class Reservoir(ElementBase):
             )
 
         self._prepared = True
+
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare()
 
     def get_level_at(self, volume: float) -> float:
         """
@@ -212,23 +221,26 @@ class Reservoir(ElementBase):
         inflow  = connections_in.get("inflow",  0.0)
         outflow = connections_in.get("outflow", 0.0)
 
-        V_new = V_prev + (inflow - outflow) * state.dt
+        V_new = held = V_prev + (inflow - outflow) * state.dt
+        moved = (abs(inflow) + abs(outflow)) * state.dt
 
         # Upper bound → spill
         if self.max_volume is not None and V_new > self.max_volume:
-            overflow = (V_new - self.max_volume) / state.dt
+            overflow = without_rounding(V_new - self.max_volume, self.max_volume, moved) / state.dt
             V_new    = self.max_volume
         else:
             overflow = 0.0
 
         # Lower bound → deficit
         if V_new < self.min_volume:
-            deficit = (self.min_volume - V_new) / state.dt
+            deficit = without_rounding(self.min_volume - V_new, self.min_volume, moved) / state.dt
             V_new   = self.min_volume
         else:
             deficit = 0.0
 
-        state.storage[self.id] = V_new
+        # What is beyond a bound and no event stays in the store, see without_rounding()
+        is_settled = overflow or deficit or is_on(V_new, held, moved)
+        state.storage[self.id] = V_new if is_settled else held
         state.set(self.id, "volume",   V_new)
         state.set(self.id, "overflow", overflow)
         state.set(self.id, "deficit",  deficit)
@@ -240,63 +252,30 @@ class Reservoir(ElementBase):
                 area = float(self._ea_interp(level)) if self._ea_interp else 0.0
                 state.set(self.id, "area", area)
 
+    def balance_ports(self) -> tuple[str, dict[str, int]]:
+        # The outflow is what was asked for, so the deficit makes up for a part of it
+        return "volume", {"inflow": 1, "outflow": -1, "overflow": -1, "deficit": 1}
+
     # ── Validation ────────────────────────────────────────────────────────────
 
     def validate(self) -> list[ValidationError]:
-        errors = []
+        def wrong(problem: str) -> ValidationError:
+            return ValidationError(ERR_INVALID_PARAMETER, self.id, f"'{self.name}': {problem}")
 
-        for name, val in [("initial_volume", self.initial_volume),
-                          ("min_volume",     self.min_volume)]:
-            if not math.isfinite(val):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': {name} must be a finite number",
-                ))
+        if is_finite(self.initial_volume):
+            errors = amount_errors(
+                self, ("Initial volume", self.initial_volume), ("Minimum volume", self.min_volume),
+                ("Maximum volume", self.max_volume))
+        else:
+            errors = [wrong("Initial volume must be a number")]
 
-        if self.max_volume is not None:
-            if not math.isfinite(self.max_volume):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': max_volume must be a finite number",
-                ))
-            elif self.max_volume <= self.min_volume:
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER, element_id=self.id,
-                    message=f"'{self.name}': max_volume must be greater than min_volume",
-                ))
-            elif not (self.min_volume <= self.initial_volume <= self.max_volume):
-                errors.append(ValidationError(
-                    code=ERR_BOUNDS_VIOLATION, element_id=self.id,
-                    message=(f"'{self.name}': initial_volume ({self.initial_volume}) "
-                             f"is outside bounds [{self.min_volume}, {self.max_volume}]"),
-                ))
-        elif self.initial_volume < self.min_volume:
-            errors.append(ValidationError(
-                code=ERR_BOUNDS_VIOLATION, element_id=self.id,
-                message=(f"'{self.name}': initial_volume ({self.initial_volume}) "
-                         f"is below min_volume ({self.min_volume})"),
-            ))
-
-        # Bathymetry checks
-        ev_rows = self._valid_ev_rows()
-        if len(ev_rows) >= 2:
-            elevs = [r[0] for r in ev_rows]
-            vols  = [r[1] for r in ev_rows]
-            for i in range(1, len(elevs)):
-                if elevs[i] <= elevs[i - 1]:
-                    errors.append(ValidationError(
-                        code=ERR_INVALID_PARAMETER, element_id=self.id,
-                        message=f"'{self.name}': bathymetry elevations must be strictly increasing",
-                    ))
-                    break
-            for i in range(1, len(vols)):
-                if vols[i] < vols[i - 1]:
-                    errors.append(ValidationError(
-                        code=ERR_INVALID_PARAMETER, element_id=self.id,
-                        message=f"'{self.name}': bathymetry volumes must be non-decreasing",
-                    ))
-                    break
-
+        # The rows are sorted by elevation, so only two that have the same one can be wrong
+        rows  = self._valid_ev_rows()
+        pairs = list(zip(rows, rows[1:]))
+        if any(elevation <= before for (before, _), (elevation, _) in pairs):
+            errors.append(wrong("Elevations must be strictly increasing"))
+        if any(volume < before for (_, before), (_, volume) in pairs):
+            errors.append(wrong("Volumes must be non-decreasing with elevation"))
         return errors
 
     # ── Serialisation ─────────────────────────────────────────────────────────

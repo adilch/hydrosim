@@ -1,21 +1,22 @@
 """
 HydroView — QGraphicsView wrapper for the HydroScene.
 Handles zoom (scroll wheel, buttons), pan (space+drag / middle-drag),
-and palette drag-drop.
+and the elements that are dropped on it.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QPointF, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSizeF, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor, QTransform, QWheelEvent
 from PyQt6.QtWidgets import (
-    QGraphicsView, QSizePolicy,
+    QFrame, QGraphicsView, QSizePolicy,
 )
 
+from hydrosim.gui.canvas.element_item import ElementItem
 from hydrosim.gui.canvas.scene import HydroScene
 from hydrosim.gui.styles.theme import ZOOM_MIN, ZOOM_MAX, ZOOM_STEP
 
-# MIME type used by the palette for drag events
-PALETTE_MIME = "application/x-hydrosim-element-type"
+# What the button of an element takes along in a drag: the type of the element
+ELEMENT_MIME = "application/x-hydrosim-element-type"
 
 
 class HydroView(QGraphicsView):
@@ -24,7 +25,7 @@ class HydroView(QGraphicsView):
 
     Zoom  — scroll wheel (toward cursor) or ±buttons
     Pan   — Space+drag  OR  middle-mouse drag
-    Drop  — accepts palette drops and emits element_dropped(type_name, scene_pos)
+    Drop  — takes an element from its button and emits element_dropped(type_name, scene_pos)
     """
 
     zoom_changed     = pyqtSignal(int)          # emits zoom percentage 40..200
@@ -38,6 +39,7 @@ class HydroView(QGraphicsView):
         self._space_held  = False
 
         self.setRenderHint(self.renderHints().__class__.Antialiasing, True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
@@ -82,7 +84,6 @@ class HydroView(QGraphicsView):
         items = [i for i in self.scene().items() if i.isVisible()]
         if not items:
             return
-        from PyQt6.QtCore import QRectF
         br = items[0].sceneBoundingRect()
         for item in items[1:]:
             br = br.united(item.sceneBoundingRect())
@@ -91,6 +92,50 @@ class HydroView(QGraphicsView):
         self._zoom = self.transform().m11()
         self._zoom = max(ZOOM_MIN, min(ZOOM_MAX, self._zoom))
         self.zoom_changed.emit(int(round(self._zoom * 100)))
+
+    # ── Where an element is ───────────────────────────────────────────────────
+
+    def show_element(self, element_id: str, covered: QRect = QRect()) -> bool:
+        """
+        Select this element alone and bring it to the middle, at the same zoom. `covered` is a part
+        of the view that something lies over: the element does not end up behind it. Returns False
+        if there is no such element, and then nothing happens.
+        """
+        card = self.scene().element_items.get(element_id)
+        if card is None:
+            return False
+        self.scene().end_drag()
+        self.scene().clearSelection()
+        card.setSelected(True)
+        self._bring_to_middle(card, covered)
+        return True
+
+    def bring_into_view(self, card: ElementItem, covered: QRect = QRect()) -> None:
+        """Move the view if the card is outside, or in the part that is `covered`."""
+        self.ensureVisible(self._part_to_see(card), 0, 0)
+        if self.mapFromScene(self._part_to_see(card)).boundingRect().intersects(covered):
+            self._bring_to_middle(card, covered)
+
+    def _bring_to_middle(self, card: ElementItem, covered: QRect) -> None:
+        """The middle of the view or, if the card would touch what is covered there, of the part at its right."""
+        seen, part = self.viewport().rect(), self._part_to_see(card)
+        place = self.mapFromScene(part).boundingRect()
+        place.moveCenter(seen.center())
+        aside = QPoint()
+        if place.intersects(covered):
+            aside.setX((covered.right() + seen.right()) // 2 - seen.center().x())
+        middle = part.center() - QPointF(aside) / self.transform().m11()
+        needed = QRectF(QPointF(), QSizeF(seen.size()) / self.transform().m11())
+        needed.moveCenter(middle)
+        # Else the view would stop at the edge of the scene, before the card is there
+        self.setSceneRect(self.scene().sceneRect().united(needed))
+        self.centerOn(middle)
+
+    def _part_to_see(self, card: ElementItem) -> QRectF:
+        """All of the card or, if that is higher than the view, the part with its name."""
+        part = card.sceneBoundingRect()
+        part.setHeight(min(part.height(), self.viewport().height() / self.transform().m11()))
+        return part
 
     # ── Wheel zoom ────────────────────────────────────────────────────────────
 
@@ -112,10 +157,6 @@ class HydroView(QGraphicsView):
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space_held = True
             self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_Delete:
-            self._delete_selected()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -163,49 +204,23 @@ class HydroView(QGraphicsView):
             return
         super().mouseReleaseEvent(event)
 
-    # ── Delete ────────────────────────────────────────────────────────────────
-
-    def _delete_selected(self) -> None:
-        """Ask scene to remove selected element items."""
-        scene = self.scene()
-        if not isinstance(scene, HydroScene):
-            return
-        selected = [
-            item for item in scene.selectedItems()
-            if item.__class__.__name__ == "ElementItem"
-        ]
-        if not selected:
-            return
-        from PyQt6.QtWidgets import QMessageBox
-        names = ", ".join(f"'{i.element.name}'" for i in selected)
-        reply = QMessageBox.question(
-            self,
-            "Delete Elements",
-            f"Delete {names} and their connections?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            for item in selected:
-                scene.remove_element(item.element.id)
-
-    # ── Drag-drop from palette ─────────────────────────────────────────────────
+    # ── Drop of an element ─────────────────────────────────────────────────────
 
     def dragEnterEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
+        if event.mimeData().hasFormat(ELEMENT_MIME):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
+        if event.mimeData().hasFormat(ELEMENT_MIME):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event) -> None:
-        if event.mimeData().hasFormat(PALETTE_MIME):
-            type_name  = event.mimeData().data(PALETTE_MIME).data().decode("utf-8")
+        if event.mimeData().hasFormat(ELEMENT_MIME):
+            type_name  = event.mimeData().data(ELEMENT_MIME).data().decode("utf-8")
             scene_pos  = self.mapToScene(event.position().toPoint())
             self.element_dropped.emit(type_name, scene_pos)
             event.acceptProposedAction()

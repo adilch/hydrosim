@@ -283,9 +283,10 @@ results = SimulationRunner(g, s).run()
 assert results.is_complete
 print(f"  Simulation: {results.completed_steps} steps in {results.run_duration_s*1000:.0f} ms")
 
-volume   = results.get_series_by_name("BlueReservoir", "volume")
-level    = results.get_series_by_name("BlueReservoir", "level")
-overflow = results.get_series_by_name("BlueReservoir", "overflow")
+blue     = next(id_ for id_, name in results.element_names.items() if name == "BlueReservoir")
+volume   = results.get_series(blue, "volume")
+level    = results.get_series(blue, "level")
+overflow = results.get_series(blue, "overflow")
 
 print(f"\n  BlueReservoir results:")
 print(f"    Volume   : {volume.min()/1e6:.1f} – {volume.max()/1e6:.1f} GL  "
@@ -295,11 +296,10 @@ print(f"    Level    : {level.min():.1f} – {level.max():.1f} m AHD  "
 print(f"    Overflow : {overflow.sum()/1e6:.1f} GL total spill")
 
 # Report all tracked series
-all_s = results.get_all_series()
-print(f"\n  Tracked series ({sum(len(v) for v in all_s.values())}):")
-for el_name, ports in all_s.items():
-    for port_name, arr in ports.items():
-        print(f"    {el_name}.{port_name}:  min={arr.min():.3g}  max={arr.max():.3g}")
+print(f"\n  Tracked series ({len(results.tracked_ports)}):")
+for element_id, port_name in results.tracked_ports:
+    arr = results.get_series(element_id, port_name)
+    print(f"    {results.element_names[element_id]}.{port_name}:  min={arr.min():.3g}  max={arr.max():.3g}")
 
 # Level always within bathymetry bounds [195, 215] m
 assert level.min() >= 195.0 - 0.1, f"Level below bathymetry minimum: {level.min()}"

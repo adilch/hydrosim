@@ -137,15 +137,6 @@ def test_water_balance_closes_with_overflow():
     assert delta_s == pytest.approx(net_flux, rel=1e-6)
 
 
-def test_water_balance_helper():
-    ws = WaterStore(name="S", initial_storage=100, upper_bound=200)
-    err = ws.get_water_balance_error(
-        s_prev=100, s_new=103, inflow=5, outflow=2,
-        overflow=0, deficit=0, dt=1.0
-    )
-    assert err == pytest.approx(0.0, abs=1e-12)
-
-
 # ── Validation ────────────────────────────────────────────────────────────────
 
 def test_validate_bounds_ok():

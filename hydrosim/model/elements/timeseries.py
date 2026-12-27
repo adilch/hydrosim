@@ -1,6 +1,9 @@
 """TimeSeries element — time-varying input from a table of (time, value) pairs."""
 from __future__ import annotations
 
+import math
+import operator
+
 import numpy as np
 from scipy.interpolate import interp1d
 
@@ -10,10 +13,14 @@ from hydrosim.model.base import (
     ERR_EMPTY_TIMESERIES,
     ERR_INVALID_PARAMETER,
     InterpolationType,
+    POINT_TOLERANCE,
+    RunInfo,
     SimState,
+    SimulationSettings,
     TimeSeriesType,
     ValidationError,
 )
+from hydrosim.model.fields import is_finite
 
 
 class TimeSeries(ElementBase):
@@ -54,48 +61,33 @@ class TimeSeries(ElementBase):
                               "Interpolated value at the current timestep")
 
     def validate(self) -> list[ValidationError]:
-        errors = []
+        code, problem = ERR_INVALID_PARAMETER, self._row_problem()
         if not self.data:
-            errors.append(ValidationError(
-                code=ERR_EMPTY_TIMESERIES,
-                element_id=self.id,
-                message=f"'{self.name}': time series has no data rows",
-            ))
-            return errors
+            code, problem = ERR_EMPTY_TIMESERIES, "Time series must have at least one row"
+        return [ValidationError(code, self.id, f"'{self.name}': {problem}")] if problem else []
 
+    def _row_problem(self) -> str:
+        """The first row that cannot be used, or "". The rows are looked at one by one only if there is one."""
         times  = [row[0] for row in self.data]
         values = [row[1] for row in self.data]
+        try:
+            are_numbers = all(map(math.isfinite, times)) and all(map(math.isfinite, values))
+        except OverflowError:       # see is_finite()
+            are_numbers = False
+        if not are_numbers:
+            row = next(n for n, cells in enumerate(zip(times, values), 1) if not all(map(is_finite, cells)))
+            return f"Row {row} must have a number for its time and for its value"
+        if not all(map(operator.lt, times, times[1:])):
+            row = next(n for n, (before, time) in enumerate(zip(times, times[1:]), 2) if time <= before)
+            return f"Time values must be strictly increasing (row {row})"
+        return ""
 
-        # Strictly increasing times
-        for i in range(1, len(times)):
-            if times[i] <= times[i - 1]:
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=(
-                        f"'{self.name}': time values must be strictly increasing "
-                        f"(row {i}: {times[i]} <= {times[i-1]})"
-                    ),
-                ))
-                break
-
-        # No NaN / Inf
-        import math
-        for i, (t, v) in enumerate(zip(times, values)):
-            if not math.isfinite(t) or not math.isfinite(v):
-                errors.append(ValidationError(
-                    code=ERR_INVALID_PARAMETER,
-                    element_id=self.id,
-                    message=f"'{self.name}': NaN or Inf value at row {i}",
-                ))
-                break
-
-        return errors
-
-    def prepare(self) -> None:
+    def prepare(self, settings: SimulationSettings | None = None) -> None:
         """
         Build the SciPy interpolator from self.data.
         Must be called after data is set and before compute().
+        With the settings of a run, Step takes the rows at their exact times. A line has no
+        jump that a rounded time could move to another step, and keeps the typed ones.
         """
         if not self.data:
             # Empty — prepare a zero-returning fallback
@@ -103,18 +95,28 @@ class TimeSeries(ElementBase):
             self._prepared = True
             return
 
-        times  = np.array([row[0] for row in self.data], dtype=np.float64)
-        values = np.array([row[1] for row in self.data], dtype=np.float64)
+        rows = [(row[0], row[1]) for row in self.data]
+        is_stepped, late = self.interpolation == InterpolationType.STEP, 0.0
+        if is_stepped and settings is not None:
+            exact  = settings.exact_points([time for time, _ in rows])
+            rows   = list(dict(zip(exact, (value for _, value in rows))).items())   # the later one holds
+            late   = settings.typed_late
+        times  = np.array([time for time, _ in rows], dtype=np.float64)
+        values = np.array([value for _, value in rows], dtype=np.float64)
 
-        kind = "previous" if self.interpolation == InterpolationType.STEP else "linear"
-
-        self._interpolator = interp1d(
+        read = interp1d(
             times, values,
-            kind=kind,
+            kind="previous" if is_stepped else "linear",
             bounds_error=False,
             fill_value=(values[0], values[-1]),  # flat extrapolation at both ends
         )
+        # The sum is taken in this order, from the left. A row can be exactly this far from a
+        # step, and then the last digit decides: with another order some results would change.
+        self._interpolator = (lambda t: read(t + POINT_TOLERANCE + late)) if is_stepped else read
         self._prepared = True
+
+    def prepare_run(self, run: RunInfo) -> None:
+        self.prepare(run.settings)
 
     def compute(self, state: SimState, connections_in: dict[str, float]) -> None:
         if not self._prepared:
