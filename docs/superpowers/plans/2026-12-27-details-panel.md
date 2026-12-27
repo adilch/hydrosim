@@ -201,12 +201,14 @@ A field that is red is asked again whenever the model changes: the reason below 
 **Interfaces:**
 - Consumes: `DetailsPanel.element_requested`, `DetailsPanel.link_removal_requested` (Task 2).
 
-Below the fields of an element stand "Coming in" and "Going out". Each link is one row: the input or output of this element, the name of the other element as a link, and a small button "Remove this link". Rows are in the order of the inputs or outputs, then of the names. Without a link the heading has one grey line, "Nothing is linked here yet." A click on a name selects that element alone and brings it into view. The button does what Delete does for that link when it alone is selected, in one undo step.
+Below the fields of an element stand "Coming in" and "Going out". Each link is one row: the input or output of this element, the name of the other element as a link, and a small button "Remove this link". Rows are in the order of the inputs or outputs, then of the names. Without a link the heading has one grey line, "Nothing is linked here yet." A click on a name selects that element alone and brings it into view. The button does what Delete does for that link when it alone is selected, in one undo step. With the keyboard on a row, on its name or on its button, Delete and Backspace remove the link of that row, and never the element. A double click on a name or on a button does what one click does: its second press reaches nothing, whatever stands under the pointer by then.
 
 - [ ] **Step 1: Write the failing tests**:
   - `test_the_rows_are_the_links_of_the_element`: for `SoilMoisture` of the Hawkesbury model, the rows under both headings are its links in the graph, in the order above
   - `test_a_click_on_a_name_shows_that_element`: it alone is selected, in view, and the panel shows it. A value that was typed for the first element is set for it before
   - `test_the_button_removes_the_link_in_one_step`, and for a link that a formula names the model is the same as after Delete on the canvas
+  - `test_delete_on_a_row_removes_its_link_and_not_the_element`: Delete and Backspace, with the keyboard on the name and on the button of a row: that link is gone in one step, and the element and its other links are there
+  - `test_a_double_click_on_a_name_changes_nothing_there`: both presses go through the window; the other element is shown, none of its values has changed and there is no step, also where a check box or a number of the new page stands under the pointer
   - `test_no_links_says_so`
   - `test_sixty_links_scroll_down_and_not_sideways`, with names of 60 characters ending in "…"
 - [ ] **Step 2: Run them.** Expected: fail, no rows are found.
