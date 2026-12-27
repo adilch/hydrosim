@@ -22,6 +22,7 @@ from tests.test_gui.test_details_typing import steps
 from tests.test_gui.test_details_values import edits, editor, fill, reason, values  # noqa: F401 (a fixture)
 
 ENTER, ESCAPE = Qt.Key.Key_Return, Qt.Key.Key_Escape
+CTRL, SHIFT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
 OK = QMessageBox.StandardButton.Ok
 
 # Every kind that has a table: an element with two rows (the months are always twelve), the key of
@@ -258,10 +259,10 @@ def test_cancel_changes_nothing(window, edits, leave):  # noqa: F811
     assert editor(window, "data").button.hasFocus()
 
 
-def test_escape_in_a_cell_ends_only_the_cell(table_window):
+def test_escape_in_a_cell_ends_only_the_cell(qtbot, table_window):
     dialog = table_window(TimeSeries("Rain", data=[[0, 1], [1, 2]]))
     typed(dialog, 1, 0, "0", end_with=None)
-    assert why_not(dialog) == "Time values must be strictly increasing (row 2)"
+    qtbot.waitUntil(lambda: why_not(dialog) == "Time values must be strictly increasing (row 2)")
     QTest.keyClick(QApplication.focusWidget(), ESCAPE)
     QApplication.processEvents()
     assert dialog.isVisible() and cells(dialog) == [["0", "1"], ["1", "2"]] and why_not(dialog) == ""
@@ -317,11 +318,11 @@ def test_a_table_is_changed_during_a_run(window, held_run):
 
 # ── Why a table is not allowed ────────────────────────────────────────────────
 
-def test_ok_is_off_with_the_reason(table_window):
+def test_ok_is_off_with_the_reason(qtbot, table_window):
     dialog = table_window(TimeSeries("Rain", data=[[0, 1], [1, 2], [2, 3]]))
     assert why_not(dialog) == ""
-    typed(dialog, 2, 0, "0.5", end_with=None)       # at once, before the cell is left
-    assert why_not(dialog) == "Time values must be strictly increasing (row 3)"
+    typed(dialog, 2, 0, "0.5", end_with=None)       # a moment later, before the cell is left
+    qtbot.waitUntil(lambda: why_not(dialog) == "Time values must be strictly increasing (row 3)")
     label = next(one for one in dialog.findChildren(QLabel) if theme.ERR_DARK in one.styleSheet())
     assert label.mapTo(dialog, QPoint()).y() >= grid(dialog).mapTo(dialog, QPoint(0, grid(dialog).height())).y()
     assert contrast(theme.ERR_DARK, theme.PANEL_BG) >= 4.5
@@ -454,6 +455,213 @@ def test_enter_goes_to_the_cell_below(table_window):
     for row in (1, 2, 2):
         QTest.keyClick(table, ENTER)
         assert dialog.isVisible() and table.currentRow() == row
+
+
+def press(key, *modifiers) -> None:
+    """A key for the control that has the keyboard."""
+    held = Qt.KeyboardModifier.NoModifier
+    for modifier in modifiers:
+        held |= modifier
+    QTest.keyClick(QApplication.focusWidget(), key, held)
+    QApplication.processEvents()
+
+
+def keyboard_on(dialog) -> str:
+    """The word on the button with the keyboard, or "table", or "cell" if one is open."""
+    holder = QApplication.focusWidget()
+    if holder is grid(dialog):
+        return "table"
+    return holder.text() if isinstance(holder, QPushButton) else "cell"
+
+
+def place(dialog) -> tuple[int, int]:
+    return grid(dialog).currentRow(), grid(dialog).currentColumn()
+
+
+@pytest.fixture
+def checks(monkeypatch) -> list:
+    """The rows of each check of a table."""
+    asked, table_problem = [], editing.table_problem
+
+    def ask(graph, element_id, key, rows):
+        asked.append([list(row) for row in rows])
+        return table_problem(graph, element_id, key, rows)
+
+    monkeypatch.setattr(editing, "table_problem", ask)
+    return asked
+
+
+@pytest.mark.parametrize("enter", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+@pytest.mark.parametrize("leaves_cell", [True, False])
+def test_ok_is_reached_with_the_keyboard(window, edits, enter, leaves_cell):  # noqa: F811
+    rain   = series(window, [[0, 1], [1, 2]])
+    before = steps(window)
+    keypad = [Qt.KeyboardModifier.KeypadModifier] if enter == Qt.Key.Key_Enter else []
+
+    def with_ctrl_enter(dialog):
+        press(Qt.Key.Key_Tab)
+        press(Qt.Key.Key_7)
+        assert keyboard_on(dialog) == "cell"
+        if leaves_cell:
+            press(ENTER)
+            assert keyboard_on(dialog) == "table" and place(dialog) == (1, 1)
+        press(enter, CTRL, *keypad)
+        assert not dialog.isVisible() and dialog.is_changed
+
+    in_table(window, with_ctrl_enter)
+    assert rain.data == [[0, 7], [1, 2]] and edits == [([], "")] and steps(window) == before + 1
+
+    def with_space(dialog):
+        press(Qt.Key.Key_5)
+        if leaves_cell:
+            press(ENTER)
+        press(Qt.Key.Key_Tab, CTRL)
+        assert keyboard_on(dialog) == "Add row" and cells(dialog)[0][0] == "5"
+        assert why_not(dialog) == "Time values must be strictly increasing (row 2)"
+        press(enter, CTRL, *keypad)         # OK is off, and the button does not take the key
+        assert dialog.isVisible() and len(cells(dialog)) == 2
+        press(Qt.Key.Key_Backtab, SHIFT)
+        assert keyboard_on(dialog) == "table"
+        grid(dialog).setCurrentCell(0, 0)
+        press(Qt.Key.Key_0)
+        for word in ("Add row", "Remove row", "Clear all", "Import CSV", "Cancel", "OK"):
+            press(Qt.Key.Key_Tab, *([CTRL] if word == "Add row" else []))
+            assert keyboard_on(dialog) == word
+        press(Qt.Key.Key_Space)
+        assert not dialog.isVisible()
+
+    edits.clear()
+    in_table(window, with_space)
+    assert rain.data == [[0, 7], [1, 2]] and edits == []        # the first time is 0 again
+
+    def on_cancel(dialog):
+        typed(dialog, 0, 1, "8")
+        button(dialog, "Cancel").setFocus()
+        press(enter, CTRL, *keypad)
+        assert not dialog.isVisible()
+
+    in_table(window, on_cancel)
+    assert rain.data == [[0, 8], [1, 2]] and edits == [([], "")]
+
+
+def test_tab_leaves_the_table_after_the_last_cell(table_window):
+    dialog = table_window(TimeSeries("Rain", data=[[0, 1], [1, 2]]))
+    visited = [place(dialog)]
+    for _ in range(3):
+        press(Qt.Key.Key_Tab)
+        visited.append(place(dialog))
+    assert visited == [(0, 0), (0, 1), (1, 0), (1, 1)] and keyboard_on(dialog) == "table"
+    press(Qt.Key.Key_Tab)
+    assert keyboard_on(dialog) == "Add row"
+    press(Qt.Key.Key_Backtab, SHIFT)
+    assert keyboard_on(dialog) == "table" and place(dialog) == (1, 1)
+    for _ in range(3):
+        press(Qt.Key.Key_Backtab, SHIFT)
+    assert keyboard_on(dialog) == "table" and place(dialog) == (0, 0)
+    press(Qt.Key.Key_Backtab, SHIFT)
+    assert keyboard_on(dialog) == "OK"
+    press(Qt.Key.Key_Tab)
+    assert keyboard_on(dialog) == "table"
+
+    # The same from an open cell, whose text is taken
+    press(Qt.Key.Key_F2)
+    press(Qt.Key.Key_Tab)
+    assert keyboard_on(dialog) == "cell" and place(dialog) == (0, 1)
+    typed(dialog, 1, 1, "6", end_with=Qt.Key.Key_Tab)
+    assert keyboard_on(dialog) == "Add row" and cells(dialog)[1] == ["1", "6"]
+    typed(dialog, 0, 0, "0.5", end_with=Qt.Key.Key_Backtab)
+    assert keyboard_on(dialog) == "OK" and cells(dialog)[0] == ["0.5", "1"]
+    typed(dialog, 0, 1, "9", end_with=None)
+    press(Qt.Key.Key_Backtab, CTRL, SHIFT)
+    assert keyboard_on(dialog) == "OK" and cells(dialog)[0] == ["0.5", "9"]
+
+    # What is off is passed over, and a table without rows holds nothing
+    QTest.mouseClick(button(dialog, "Clear all"), LEFT)
+    grid(dialog).setFocus()
+    order = []
+    for _ in range(4):
+        press(Qt.Key.Key_Tab)
+        order.append(keyboard_on(dialog))
+    assert order == ["Add row", "Import CSV", "Cancel", "table"]
+
+
+@pytest.mark.parametrize("make, order", [
+    (lambda: Reservoir("Dam", bathymetry=[[0, 0], [1, 5]]),
+     ["Add row", "Remove row", "Clear all", "Import CSV", "Preview", "Cancel", "OK", "table"]),
+    (lambda: RainGenerator("Gen"), ["Cancel", "OK", "table"]),
+])
+def test_the_order_of_the_controls(table_window, make, order):
+    dialog = table_window(make())
+    press(Qt.Key.Key_Tab, CTRL)
+    visited = [keyboard_on(dialog)]
+    while len(visited) < len(order):
+        press(Qt.Key.Key_Tab)
+        visited.append(keyboard_on(dialog))
+    assert visited == order
+
+
+def test_the_tooltip_of_ok_names_its_key(table_window):
+    dialog = table_window(TimeSeries("Rain", data=[[0, 1]]))
+    assert button(dialog, "OK").toolTip() == "OK (Ctrl+Enter)\nSet the table and close the window"
+
+
+def test_the_keys_with_ctrl_while_names_are_offered(table_window):
+    pick = Selector("Pick", cases=[["t > 1", "2"]])
+    dialog = table_window(pick, Constant("Rain", value=1.0))
+
+    def offer():
+        typed(dialog, 0, 1, "Rai", end_with=None)
+        popup = QApplication.activePopupWidget()
+        assert popup is not None
+        return popup
+
+    popup = offer()
+    QTest.keyClick(popup, Qt.Key.Key_Tab, CTRL)
+    assert keyboard_on(dialog) == "Add row" and cells(dialog)[0][1] == "Rai"
+    popup = offer()
+    QTest.keyClick(popup, Qt.Key.Key_Down)
+    assert popup.currentIndex().data() == "Rain"
+    QTest.keyClick(popup, ENTER, CTRL)      # puts the chosen name in, and is OK
+    assert not dialog.isVisible() and pick.cases == [["t > 1", "Rain"]]
+
+
+def test_a_letter_does_not_check_the_whole_table(qtbot, table_window, checks):
+    rain   = TimeSeries("Rain", data=[[0, 1], [1, 2], [2, 3]])
+    dialog = table_window(rain)
+    table  = grid(dialog)
+    checks.clear()
+    table.setCurrentCell(0, 0)
+    for letter in "123456":
+        press(getattr(Qt.Key, f"Key_{letter}"))
+    assert keyboard_on(dialog) == "cell" and checks == [] and why_not(dialog) == ""
+    qtbot.waitUntil(lambda: why_not(dialog) == "Time values must be strictly increasing (row 2)")
+    assert len(checks) == 1 and checks[0][0] == [123456, 1]
+
+    # A cell that is left is checked at once, and only if a check is owed
+    press(ENTER)
+    assert len(checks) == 1
+    typed(dialog, 0, 0, "0.5")
+    assert len(checks) == 2 and why_not(dialog) == ""
+    typed(dialog, 0, 0, "77", end_with=None)
+    press(ESCAPE)
+    assert why_not(dialog) == "" and checks[-1][0] == [0.5, 1]
+
+    # Neither Ctrl+Enter nor a click on OK takes what was not checked
+    for act in (lambda: press(ENTER, CTRL), lambda: button(dialog, "OK").click(),
+                lambda: QTest.mouseClick(button(dialog, "OK"), LEFT)):
+        typed(dialog, 0, 0, "0.5")
+        checks.clear()
+        typed(dialog, 0, 0, "9", end_with=None)
+        assert checks == [] and why_not(dialog) == ""
+        act()
+        assert dialog.isVisible() and rain.data == [[0, 1], [1, 2], [2, 3]] and len(checks) == 1
+        assert why_not(dialog) == "Time values must be strictly increasing (row 2)"
+
+    # A wrong table that was made right within the moment is taken
+    typed(dialog, 0, 0, "0.25", end_with=None)
+    checks.clear()
+    press(ENTER, CTRL)
+    assert not dialog.isVisible() and rain.data[0] == [0.25, 1] and len(checks) == 1
 
 
 def test_a_name_is_offered_in_a_cell_with_a_formula(table_window):

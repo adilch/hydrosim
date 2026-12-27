@@ -127,6 +127,15 @@ class FormulaLine(QLineEdit):
             QCoreApplication.sendEvent(self, event)
         return True
 
+    def close_list(self) -> None:
+        """Close the list, if it is open, and put in the name that is chosen."""
+        popup = self._offer.popup()
+        if popup.isVisible():
+            chosen = popup.currentIndex()
+            popup.hide()
+            if chosen.isValid():
+                self._put_in(chosen.data())
+
     def _word(self) -> str:
         """The part of a name on the left of the cursor, unless the cursor is within a word."""
         before, after = self.text()[:self.cursorPosition()], self.text()[self.cursorPosition():]
