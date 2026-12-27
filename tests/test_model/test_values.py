@@ -8,7 +8,8 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import InterpolationType, TimeSeriesType
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
+    ELEMENT_TYPES, Allocator, Constant, Expression, Reservoir, Routing, Splitter, TimeHistoryResult,
+    TimeSeries, WaterStore,
 )
 from hydrosim.model.graph import ModelGraph
 from tests.helpers import run_settings, series_of, words_of_a_programmer
@@ -373,12 +374,11 @@ def test_a_volume_of_a_reservoir_below_zero_is_refused():
     assert (old.initial_volume, old.min_volume, old.max_volume) == (-2.0, -5.0, 5.0)
 
 
-@pytest.mark.parametrize("rows, reason", [
-    ([["Town", -1, 5], ["Farm", 1, ""]], "Demands, row 2: Demand needs a number"),
-    ([["Town", -1, 5], ["Town", 1, 5]],
-     "Demands, row 2 (Town): Name is already used in row 1, even if capital letters differ"),
+@pytest.mark.parametrize("rows", [
+    [["Town", -1, 5], ["Farm", 1, ""]],     # what a file cannot have
+    [["Town", -1, 5], ["Town", 1, 5]],      # two links would lead to one input
 ])
-def test_an_old_reason_hides_none_that_would_break_the_file(rows, reason):
+def test_an_old_reason_hides_none_that_would_break_the_file(rows):
     """The check stops at the first thing that is wrong in a table, here in row 1 from the start."""
     share = Allocator("Share", demands=[["Town", -1, 5], ["Farm", 1, 5]])
     one, two = Constant("One"), Constant("Two")
@@ -386,14 +386,41 @@ def test_an_old_reason_hides_none_that_would_break_the_file(rows, reason):
     editing.link(graph, one.id, "value", share.id, "Town_demand")
     editing.link(graph, two.id, "value", share.id, "Farm_demand")
     before = snapshot.take(graph, run_settings(2))
-    assert editing.parameters_problem(graph, share.id, {"demands": rows}) == reason
+    assert editing.parameters_problem(graph, share.id, {"demands": rows}) == (
+        "Demands, row 1: Priority must be 1 or more")
     with pytest.raises(editing.EditError):
         editing.set_parameters(graph, share.id, {"demands": rows}, [0, 1])
     assert snapshot.take(graph, run_settings(2)) == before
 
-    # A value that can be in a file is another matter
-    assert editing.set_parameters(graph, share.id, {"demands": [["Town", -1, 5], ["Farm", 1, 8]]}) == []
-    snapshot.restore(snapshot.take(graph, run_settings(2)))
+
+def test_an_old_reason_hides_no_wrong_name_of_an_outlet():
+    """The names are looked at only once every value is right, and here the way of sharing is not."""
+    weir  = Splitter("Weir", mode="halves", outlets=[["Town", 0.1], ["Farm", 0.2]])
+    graph = model(weir)
+    assert len(weir.validate()) == 1
+    assert editing.parameters_problem(graph, weir.id, {"outlets": [["Town", 0.1], ["town", 0.2]]}) == (
+        "Outlets, row 2 (town): Name is already used in row 1, even if capital letters differ")
+    assert editing.set_parameters(graph, weir.id, {"outlets": [["Town", 0.1], ["Mill", 0.2]]}) == []
+    assert list(weir.output_ports) == ["Town", "Mill", "remainder"]
+
+
+def test_one_wrong_value_does_not_take_the_place_of_another():
+    river = Routing("Reach", days=-2)
+    share = Allocator("Share", demands=[["Town", -1, 5], ["Farm", 1, 5]])
+    graph = model(river, share)
+    assert editing.parameters_problem(graph, river.id, {"days": -1}) == "Travel time (days) must be 0 or more"
+    with pytest.raises(editing.EditError):
+        editing.set_parameters(graph, river.id, {"days": -1})
+    assert river.days == -2
+    assert editing.set_parameters(graph, river.id, {"days": 3}) == [] and river.days == 3
+
+    demands = [["Town", -1, 5], ["Farm", 1, 8]]
+    assert editing.parameters_problem(graph, share.id, {"demands": demands}) == (
+        "Demands, row 1: Priority must be 1 or more")
+    assert editing.set_parameters(graph, share.id, {"units": "ML"}) == []       # the table stays as it is
+    demands[0][1] = 1
+    assert editing.set_parameters(graph, share.id, {"demands": demands}) == []
+    assert share.demands == demands and share.validate() == []
 
 
 def test_units_of_a_file_that_are_not_in_the_list_can_stay():

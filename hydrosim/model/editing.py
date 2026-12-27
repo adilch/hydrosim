@@ -373,8 +373,9 @@ def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> s
     named with its place: "Cases, row 2, If: …". One that would make a loop is no reason if
     the element has it already, in any place: it came from a file, or before what it names.
 
-    What the check of the element says already as it is, in the same words, is no reason: values
-    are set one at a time, and a new Time Series gets its units before its table.
+    A value that changes must be right in itself. What the check of the element says beyond that
+    is no reason if it says the same words of the element as it is: values are set one at a
+    time, and a new Time Series gets its units before its table.
 
     The formula of an Expression has no place in the reason, and must not name what does not exist.
     """
@@ -734,12 +735,14 @@ def _new_error(element: ElementBase, changed: ElementBase) -> str:
 
 def _hidden_problem(element: FieldElement, changed: FieldElement) -> str:
     """
-    What validate() does not tell of the new values where something was wrong before, since it
-    stops at the first thing in a table, and with which the model could not be opened again: a
-    value of the wrong kind, and names of outlets that cannot be told apart.
+    What is wrong with a new value in itself, also where the element had a reason in the same
+    words before, or one that hides this one: validate() stops at the first thing in a table,
+    and looks at the names of outlets last. A table is one value, so all its cells must be right.
+    With a value of the wrong kind, or two outlets of one name, the model could not be opened
+    again. A limit that only check() knows, such as that of a Lag, is not looked at here.
     """
     before, after = element.parameters(), changed.parameters()
-    problem = _first(field.wrong_kind(after[field.key])
+    problem = _first(field.problem(after[field.key])
                      for field in filter(changed.applies, changed.present_fields())
                      if repr(after[field.key]) != repr(before[field.key]))
     if problem or changed.outlet_names() == element.outlet_names():
