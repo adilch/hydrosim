@@ -729,6 +729,63 @@ def test_a_dialog_opened_during_a_pan_ends_it(window):
     assert selected(window) == ({"Rain"}, 0)
 
 
+@pytest.mark.parametrize("space", [False, True])
+def test_a_pan_whose_release_was_never_seen_ends_at_the_next_press(window, space):
+    """A menu that was opened by the keyboard can get it."""
+    rain_and_tank(window)
+    button, start = LEFT if space else MIDDLE, in_view(window, -60, -60)
+    if space:
+        QTest.keyPress(window._canvas, Qt.Key.Key_Space)
+    mouse(window, PRESS, start, button, button)
+    move(window, start + QPoint(20, 20), buttons=button)
+    if space:
+        QTest.keyRelease(window._canvas, Qt.Key.Key_Space)
+    corner, card = seen(window).topLeft(), place(window, item(window, "Rain"))
+    other = RIGHT if space else LEFT
+    mouse(window, PRESS, card, other, other)
+    mouse(window, RELEASE, card, other, NO_BUTTON)
+    assert seen(window).topLeft() == corner and window._canvas._pan_button is None
+    QTest.mouseClick(window._canvas.viewport(), LEFT, pos=card)
+    assert selected(window) == ({"Rain"}, 0)
+
+
+def test_a_pan_whose_release_was_never_seen_ends_at_the_next_move(window):
+    rain_and_tank(window)
+    start = in_view(window, -60, -60)
+    mouse(window, PRESS, start, MIDDLE, MIDDLE)
+    move(window, start + QPoint(20, 20), buttons=MIDDLE)
+    corner = seen(window).topLeft()
+    move(window, start + QPoint(60, 60), buttons=NO_BUTTON)
+    assert seen(window).topLeft() == corner
+    assert window._canvas.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_a_pan_whose_release_was_never_seen_begins_anew_with_the_same_button(window):
+    rain_and_tank(window)
+    start = in_view(window, -60, -60)
+    mouse(window, PRESS, start, MIDDLE, MIDDLE)
+    corner = seen(window).topLeft()
+    mouse(window, PRESS, start + QPoint(50, 50), MIDDLE, MIDDLE)
+    move(window, start + QPoint(60, 70), buttons=MIDDLE)
+    assert corner - seen(window).topLeft() == QPointF(10, 20)
+    mouse(window, RELEASE, start + QPoint(60, 70), MIDDLE, NO_BUTTON)
+
+
+def test_a_double_click_after_a_pan_whose_release_was_never_seen(window):
+    rain_and_tank(window)
+    at = in_view(window, 0, 200)
+    mouse(window, PRESS, at, MIDDLE, MIDDLE)
+    mouse(window, DOUBLE, at, LEFT, LEFT)
+    assert window._add_box.isVisible()
+
+
+def test_an_unknown_kind_of_element_is_not_added(window):
+    rain_and_tank(window)
+    before = state(window)
+    window._on_add_requested("Glacier")
+    assert state(window) == before and not window._modified
+
+
 def test_no_box_is_drawn_with_the_right_button(window):
     rain_and_tank(window)
     viewport, start, end = window._canvas.viewport(), in_view(window, -60, -60), in_view(window, 10, 10)

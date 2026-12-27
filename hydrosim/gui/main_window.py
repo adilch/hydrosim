@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         self._to_be_fitted  = False              # the model, as soon as the window is shown
         self._add_place     = QPointF()          # on the canvas, for what is chosen in the add box
         self._copied        = ""                 # what was copied last, for any model that is open then
-        self._pastes        = 0                  # how often that was pasted
+        self._pastes        = 0                  # how often that was pasted into this model
 
         # What the bottom line and the list of problems say
         self._problems: list[Problem] = []       # of the last check
@@ -561,6 +561,7 @@ class MainWindow(QMainWindow):
         self._autosave_file = autosave_file
         self._graph         = graph
         self._sim_settings  = settings
+        self._pastes        = 0
         if layout.all_in_one_place(graph):
             self._put_into_columns()
         self._history       = History(snapshot.take(graph, settings))
@@ -1136,6 +1137,8 @@ class MainWindow(QMainWindow):
         """User clicked the button of an element: add it around the middle of the view, where there is room."""
         self._scene.end_drag()      # a card that the mouse holds goes back, and needs its place there
         element = self._create_element_of_type(type_name, (0.0, 0.0))
+        if element is None:
+            return
         middle  = self._canvas.mapToScene(self._canvas.viewport().rect().center())
         place   = self._scene.free_place(middle, card_size(element))
         element.position = (place.x(), place.y())

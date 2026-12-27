@@ -176,7 +176,7 @@ def test_paste_in_another_model(window, qtbot, boxes):
     x = element(window, "RunoffRate")
     assert x.formula == "Daily_Rainfall * RunoffCoeff" and list(x.input_ports) == ["Daily_Rainfall", "RunoffCoeff"]
     assert len(window._graph.connections) == 1
-    assert x.position == tuple(at + 40 for at in there)     # the count goes on
+    assert x.position == tuple(at + 20 for at in there)     # the count starts again
     assert_in_step(window)
     assert selected(window) == ({"RunoffRate", "RunoffCoeff"}, 0)
     window._saved_state = window._history.current

@@ -277,8 +277,18 @@ class HydroView(QGraphicsView):
             return
         super().keyReleaseEvent(event)
 
+    def _still_pans(self, event) -> bool:
+        """
+        Whether a pan is under way. It ends here if its button is up, or goes down again: then
+        something else got the release, such as a menu that was opened by the keyboard.
+        """
+        if self._pan_button is not None and (
+                event.button() == self._pan_button or not event.buttons() & self._pan_button):
+            self._end_pan()
+        return self._pan_button is not None
+
     def mousePressEvent(self, event) -> None:
-        if self._pan_button is not None:
+        if self._still_pans(event):
             event.accept()
             return
         if (event.button() == Qt.MouseButton.MiddleButton
@@ -296,7 +306,7 @@ class HydroView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self._pan_button is not None:
+        if self._still_pans(event):
             event.accept()
             return
         place = event.position().toPoint()
@@ -307,7 +317,7 @@ class HydroView(QGraphicsView):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._pan_button is not None:
+        if self._still_pans(event):
             delta = event.position() - self._pan_start
             self._pan_start = event.position()
             self.horizontalScrollBar().setValue(
