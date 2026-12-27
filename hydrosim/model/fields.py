@@ -44,6 +44,7 @@ class Field:
     when: tuple[str, tuple] | None = None          # applies only when that field has one of these values
     help: str = ""
     empty: str = "No limit"         # what None is called in a form
+    counts_on: bool = False         # column of numbers: a new row has the number of the last row + 1
 
     def stored(self, value: object) -> object:
         """
@@ -56,6 +57,14 @@ class Field:
             has_integers = any(column.kind == "integer" for column in self.columns)
             return [self._stored_row(row, has_integers) for row in value]
         return copy.deepcopy(value)
+
+    def new_row(self, rows: list[list]) -> list:
+        """A row to add below these rows of the table: the defaults, or the next number in a column that counts on."""
+        row = [column.stored(column.default) for column in self.columns]
+        for c, column in enumerate(self.columns):
+            if column.counts_on and rows and isinstance(rows[-1][c], (int, float)) and is_finite(rows[-1][c]):
+                row[c] = rows[-1][c] + 1
+        return row
 
     def row_name(self, n: int) -> str:
         """The row of a table with the number n, counted from 0: "Cases, row 1"."""

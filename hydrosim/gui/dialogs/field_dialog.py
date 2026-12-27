@@ -861,7 +861,7 @@ class TableEditor(QWidget):
                 self._set_cell(row, column, value)
 
     def _add_row(self) -> None:
-        self._rows.append([column.stored(column.default) for column in self._field.columns])
+        self._rows.append(self._field.new_row(self._rows))
         self._old_rows.append(None)
         self._show_rows(current=len(self._rows) - 1)
         self._store(self._rows)

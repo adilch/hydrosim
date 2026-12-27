@@ -403,6 +403,38 @@ def test_clear_all_takes_every_row(table_window):
     assert why_not(dialog) == "Time series must have at least one row"
 
 
+def test_a_new_row_of_a_series_has_the_next_time(table_window):
+    rain   = TimeSeries("Rain", data=[[0, 4], [1, 5], [2.5, 6]])
+    dialog = table_window(rain)
+    table  = grid(dialog)
+
+    def add_row() -> list[str]:
+        """The new row, which is shown and has the keyboard's cell."""
+        QTest.mouseClick(button(dialog, "Add row"), LEFT)
+        last = table.rowCount() - 1
+        assert (table.currentRow(), table.currentColumn()) == (last, 0)
+        assert table.viewport().rect().contains(table.visualItemRect(table.item(last, 0)))
+        return cells(dialog)[last]
+
+    assert add_row() == ["3.5", "0"] and why_not(dialog) == ""
+    click_ok(dialog)
+    assert rain.data == [[0, 4], [1, 5], [2.5, 6], [3.5, 0]]
+
+    dialog = table_window(rain)
+    table  = grid(dialog)
+    QTest.mouseClick(button(dialog, "Clear all"), LEFT)
+    assert [add_row() for _ in range(20)] == [[str(n), "0"] for n in range(20)] and why_not(dialog) == ""
+    typed(dialog, 19, 0, "40")      # the table as it stands counts, not the one of the element
+    assert add_row() == ["41", "0"]
+    typed(dialog, 20, 0, "noon")
+    assert add_row() == ["0", "0"]
+
+    # Any other table has the defaults of its columns
+    dialog = table_window(LookupTable("Curve", points=[[5, 1], [7, 2]]))
+    table  = grid(dialog)
+    assert add_row() == ["0", "0"]
+
+
 def test_enter_goes_to_the_cell_below(table_window):
     """And never to OK, also in the last row and in a cell that is not open."""
     dialog = table_window(TimeSeries("Rain", data=[[0, 1], [1, 2], [2, 3]]))

@@ -37,7 +37,7 @@ class TimeSeries(PlainElement):
         Field("interpolation", "Interpolation", "choice", "step",
               options=(("linear", "Linear"), ("step", "Step"))),
         Field("data", "Data", "table", (), columns=(
-            Field("time", "Time [days]", "number", 0.0),
+            Field("time", "Time [days]", "number", 0.0, counts_on=True),
             Field("value", "Value", "number", 0.0))),
     )
     ENUMS = {"interpolation": InterpolationType}
