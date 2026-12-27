@@ -189,11 +189,11 @@ def test_links_follow_a_renumbered_chart(window):
     window._scene.sync(window._graph)
 
     assert set(window._scene.connection_items) == {link.id for link in others}
-    for link, port_name in zip(others, ("series_1", "series_2"), strict=True):
+    for link, port_name, beside in zip(others, ("series_1", "series_2"), (-3, 3), strict=True):
         shown = window._scene.connection_items[link.id]
         assert shown.toolTip() == f"Rain.value → Chart.{port_name}"
         assert shown.to_port_item is dot(window, "Chart")
-        assert shown._end == shown.to_port_item.scene_connection_point()
+        assert shown._end == shown.to_port_item.scene_connection_point() + QPointF(0, beside)
     assert dot(window, "Chart")._connected
     assert "Inputs: series_1, series_2, series_3" in item(window, "Chart").toolTip()
 

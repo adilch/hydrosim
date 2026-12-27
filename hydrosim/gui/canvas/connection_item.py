@@ -7,13 +7,13 @@ import math
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
-    QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF,
+    QBrush, QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF,
 )
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem
 
 from hydrosim.gui.styles.theme import (
     CAT_COLOURS,
-    CONN_STROKE_OPACITY, CONN_STROKE_W,
+    CONN_CLICK_REACH, CONN_FADED_OPACITY, CONN_STROKE_OPACITY, CONN_STROKE_W,
     CONN_SELECTED_W, CONN_ENDPOINT_R, SEL_BLUE, ARROW_SIZE,
 )
 from hydrosim.model.base import Connection
@@ -68,6 +68,8 @@ class ConnectionItem(QGraphicsPathItem):
     """
     Visual representation of one Connection between two elements.
     Renders as a cubic bezier with a filled arrowhead at the destination.
+    `aside` is how far below the middle of the two dots it begins and ends, for
+    links side by side.
     """
 
     def __init__(
@@ -76,12 +78,14 @@ class ConnectionItem(QGraphicsPathItem):
         from_port_item:  "PortItem",   # type: ignore
         to_port_item:    "PortItem",   # type: ignore
         category:        str,          # source element category
+        aside:           float = 0,
     ):
         super().__init__()
         self.connection     = connection
         self.from_port_item = from_port_item
         self.to_port_item   = to_port_item
         self._category      = category
+        self._aside         = QPointF(0, aside)
 
         # Cached geometry — updated by update_path(), read by paint()
         # so paint() never calls mapToScene() independently (avoids drag glitch)
@@ -109,13 +113,23 @@ class ConnectionItem(QGraphicsPathItem):
         at the outer edge of the port dot, not its hidden centre.
         Called whenever either connected element moves.
         """
-        self._start = self.from_port_item.scene_connection_point()
-        self._end   = self.to_port_item.scene_connection_point()
+        self._start = self.from_port_item.scene_connection_point() + self._aside
+        self._end   = self.to_port_item.scene_connection_point() + self._aside
         path, self._ctrl2 = _bezier_path(self._start, self._end)
         self.setPath(path)
         self.update()
 
+    def shape(self) -> QPainterPath:
+        """Where a click selects the link: on its line and close beside it."""
+        around = QPainterPathStroker()
+        around.setWidth(2 * CONN_CLICK_REACH)
+        return around.createStroke(self.path())
+
     # ── Style ─────────────────────────────────────────────────────────────────
+
+    def set_faded(self, faded: bool) -> None:
+        """Draw all of the link weakly, so that others stand out."""
+        self.setOpacity(CONN_FADED_OPACITY if faded else 1)
 
     def _update_style(self, selected: bool) -> None:
         col   = QColor(CAT_COLOURS[self._category])

@@ -94,6 +94,8 @@ CHART_MEDIAN = "#808080"     # in the legend, where it stands for all the series
 GRID_DOT      = "#DEE2E8"
 GRID_DOT_SIZE = 1.6
 GRID_SPACING  = 20
+GRID_SPACING_FAR = 40    # below the zoom GRID_FAR_BELOW, where the dots would be too close
+GRID_FAR_BELOW   = 0.7
 
 # ── Fonts ──────────────────────────────────────────────────────────────────────
 # The first one that there is. The others are for macOS and Linux
@@ -145,6 +147,9 @@ PORT_OPEN_OPACITY = 0.5   # of a dot on the right without a link
 CONN_STROKE_W      = 2.2
 CONN_STROKE_OPACITY = 0.92
 CONN_SELECTED_W    = 3.2
+CONN_FADED_OPACITY = 0.25  # of a link that does not belong to a selected card
+CONN_GAP           = 6     # between links side by side
+CONN_CLICK_REACH   = 4     # a click this far beside a link still selects it
 ARROW_SIZE         = 10
 CONN_ENDPOINT_R    = 3.5   # radius of the small filled circle drawn at the source end
 

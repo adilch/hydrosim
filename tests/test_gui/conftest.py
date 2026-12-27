@@ -12,6 +12,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from itertools import product
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -342,7 +343,8 @@ def assert_in_step(window: MainWindow) -> None:
     """
     To call after every edit. The canvas shows exactly the model, each link drawn
     from the right dot of its source to the left dot of its target, and the model is
-    the same after save and reopen. A dot is filled if a link uses it.
+    the same after save and reopen. A dot is filled if a link uses it. Several links from
+    one element to the same other one end 6 px apart, in the order of the outputs.
     """
     graph, scene = window._graph, window._scene
 
@@ -375,8 +377,13 @@ def assert_in_step(window: MainWindow) -> None:
         start = scene.element_items[link.from_element_id].dot(PortType.OUTPUT)
         end = scene.element_items[link.to_element_id].dot(PortType.INPUT)
         assert shown.from_port_item is start and shown.to_port_item is end
-        assert shown._start == start.scene_connection_point()
-        assert shown._end == end.scene_connection_point()
+        source, target = graph.get_element(link.from_element_id), graph.get_element(link.to_element_id)
+        linked = {(other.from_port_name, other.to_port_name) for other in graph.get_connections_from(source.id)
+                  if other.to_element_id == target.id}
+        beside = [ends for ends in product(source.output_ports, target.input_ports) if ends in linked]
+        below = QPointF(0, 6 * beside.index((link.from_port_name, link.to_port_name)) - 3 * (len(beside) - 1))
+        assert shown._start == start.scene_connection_point() + below
+        assert shown._end == end.scene_connection_point() + below
 
     path = Path.home() / "in_step.hydrosim"
     ModelSerialiser.save(graph, window._sim_settings, path)

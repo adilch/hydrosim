@@ -4,22 +4,28 @@ Shows the ModelGraph and reports what the user does; the window edits the model.
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Iterable
 from itertools import product
 from math import ceil, floor
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter
+from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from hydrosim.gui.canvas.connection_item import ConnectionItem
 from hydrosim.gui.canvas.element_item import CARD_MARGIN, ElementItem
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.styles.theme import (
-    APP_BG, GRID_DOT, GRID_DOT_SIZE, GRID_SPACING,
+    APP_BG, CONN_GAP, GRID_DOT, GRID_DOT_SIZE, GRID_FAR_BELOW, GRID_SPACING, GRID_SPACING_FAR,
 )
 from hydrosim.model.base import Connection, ElementBase, PortType
 from hydrosim.model.graph import ModelGraph
+
+
+def grid_step(zoom: float) -> int:
+    """How far apart the dots of the grid are drawn, in the measures of the canvas."""
+    return GRID_SPACING if zoom >= GRID_FAR_BELOW else GRID_SPACING_FAR
 
 
 class HydroScene(QGraphicsScene):
@@ -51,35 +57,26 @@ class HydroScene(QGraphicsScene):
         # connection_id → ConnectionItem
         self.connection_items: dict[str, "ConnectionItem"] = {}  # type: ignore
 
-        self._grid_spacing  = GRID_SPACING
-        self._grid_dot_size = GRID_DOT_SIZE
-
         # Connection-drag state
         self._dragging:        bool              = False
         self._drag_from_port:  PortItem | None   = None
         self._temp_line:       "TempConnectionItem | None" = None  # type: ignore
+
+        self.selectionChanged.connect(self._fade_links)
 
     # ── Background dot grid ───────────────────────────────────────────────────
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         super().drawBackground(painter, rect)
 
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor(GRID_DOT)))
-
-        spacing = self._grid_spacing
-        dot     = self._grid_dot_size
-
-        left = int(rect.left())  - (int(rect.left())  % spacing)
-        top  = int(rect.top())   - (int(rect.top())   % spacing)
-
-        x = left
-        while x <= rect.right() + spacing:
-            y = top
-            while y <= rect.bottom() + spacing:
-                painter.drawEllipse(QPointF(x, y), dot, dot)
-                y += spacing
-            x += spacing
+        step = grid_step(painter.worldTransform().m11())
+        columns = range(floor(rect.left() / step), ceil(rect.right() / step) + 1)
+        rows    = range(floor(rect.top() / step), ceil(rect.bottom() / step) + 1)
+        pen = QPen(QColor(GRID_DOT), 2 * GRID_DOT_SIZE * painter.deviceTransform().m11(),
+                   cap=Qt.PenCapStyle.RoundCap)
+        pen.setCosmetic(True)       # its width is in pixels: Qt draws enlarged round points far more slowly
+        painter.setPen(pen)
+        painter.drawPoints(QPolygonF(QPointF(x * step, y * step) for x, y in product(columns, rows)))
 
     # ── Drawing the model ─────────────────────────────────────────────────────
 
@@ -108,26 +105,55 @@ class HydroScene(QGraphicsScene):
             else:
                 self.add_element(element)
 
-        for connection in graph.connections.values():
-            self._draw_link(connection)
-        drawn = [link_item.connection for link_item in self.connection_items.values()]
+        drawn = [connection for connection in graph.connections.values() if self._has_both_ends(connection)]
+        aside = self._side_by_side(drawn)
+        for connection in drawn:
+            self._draw_link(connection, aside[connection.id])
+        self._fade_links()
         into   = Counter(connection.to_element_id for connection in drawn)
         out_of = Counter(connection.from_element_id for connection in drawn)
         for element_id, element_item in self.element_items.items():
             element_item.set_links(into[element_id], out_of[element_id])
 
-    def _draw_link(self, connection: Connection) -> None:
-        """Draw one link; not while an end has lost the output or input that it names."""
+    def _has_both_ends(self, connection: Connection) -> bool:
+        """False while an end has lost the output or input that the link names. Such a link is not drawn."""
+        source = self.element_items[connection.from_element_id].element
+        target = self.element_items[connection.to_element_id].element
+        return connection.from_port_name in source.output_ports and connection.to_port_name in target.input_ports
+
+    def _side_by_side(self, connections: Iterable[Connection]) -> dict[str, float]:
+        """
+        How far below the middle of the dots each link ends, by its id. Those from one element to
+        the same other one lie around the middle, in the order of the outputs, then of the inputs.
+        """
+        together = defaultdict(list)
+        for connection in connections:
+            together[connection.from_element_id, connection.to_element_id].append(connection)
+        aside = {}
+        for (from_id, to_id), group in together.items():
+            outputs = list(self.element_items[from_id].element.output_ports)
+            inputs  = list(self.element_items[to_id].element.input_ports)
+            group.sort(key=lambda link: (outputs.index(link.from_port_name), inputs.index(link.to_port_name)))
+            for n, connection in enumerate(group):
+                aside[connection.id] = (n - (len(group) - 1) / 2) * CONN_GAP
+        return aside
+
+    def _draw_link(self, connection: Connection, aside: float) -> None:
         from_item = self.element_items[connection.from_element_id]
         to_item   = self.element_items[connection.to_element_id]
-        if (connection.from_port_name not in from_item.element.output_ports
-                or connection.to_port_name not in to_item.element.input_ports):
-            return
         link_item = ConnectionItem(
             connection, from_item.dot(PortType.OUTPUT), to_item.dot(PortType.INPUT),
-            from_item.element.category.value)
+            from_item.element.category.value, aside)
         self.connection_items[connection.id] = link_item
         self.addItem(link_item)
+
+    def _fade_links(self) -> None:
+        """While cards are selected, fade the links that neither belong to one of them nor are selected."""
+        cards = {shown.element.id for shown in self.selectedItems() if isinstance(shown, ElementItem)}
+        for link_item in self.connection_items.values():
+            link = link_item.connection
+            link_item.set_faded(bool(cards) and not link_item.isSelected()
+                                and link.from_element_id not in cards and link.to_element_id not in cards)
 
     # ── Element management ────────────────────────────────────────────────────
 
@@ -149,7 +175,7 @@ class HydroScene(QGraphicsScene):
         the grid where it touches no other card, nor their dots and shadows. A card always lies
         within the canvas. If that is full, it is the nearest place of all, on top of other cards.
         """
-        grid = self._grid_spacing
+        grid = GRID_SPACING
         width, height = size.width() + CARD_MARGIN, size.height() + CARD_MARGIN     # with one margin
         canvas = self.sceneRect()
         places = product(
