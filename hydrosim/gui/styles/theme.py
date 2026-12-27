@@ -187,6 +187,9 @@ DETAILS_LABEL_GAP = 3    # between a value and its label
 DETAILS_TILE      = 30   # the square with the icon of an element
 DETAILS_TILE_R    = 7
 DETAILS_ICON      = 18
+DETAILS_LINK_H    = 22   # a row with a link, and its button
+DETAILS_LINK_ICON = 14
+DETAILS_LINK_GAP  = 6    # between two parts of the row
 DETAILS_TEXT_ROWS = 4    # of the description of the model, at most. A longer one scrolls
 
 # ── Zoom ───────────────────────────────────────────────────────────────────────

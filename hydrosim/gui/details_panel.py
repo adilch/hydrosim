@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
+from hydrosim.gui.details_links import ElementLinks
 from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox, ends_typing
 from hydrosim.gui.keyboard import LeavesKeyboard, is_undo_of_window
 from hydrosim.gui.styles import theme
@@ -379,7 +380,11 @@ class DetailsPanel(LeavesKeyboard):
         head.addWidget(self._tile)
         head.addLayout(texts, stretch=1)
         layout.addLayout(head)
-        self._values: ElementValues | None = None       # those of the element that is shown
+        self._values: ElementValues | None = None       # those of the element that is shown, above its links
+        self._links = ElementLinks()
+        self._links.element_requested.connect(self.element_requested)
+        self._links.removal_requested.connect(self.link_removal_requested)
+        layout.addWidget(self._links)
         return page
 
     def _build_selection_page(self, copy: QAction, delete: QAction) -> QWidget:
@@ -445,7 +450,10 @@ class DetailsPanel(LeavesKeyboard):
                 return      # the window has shown the change, and with it what is selected now
         self._graph = graph
         self._description.show_text(description, drop_typed=is_other_model)
+        shown_before = self._values
         old = self._show_values(graph, element)
+        if element and (self._links.show_element(graph, element) or self._values is not shown_before):
+            self._set_tab_order()
         if page is self._model_page:
             self._name.show_text(name)
             self._period.setText(period_text(settings))
@@ -475,13 +483,17 @@ class DetailsPanel(LeavesKeyboard):
         if element:
             self._values = ElementValues(graph, element)
             self._values.edited.connect(self.edited)
-            self._element_page.layout().addWidget(self._values)
-            before = self._settings
-            for box in self._values.in_tab_order():
-                self.setTabOrder(before, box)
-                before = box
+            in_page = self._element_page.layout()
+            in_page.insertWidget(in_page.indexOf(self._links), self._values)
             self._scroll.verticalScrollBar().setValue(0)
         return old
+
+    def _set_tab_order(self) -> None:
+        """The Tab key goes through the values of the element, then through its links."""
+        before = self._settings
+        for part in (*self._values.in_tab_order(), *self._links.in_tab_order()):
+            self.setTabOrder(before, part)
+            before = part
 
     # ── What is typed ─────────────────────────────────────────────────────────
 

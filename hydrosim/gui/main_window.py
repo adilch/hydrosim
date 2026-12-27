@@ -472,6 +472,8 @@ class MainWindow(QMainWindow):
         self._act_details.triggered.connect(self._on_details_toggled)
         self._details.edited.connect(self._on_element_edited)
         self._details.description_edited.connect(self._on_description_edited)
+        self._details.element_requested.connect(self._on_element_requested)
+        self._details.link_removal_requested.connect(self._on_link_removal_requested)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
         for part in (self._ribbon, self._problem_list, self._details, self._bottom_line, self._add_box):
@@ -1194,6 +1196,16 @@ class MainWindow(QMainWindow):
     def _on_description_edited(self, description: str) -> None:
         self._description = description
         self._after_edit()
+
+    def _on_element_requested(self, element_id: str) -> None:
+        """User clicked the name of an element in the panel: show it."""
+        self._canvas.show_element(element_id, self._behind_the_list())
+
+    def _on_link_removal_requested(self, link_id: str) -> None:
+        """User clicked the button of a link in the panel. It is a command like Delete, for this link alone."""
+        self._set_what_is_typed()
+        self._on_delete_requested([], [link_id])
+        self._canvas.setFocus()
 
     # ── Edits ─────────────────────────────────────────────────────────────────
 

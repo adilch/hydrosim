@@ -819,6 +819,14 @@ PanelButton:hover { background: @APP_BG@; }
 PanelButton:pressed { background: @SURFACE_ACTIVE@; }
 PanelButton:focus { border-color: @SEL_BLUE@; }
 PanelButton:disabled { color: @TEXT_TERTIARY@; border-color: @BORDER_SUBTLE@; }
+QFrame#details_line { background: @BORDER_SUBTLE@; border: none; }
+RemoveButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+RemoveButton:hover { background: @SURFACE_ACTIVE@; }
+RemoveButton:focus { border-color: @SEL_BLUE@; }
 
 /* ── The box that adds an element ────────────────────────────────────────── */
 AddBox {
