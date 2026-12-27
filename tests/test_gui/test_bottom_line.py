@@ -321,7 +321,7 @@ def outline(window, name):
 def assert_in_sight(window, name):
     """Nothing hides the card, nor the edge of the canvas."""
     canvas, panel = window._canvas.viewport(), window._problem_list
-    behind = QRect(canvas.mapFrom(window.centralWidget(), panel.pos()), panel.size())
+    behind = QRect(canvas.mapFrom(panel.parentWidget(), panel.pos()), panel.size())
     assert canvas.rect().contains(outline(window, name)) and not behind.intersects(outline(window, name))
 
 
@@ -357,8 +357,9 @@ def test_the_element_is_not_behind_the_list(window, name, zoom):
 
 
 def test_a_large_card_is_seen_whole_beside_the_list(window):
-    """In the smallest window, with the log open."""
+    """In the smallest window, with the log open. Beside the details panel too, there would be no room for it."""
     window.resize(1024, 700)
+    window._act_details.trigger()
     graph = crowd_of_problems(8)
     graph.get_element_by_name("Chart").description = ""
     window._start_model(graph, YEAR, saved=True)
@@ -632,8 +633,10 @@ def test_check_opens_the_list_and_never_closes_it(window, qtbot):
 def test_the_list_with_the_keyboard_alone(window, qtbot):
     """From the canvas to the problems, through the list, to an element, and back."""
     window._start_model(crowd_of_problems(5), YEAR, saved=True)
-    key(qtbot, Qt.Key.Key_Tab)
-    assert QApplication.focusWidget() is window._bottom_line._problems
+    details = [window._details._description, window._details._settings]
+    for part in (*details, window._bottom_line._problems):
+        key(qtbot, Qt.Key.Key_Tab)
+        assert QApplication.focusWidget() is part
     key(qtbot, Qt.Key.Key_Space)
     shown = rows(window)
     assert QApplication.focusWidget() is shown and shown.currentIndex().row() == 0
@@ -645,13 +648,15 @@ def test_the_list_with_the_keyboard_alone(window, qtbot):
     key(qtbot, Qt.Key.Key_Up)
     key(qtbot, Qt.Key.Key_Enter)
     assert window._scene.selectedItems() == [item(window, "E1")]
+    window._scene.clearSelection()
     key(qtbot, Qt.Key.Key_End)
     assert shown.currentIndex().row() == 4
     key(qtbot, Qt.Key.Key_Tab)
     assert QApplication.focusWidget() is window._problem_list._close
-    key(qtbot, Qt.Key.Key_Tab)
-    assert QApplication.focusWidget() is window._bottom_line._problems
-    for _ in range(2):
+    for part in (*details, window._bottom_line._problems):
+        key(qtbot, Qt.Key.Key_Tab)
+        assert QApplication.focusWidget() is part
+    for _ in range(4):
         key(qtbot, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
     assert QApplication.focusWidget() is shown
     key(qtbot, Qt.Key.Key_Escape)

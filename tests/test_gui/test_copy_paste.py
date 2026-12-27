@@ -358,9 +358,11 @@ def test_copies_do_not_lie_behind_the_list_of_problems(window):
 def beside_the_list(window, places):
     """
     A model with a card at each of these places, at 100 % in the smallest window, with the list of
-    problems open and all cards selected. The place (0, 0) is at the upper left of the view.
+    problems open and all cards selected. The place (0, 0) is at the upper left of the view. The
+    details panel is hidden, as the places are for a canvas as wide as the window.
     """
     window.resize(1024, 700)
+    window._act_details.trigger()
     QApplication.processEvents()
     show(window, *[Constant(f"C{n}", position=place) for n, place in enumerate(places)])
     window._act_check.trigger()

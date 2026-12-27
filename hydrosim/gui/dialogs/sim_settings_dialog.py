@@ -93,6 +93,7 @@ class SimulationSettingsDialog(QDialog):
         self._computed_lbl = QLabel()
         self._computed_lbl.setFont(theme.font(15))
         self._computed_lbl.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        self._computed_lbl.setWordWrap(True)
         root.addWidget(self._computed_lbl)
 
         self._warn_lbl = QLabel()
@@ -137,6 +138,14 @@ class SimulationSettingsDialog(QDialog):
         self._dt_spin.valueChanged.connect(self._update_computed)
         self._on_mode_change()
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._make_room()
+
+    def _make_room(self) -> None:
+        """Not lower than all notes need at this width. Qt leaves that out for those that stand side by side."""
+        self.setMinimumHeight(self.layout().totalHeightForWidth(self.width()))
+
     def _on_mode_change(self) -> None:
         calendar = self._calendar_rb.isChecked()
         self._start_date_lbl.setVisible(calendar)
@@ -161,6 +170,7 @@ class SimulationSettingsDialog(QDialog):
             warning = f"⚠ {count_text(n)} timesteps may be slow. Consider a larger Δt."
         self._warn_lbl.setText(warning)
         self._warn_lbl.setVisible(bool(warning))
+        self._make_room()
 
     @staticmethod
     def _label(text: str) -> QLabel:

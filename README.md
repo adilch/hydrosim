@@ -95,6 +95,7 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+=` | **View > Zoom in** |
 | `Ctrl+-` | **View > Zoom out** |
 | `Ctrl+0` | **View > 100 %** |
+| `F4` | **View > Details** |
 | `Ctrl+L` | **View > Log** |
 
 After you opened the list of problems or clicked in it, Escape closes the list and a run goes on. Del then deletes the element of a row, but only once you have clicked the row or pressed Enter on it.

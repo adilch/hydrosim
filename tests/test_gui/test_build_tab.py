@@ -109,7 +109,7 @@ def test_build_is_the_tab_at_the_start(window):
 
 def test_the_canvas_begins_at_the_left_edge(window):
     for canvas in (window._canvas, window._canvas.viewport()):
-        assert canvas.mapTo(window, QPoint()).x() == 0 and canvas.width() == window.width()
+        assert canvas.mapTo(window, QPoint()).x() == 0 and canvas.width() == window.width() - window._details.width()
 
 
 def test_every_element_has_its_button(wide):

@@ -794,6 +794,25 @@ ProblemList QToolButton {
 ProblemList QToolButton:hover { background: @SURFACE_ACTIVE@; }
 ProblemList QToolButton:focus { border-color: @SEL_BLUE@; }
 
+/* ── The panel at the right of the canvas ────────────────────────────────── */
+DetailsPanel {
+    background: @PANEL_BG@;
+    border-left: 1px solid @BORDER_SUBTLE@;
+}
+DetailsPanel QScrollArea, QWidget#details_pages { background: transparent; }
+DescriptionBox { padding: 2px; }        /* the same on all sides, or its height is wrong */
+PanelButton {
+    background: @PANEL_BG@;
+    border: 1px solid @BORDER_STRONG@;
+    border-radius: 6px;
+    color: @TEXT_PRIMARY@;
+    padding: 4px 6px 4px 8px;
+}
+PanelButton:hover { background: @APP_BG@; }
+PanelButton:pressed { background: @SURFACE_ACTIVE@; }
+PanelButton:focus { border-color: @SEL_BLUE@; }
+PanelButton:disabled { color: @TEXT_TERTIARY@; border-color: @BORDER_SUBTLE@; }
+
 /* ── The box that adds an element ────────────────────────────────────────── */
 AddBox {
     background: @PANEL_BG@;

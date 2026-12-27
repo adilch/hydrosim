@@ -1,7 +1,7 @@
 """A short message at the pointer, such as why two elements cannot be linked."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 from hydrosim.gui.styles.theme import POINTER_MESSAGE_GAP, POINTER_MESSAGE_W
@@ -15,12 +15,14 @@ _PRESSES = {QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEven
 
 class PointerMessage(QLabel):
     """
-    Lies over the window and looks like a tooltip. It goes by itself after a few seconds, or as soon
-    as the user presses a key or a button of the mouse, which does what it always does.
+    Lies over a part of the window, such as the canvas, and looks like a tooltip. It goes by itself
+    after a few seconds, or as soon as the user presses a key or a button of the mouse, which does
+    what it always does.
     """
 
-    def __init__(self, window: QWidget):
+    def __init__(self, window: QWidget, over: QWidget):
         super().__init__(window)
+        self._over = over
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._clock = QTimer(self)
@@ -30,7 +32,7 @@ class PointerMessage(QLabel):
         self.hide()
 
     def show_at(self, place: QPoint, text: str) -> None:
-        """Say this beside a place of the screen, and all of it within the window."""
+        """Say this beside a place of the screen, and all of it within the part that it lies over."""
         self.setText(text)
         self.ensurePolished()
         self.setWordWrap(False)
@@ -38,11 +40,13 @@ class PointerMessage(QLabel):
         self.setWordWrap(True)
         self.resize(width, self.heightForWidth(width))
 
-        room, point = self.parentWidget().rect(), self.parentWidget().mapFromGlobal(place)
+        window = self.parentWidget()
+        room, point = QRect(self._over.mapTo(window, QPoint()), self._over.size()), window.mapFromGlobal(place)
         x, y = point.x() + POINTER_MESSAGE_GAP, point.y() + POINTER_MESSAGE_GAP
-        if y + self.height() > room.height():       # above the pointer
+        if y + self.height() > room.bottom() + 1:       # above the pointer
             y = point.y() - POINTER_MESSAGE_GAP - self.height()
-        self.move(max(0, min(x, room.width() - self.width())), max(0, y))
+        self.move(max(room.left(), min(x, room.right() + 1 - self.width())),
+                  max(room.top(), min(y, room.bottom() + 1 - self.height())))
         self.raise_()
         self.show()
         self._clock.start()

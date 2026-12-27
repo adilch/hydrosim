@@ -35,13 +35,13 @@ TABS = {
               ["Time History"], ["Tidy up"]],
     "Run": [["Settings"], ["Check", "Run", "Stop", "Clear results"], ["Debug"]],
     "Results": [["Charts", "Export chart", "Export all"]],
-    "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Log"]],
+    "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Details"], ["Log"]],
 }
 KEYS = {
     "Ctrl+N": "New", "Ctrl+O": "Open", "Ctrl+S": "Save", "Ctrl+Shift+S": "Save as", "Ctrl+Q": "Exit",
     "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
-    "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "Ctrl+L": "Log",
+    "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "F4": "Details", "Ctrl+L": "Log",
 }
 
 # Why commands are off

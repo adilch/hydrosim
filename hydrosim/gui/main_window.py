@@ -12,10 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt6.QtCore import QDateTime, QEvent, QLocale, QObject, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (
-    QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget,
+    QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
@@ -25,6 +25,7 @@ from hydrosim.gui.add_box import AddBox
 from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
 from hydrosim.gui.canvas.element_item import card_size, on_grid
 from hydrosim.gui.commands import Command
+from hydrosim.gui.details_panel import DetailsPanel
 from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
@@ -39,7 +40,9 @@ from hydrosim.model.history import History
 from hydrosim.model.problems import Level, Problem, element_named_in, problems_of
 from hydrosim.model.validator import ModelValidator
 
-from hydrosim.gui.styles.theme import APP_MIN_HEIGHT, APP_MIN_WIDTH, GRID_SPACING, PANEL_BG, TEXT_PRIMARY
+from hydrosim.gui.styles.theme import (
+    APP_MIN_HEIGHT, APP_MIN_WIDTH, DETAILS_W, DETAILS_W_MAX, DETAILS_W_MIN, GRID_SPACING, PANEL_BG, TEXT_PRIMARY,
+)
 
 if TYPE_CHECKING:
     from hydrosim.engine.results import ResultsStore
@@ -52,13 +55,21 @@ _CHECK_AFTER = 300
 _NEW_ONES_ARE_READY = "New results are ready"
 _NEW_ONES_WAIT      = "They are shown when you close the open dialog."
 
-# Whether the buttons of a tab are shown, in the preferences
-_ROW_SHOWN = "tab_row_shown"
+# In the preferences: whether the buttons of a tab and the details panel are shown, and how wide that is
+_ROW_SHOWN     = "tab_row_shown"
+_DETAILS_SHOWN = "details_shown"
+_DETAILS_WIDTH = "details_width"
 
 
 def _percent(fraction: float) -> int:
     """How much of a run is done. It is 100 only when all is, and 29 for 0.29, of which Python makes 28.999…"""
     return int(100 * fraction + 1e-9)
+
+
+def _description_in(metadata: dict) -> str:
+    """The description of a model in its file, where somebody may have put something else."""
+    description = metadata.get("description")
+    return description if isinstance(description, str) else ""
 
 
 # ── Simulation log dock ───────────────────────────────────────────────────────
@@ -120,7 +131,8 @@ class MainWindow(QMainWindow):
 
     Layout (top to bottom):
       Ribbon      (88px: the tabs, and the buttons of the current one, which can be hidden)
-      Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox
+      Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox.
+                  At its right the DetailsPanel (280px, which the user can change or hide)
       BottomLine  (28px)
       _SimLogDock (only when the user opens it, or switches debug mode on)
 
@@ -137,6 +149,7 @@ class MainWindow(QMainWindow):
         # Model state
         self._model_path:   Path | None = None
         self._metadata:     dict        = {}     # as in the file, empty for a new model
+        self._description   = ""                 # of the model, in the history and not in _metadata
         self._autosave_file: Path | None = None  # of this model, if there is one
         self._results_store = None
         self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
@@ -187,13 +200,15 @@ class MainWindow(QMainWindow):
         self._ribbon = self._build_ribbon()
         root.addWidget(self._ribbon)
 
-        # Canvas
+        # Canvas, and the details panel beside it
         self._canvas_panel = self._build_canvas_placeholder()
-        root.addWidget(self._canvas_panel, stretch=1)
-
         # The Tab key goes from one to the next in the order in which they are made
         self._problem_list = ProblemList(self._canvas)
-        self._bottom_line  = BottomLine()
+        self._details = DetailsPanel(self._act_copy, self._act_delete, self._act_sim_settings)
+        self._middle  = self._build_middle()
+        root.addWidget(self._middle, stretch=1)
+
+        self._bottom_line = BottomLine()
         root.addWidget(self._bottom_line)
 
         # Simulation log dock
@@ -201,8 +216,27 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self._log_dock)
         self._log_dock.hide()
 
-        self._pointer_message = PointerMessage(self)
-        self._add_box = AddBox(self)
+        self._pointer_message = PointerMessage(self, self._canvas)
+        self._add_box = AddBox(self, self._canvas)
+
+    def _build_middle(self) -> QSplitter:
+        """The canvas and the details panel, with an edge between them that can be dragged."""
+        prefs = self._load_prefs()
+        width = prefs.get(_DETAILS_WIDTH)
+        self._details_width = min(max(width, DETAILS_W_MIN), DETAILS_W_MAX) if type(width) is int else DETAILS_W
+        middle = QSplitter(Qt.Orientation.Horizontal)
+        middle.addWidget(self._canvas_panel)
+        middle.addWidget(self._details)
+        middle.setChildrenCollapsible(False)
+        middle.setHandleWidth(0)        # the panel draws the line, and a few pixels beside it take the mouse
+        middle.setStretchFactor(0, 1)
+        middle.setStretchFactor(1, 0)
+        middle.setSizes([APP_MIN_WIDTH, self._details_width])
+        middle.handle(1).installEventFilter(self)
+        shown = prefs.get(_DETAILS_SHOWN) is not False
+        self._details.setVisible(shown)
+        self._act_details.setChecked(shown)
+        return middle
 
     def _build_ribbon(self) -> Ribbon:
         """The tabs with the commands, in the order in which a model is made, run and looked at."""
@@ -224,6 +258,7 @@ class MainWindow(QMainWindow):
             ),
             "View": (
                 Group("Zoom", (self._act_zoom_fit, self._act_zoom_in, self._act_zoom_out, self._act_zoom_reset)),
+                Group("Details", (self._act_details,)),
                 Group("Log", (self._act_toggle_log,)),
             ),
         }
@@ -260,7 +295,12 @@ class MainWindow(QMainWindow):
         self._canvas.element_dropped.connect(self._on_element_dropped)
         self._canvas.empty_double_clicked.connect(self._on_empty_double_clicked)
         self._canvas.zoom_changed.connect(self.set_zoom_pct)
-        return self._canvas
+
+        holder = QWidget()      # of the canvas and what lies over it: in the splitter, that would be a part beside it
+        in_holder = QVBoxLayout(holder)
+        in_holder.setContentsMargins(0, 0, 0, 0)
+        in_holder.addWidget(self._canvas)
+        return holder
 
     # ── Commands ──────────────────────────────────────────────────────────────
 
@@ -315,6 +355,9 @@ class MainWindow(QMainWindow):
         self._act_zoom_in = self._command("Zoom in", "zoom_in", "Show the model larger", "Ctrl+=")
         self._act_zoom_out = self._command("Zoom out", "zoom_out", "Show the model smaller", "Ctrl+-")
         self._act_zoom_reset = self._command("100 %", "zoom_100", "Show the model in its normal size", "Ctrl+0")
+        self._act_details = self._command(
+            "Details", "details", "Show or hide the values of what is selected", "F4")
+        self._act_details.setCheckable(True)
         self._act_toggle_log = self._command(
             "Log", "log", "Show or hide the messages about the model and its runs", "Ctrl+L")
         self._act_toggle_log.setCheckable(True)
@@ -416,9 +459,11 @@ class MainWindow(QMainWindow):
         self._act_zoom_out.triggered.connect(self._canvas.zoom_out)
         self._act_zoom_reset.triggered.connect(self._canvas.zoom_reset)
         self._act_zoom_fit.triggered.connect(lambda: self._canvas.zoom_to_fit())
+        self._act_details.triggered.connect(self._on_details_toggled)
+        self._details.description_edited.connect(self._on_description_edited)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
-        for part in (self._ribbon, self._problem_list, self._bottom_line, self._add_box):
+        for part in (self._ribbon, self._problem_list, self._details, self._bottom_line, self._add_box):
             part.keyboard_left.connect(self._canvas.setFocus)
         self._add_box.chosen.connect(lambda type_name: self._add_at(type_name, self._add_place))
 
@@ -537,6 +582,7 @@ class MainWindow(QMainWindow):
         metadata:      dict | None = None,
         autosave_file: Path | None = None,
         name:          str = "Untitled",
+        description:   str = "",
     ) -> None:
         """
         Show another model, all of it, with a new history and without results. The one
@@ -549,6 +595,7 @@ class MainWindow(QMainWindow):
         metadata:      that of its file
         autosave_file: the autosave that it was restored from
         name:          what it is called as long as it has no file
+        description:   what its file says about it
         """
         self._end_run()
         self._pointer_message.vanish()
@@ -558,13 +605,14 @@ class MainWindow(QMainWindow):
         self._model_path    = path
         self._name          = name
         self._metadata      = metadata or {}
+        self._description   = description
         self._autosave_file = autosave_file
         self._graph         = graph
         self._sim_settings  = settings
         self._pastes        = 0
         if layout.all_in_one_place(graph):
             self._put_into_columns()
-        self._history       = History(snapshot.take(graph, settings))
+        self._history       = History(snapshot.take(graph, settings, description))
         self._saved_state: str | None = self._history.current if saved else None
         self._problems      = []        # those of the other model
         # Empty first: this model can have the ids of the one that was open, and its
@@ -588,6 +636,7 @@ class MainWindow(QMainWindow):
     def _go_to(self, state: str) -> None:
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
+        self._description = snapshot.description(state)
         self._said = None
         self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
@@ -604,12 +653,21 @@ class MainWindow(QMainWindow):
         settings = self._sim_settings
         self._bottom_line.set_step(time_text(
             settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings)))
+        self._show_details()
 
         self._result_mgr.set_out_of_date(self._results_store is not None and self._run_numbers != self._numbers)
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
         self._show_commands()
         self._show_run_state()
+
+    def _show_details(self) -> None:
+        """Tell the panel what is selected. While the canvas is drawn anew, some of it can be gone from the model."""
+        elements = [element_id for element_id in self._selected_elements() if element_id in self._graph.elements]
+        links = [link_id for link_id, link in self._scene.connection_items.items()
+                 if link.isSelected() and link_id in self._graph.connections]
+        self._details.show_model(
+            self._graph, self._sim_settings, self._get_model_name(), self._description, elements, links)
 
     @property
     def _numbers(self) -> str:
@@ -737,7 +795,7 @@ class MainWindow(QMainWindow):
         """The part of the canvas that cannot be seen, empty if the list is closed."""
         if not self._problem_list.isVisible():
             return QRect()
-        place = self._canvas.viewport().mapFrom(self.centralWidget(), self._problem_list.pos())
+        place = self._canvas.viewport().mapFrom(self._canvas_panel, self._problem_list.pos())
         return QRect(place, self._problem_list.size())
 
     # ── File operations ───────────────────────────────────────────────────────
@@ -822,6 +880,7 @@ class MainWindow(QMainWindow):
             "name":    path.stem,
             "created": datetime.now(timezone.utc).isoformat(),
             **self._metadata,
+            "description": self._description,
         }
         try:
             ModelSerialiser.save(self._graph, self._sim_settings, path, metadata)
@@ -861,19 +920,19 @@ class MainWindow(QMainWindow):
             self._error("Could Not Open", str(exc))
             return
 
-        example = examples.example_name(path)
+        example, description = examples.example_name(path), _description_in(metadata)
         if self._is_autosave(path):
             path = path.resolve()   # as in _autosave_file
             if metadata.get("name") == path.name:
                 metadata = {}   # of a model that was never saved, see _autosave
             self._start_model(
                 graph, settings, saved=False, metadata=metadata, autosave_file=path,
-                name=self._name_in_autosave(path))
+                name=self._name_in_autosave(path), description=description)
         elif example:
-            self._start_model(graph, settings, saved=not repairs, name=example)
+            self._start_model(graph, settings, saved=not repairs, name=example, description=description)
         else:
             self._start_model(
-                graph, settings, saved=not repairs, path=path, metadata=metadata)
+                graph, settings, saved=not repairs, path=path, metadata=metadata, description=description)
         self._say("Model loaded")
         self.log(f"Loaded: {path.name}  ({graph.element_count} elements, {len(graph.connections)} connections)")
         if self._model_path is not None:    # not for an autosave or an example
@@ -1101,6 +1160,26 @@ class MainWindow(QMainWindow):
         """User hid the buttons of the tabs, or shows them again. It holds for the next start too."""
         self._save_prefs({**self._load_prefs(), _ROW_SHOWN: shown})
 
+    # ── The details panel ─────────────────────────────────────────────────────
+
+    def _on_details_toggled(self, shown: bool) -> None:
+        """User hid the panel, or shows it again as wide as it was. It holds for the next start too."""
+        self._details.setVisible(shown)
+        if shown:
+            self._middle.setSizes([self._middle.width() - self._details_width, self._details_width])
+        self._save_prefs({**self._load_prefs(), _DETAILS_SHOWN: shown})
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """User let go of the edge of the panel: keep its width for the next start."""
+        if event.type() == QEvent.Type.MouseButtonRelease and self._details.width() != self._details_width:
+            self._details_width = self._details.width()
+            self._save_prefs({**self._load_prefs(), _DETAILS_WIDTH: self._details_width})
+        return super().eventFilter(watched, event)
+
+    def _on_description_edited(self, description: str) -> None:
+        self._description = description
+        self._after_edit()
+
     # ── Edits ─────────────────────────────────────────────────────────────────
 
     def _after_edit(self) -> None:
@@ -1108,7 +1187,7 @@ class MainWindow(QMainWindow):
         The one call after every change to the model or its run settings: make it a
         step that can be undone, and show it. One that changed nothing is no step.
         """
-        if self._history.record(snapshot.take(self._graph, self._sim_settings)):
+        if self._history.record(snapshot.take(self._graph, self._sim_settings, self._description)):
             self._said = None
             self._check_timer.start()
         self._pointer_message.vanish()
@@ -1211,6 +1290,7 @@ class MainWindow(QMainWindow):
 
     def _on_selection_changed(self) -> None:
         self._show_commands()
+        self._show_details()
 
     def _on_moves_finished(self, moves: dict[str, tuple[float, float]]) -> None:
         """User let go of the cards that were dragged."""
@@ -1349,9 +1429,10 @@ class MainWindow(QMainWindow):
         path = self._autosave_file or self._new_autosave_file()
         # A model that was never saved gets its name and time of creation when it is.
         # Until then it has the name of the autosave, by which _load_file knows it.
-        metadata = self._metadata or {"name": path.name}
+        state = self._history.current
+        metadata = {**(self._metadata or {"name": path.name}), "description": snapshot.description(state)}
         try:
-            ModelSerialiser.save(*snapshot.restore(self._history.current), path, metadata)
+            ModelSerialiser.save(*snapshot.restore(state), path, metadata)
         except Exception:
             return False   # without a message, as it is tried again in 5 minutes
         self._autosave_file = path

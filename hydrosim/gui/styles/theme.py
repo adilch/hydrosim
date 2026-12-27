@@ -177,6 +177,18 @@ ADD_BOX_H    = 340  # at most, a longer list scrolls
 ADD_BOX_ICON = 18
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
 
+# ── The panel at the right of the canvas ───────────────────────────────────────
+DETAILS_W         = 280  # at first
+DETAILS_W_MIN     = 260
+DETAILS_W_MAX     = 420
+DETAILS_MARGIN    = 14   # around what it shows
+DETAILS_GAP       = 12   # between two parts of it
+DETAILS_LABEL_GAP = 3    # between a value and its label
+DETAILS_TILE      = 30   # the square with the icon of an element
+DETAILS_TILE_R    = 7
+DETAILS_ICON      = 18
+DETAILS_TEXT_ROWS = 4    # of the description of the model, at most. A longer one scrolls
+
 # ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0

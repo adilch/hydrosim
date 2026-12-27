@@ -376,7 +376,7 @@ def test_the_box_stays_within_the_window_at_any_text(window):
     canvas = window._canvas.viewport()
     double_click(window, canvas.rect().bottomRight() - QPoint(2, 2))
     box, corner = window._add_box, window._add_box.pos()
-    assert corner.y() == window.height() - theme.ADD_BOX_H
+    assert corner.y() == canvas.mapTo(window, QPoint()).y() + canvas.height() - theme.ADD_BOX_H
     for text in ("", "res", "zzz", "stores", "W" * 80, "s", ""):
         box._field.setText(text)
         assert box.isVisible() and window.rect().contains(box.geometry()) and box.pos() == corner

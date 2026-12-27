@@ -59,19 +59,20 @@ def _length_text(dt: float) -> str:
     return step_text(dt)
 
 
-class _Text(QLabel):
+class ShortenedText(QLabel):
     """
     A text in one colour. Where there is no room for all of it, "…" stands at its end. Without a
     tooltip of its own it has all of the text there. `least` is a width in which it still says
     something, or None if it needs all of its room.
     """
 
-    def __init__(self, colour: str = theme.TEXT_SECONDARY, bold: bool = False, least: int | None = None):
+    def __init__(self, colour: str = theme.TEXT_SECONDARY, bold: bool = False, least: int | None = None,
+                 size: int = 13):
         super().__init__()
         self._colour = colour
         self._least  = least
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setFont(theme.font(13, bold=bold))
+        self.setFont(theme.font(size, bold=bold))
 
     def show_text(self, text: str, colour: str | None = None, tip: str = "") -> None:
         self._colour = colour or self._colour
@@ -83,11 +84,14 @@ class _Text(QLabel):
         whole = self.sizeHint()
         return whole if self._least is None else QSize(min(self._least, whole.width()), whole.height())
 
+    def shown(self) -> str:
+        """As much of the text as there is room for."""
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+
     def paintEvent(self, event) -> None:
-        shown = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
         painter = QPainter(self)
         painter.setPen(QColor(self._colour))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine, shown)
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine, self.shown())
 
 
 class LineButton(QToolButton):
@@ -124,11 +128,11 @@ class BottomLine(LeavesKeyboard):
         self.setFixedHeight(theme.STATUSBAR_HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
 
-        self._name     = _Text(theme.TEXT_PRIMARY, bold=True, least=48)
+        self._name     = ShortenedText(theme.TEXT_PRIMARY, bold=True, least=48)
         self._problems = LineButton("", "Show what is wrong with the model, or close the list again")
-        self._state    = _Text()
+        self._state    = ShortenedText()
         self._run      = LineButton("Run", "")
-        self._step     = _Text()
+        self._step     = ShortenedText()
         self._zoom_out = LineButton("−", "Show the model smaller")
         self._zoom     = LineButton("", "Show the model in its normal size")
         self._zoom_in  = LineButton("+", "Show the model larger")
