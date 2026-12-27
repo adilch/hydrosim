@@ -1,6 +1,6 @@
 # HydroSim interface refresh: design
 
-Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24, stage 2 on 2026-12-25. Where stage 2 was built otherwise than planned, the text below says what was built.
+Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24, stage 2 on 2026-12-25, stage 3 on 2026-12-27. Where stage 2 or stage 3 was built otherwise than planned, the text below says what was built.
 
 ![The Hawkesbury model in the proposed layout](2026-12-24-interface-refresh.png)
 
@@ -111,8 +111,8 @@ A 32 px row holds the logo, the five tabs and, on the right, buttons that are al
 
 | Tab | Buttons |
 |---|---|
-| Home | New, Open, Recent, Examples, Save, Save as · Undo, Redo, Delete · About, Exit. Copy and Paste come with stage 3, Find with stage 5 |
-| Build | The five groups of the catalogue: Inputs · Stores · Flows · Formulas and logic · Results. Tidy up comes with stage 3 |
+| Home | New, Open, Recent, Examples, Save, Save as · Undo, Redo, Delete, Copy, Paste · About, Exit. Find comes with stage 5 |
+| Build | The five groups of the catalogue: Inputs · Stores · Flows · Formulas and logic · Results. Then Tidy up |
 | Run | Settings · Check, Run, Stop, Clear results · Debug, with its four levels of detail in a menu |
 | Results | Charts, Export chart, Export all |
 | View | Fit, Zoom in, Zoom out, 100 % · Log. Details comes with stage 4, Theme with stage 6 |
@@ -125,17 +125,18 @@ A 32 px row holds the logo, the five tabs and, on the right, buttons that are al
 
 ### 3. The canvas
 
-**Elements** are 40 px high and 120 to 180 px wide, in steps of 20, depending on the name. Longer names are shortened with "…", with the full name in the tooltip. All 26 names in the three example models fit without being shortened. An element shows its icon, its name and one line:
+**Elements** are 40 px high and 120 to 180 px wide, in steps of 20: the first width in which the name and the second line have room. Longer names and lines are shortened with "…", but never within a number. The full texts are in the tooltip. All 26 names in the three example models fit without being shortened. An element shows its icon, its name and one line:
 
 | Element | Second line |
 |---|---|
 | Constant | value and units |
 | Time series | number of rows |
 | Store, Reservoir | small bar and starting level or volume |
-| Formula | units |
-| Chart | number of series |
+| Formula | units, or the formula if there are none. A formula does not widen the card |
+| Chart | number of series, and a green dot if there are results |
+| Others | what they are set to, such as "2 outlets by share", or else their kind |
 
-Everything else moves to the details panel and the tooltip. The internal ID is no longer shown.
+Everything else moves to the tooltip and, with stage 4, to the details panel. The tooltip has the kind, the description, the formulas, the inputs and outputs with their units, and what is wrong with the element. The internal ID is no longer shown.
 
 The earlier mockup had 36 px. Drawn at real size, two lines of readable text need 40.
 
@@ -143,21 +144,23 @@ The earlier mockup had 36 px. Drawn at real size, two lines of readable text nee
 
 - If only one combination is possible, the link is made.
 - If several are, a small menu at the pointer lists them, for example "overflow → inflow". Inputs already taken are not offered.
-- Dropping on a formula that already uses the element makes the link. If it does not use it yet, the formula opens in the details panel with the name inserted, and the link appears once the formula is valid.
+- Dropping on a formula that already uses the element makes the link. If it does not use it yet, the settings of the formula open with the name inserted, and the link appears once the formula is valid and confirmed. If the source has several outputs, the menu offers one choice for each. The settings are the current dialog, until stage 4 brings the details panel. A Selector has several formulas, so a message says to write the name there.
 - Dropping on a chart adds the next series, up to its limit of 8.
 - If nothing fits, a short message at the pointer says why.
 
-**Links** keep their colour and curve. Several links between the same two elements are drawn side by side. Selecting an element shows its links at full strength and fades the others. This is how the design deals with links that pass behind elements: small elements only reduce these cases from 4 to 3 in the Hawkesbury model.
+**Links** keep their colour and curve. Several links between the same two elements are drawn side by side. A click close to a link selects the nearest one. Selecting an element shows its links at full strength and fades the others, except a link that is selected itself. This is how the design deals with links that pass behind elements: small elements only reduce these cases from 4 to 3 in the Hawkesbury model.
 
-**Adding.** Click a Build button to place the element in the middle of the view, drag it to a position, or double-click empty canvas and type its name or kind. The new element is selected with its name ready to type over. No pop-up opens.
+**Adding.** Click a Build button to place the element at a free place near the middle of the view, drag it to a position, or double-click empty canvas. That opens a small box with a field and a list of all kinds of element. Typing leaves those whose name, group or description has the text, names that begin with it first. Enter adds the first, a click any other, and Escape closes the box. The new element is selected. No pop-up opens. Stage 4 makes its name ready to type over.
 
-**Selecting and moving.** Dragging on empty canvas draws a selection box. Panning stays on the middle button and Space. Elements snap to the 20 px grid; Alt moves them freely. Ctrl+C and Ctrl+V copy and paste. There is no separate shortcut for duplicating, because Ctrl+D already switches debug mode.
+**Selecting and moving.** Dragging on empty canvas draws a selection box. It selects the elements it touches, and no links. Panning stays on the middle button and Space. Elements snap to the 20 px grid, each by itself; Alt moves them freely. Ctrl+C and Ctrl+V copy and paste. The window keeps the copy, not the clipboard of Windows: it can be pasted into another model opened in the same window, and not into another program. There is no separate shortcut for duplicating, because Ctrl+D already switches debug mode.
 
-Copies get a free name (`RunoffRate_2`) and keep the links among themselves. A copied formula refers to the copies where its inputs were copied too, and to the originals where they were not, so a copied formula always works. Other links to elements outside the copy, such as the inflow of a copied store, are not copied.
+A copy keeps its name where that is free, as it can be in another model. Otherwise it gets the next free one (`RunoffRate_2`). Copies lie 20 px to the right of their originals and below them, each further paste another 20 px on, and keep the links among themselves. A copied formula refers to the copies where its inputs were copied too, and to the originals where they were not, so a copied formula always works. Other links to elements outside the copy, such as the inflow of a copied store, are not copied.
 
-**Tidy up** arranges the model in columns from inputs on the left to charts on the right. It is one undo step, and never runs by itself except when a file has every element at the same position.
+**Tidy up** arranges the model in columns from inputs on the left to charts on the right, and then shows all of it. Elements without links stand at the bottom of the first column. The columns are centred on each other. A link that skips a column gets free room, as high as an element, in each column between. It can still pass behind an element. Tidy up is one undo step, and never runs by itself except when a file has every element at the same position.
 
 **Opening a model** fits it to the window, at no more than 100 %.
+
+**Marks.** An element with a problem that is counted has a mark at its upper right corner, red if the problem stops the run and amber if not. See section 5.
 
 ### 4. Details panel
 
@@ -224,20 +227,17 @@ Small points that were left for the stages below. None gives a wrong result or l
 
 - **Results window:** colours, hidden series, axes and zoom start afresh with each run; "Right axis" stands over the left numbers; boxes overlap at 760 × 520; a typed range is dropped when a series, colour or legend changes. `hydrograph_widget.py` has over 1,400 lines and should be split before its layout changes.
 - **Messages of a run** (what failed, in how many steps) stood only in the log. Since stage 2 they stand in the list of problems too. They belong beside the results as well.
-- **Canvas:** all dots of the grid are drawn when zoomed out. The units of a Constant hang below its card. Opening a model does not zoom to fit.
 - **Old dialogs** (Water Store, Reservoir, Time Series, Expression, Constant, Time History) set values directly and have a layout of their own. The common form of the new elements (`FieldForm`) can replace them, also in the details panel. The dialog of Random Value with Pearson III is 904 px high. "Data Type" of a Time Series has no effect. Two notes in the simulation settings may be cut off.
 - **Models:** a disabled start box can show 3 while 10 is stored, in calendar mode. Troubles are counted by the name of the element, so two with the same name share a line. An Allocator can call a rounding remainder a supply below 0, with flows of 100,000,000 beside a demand of 0.001. A value of 200,000 characters in a damaged file is quoted in full.
 - **Rare cases, kept as they are:** a chart title like a Windows short name can share a file with another; a second fault at the same line of the program is not logged; up to 0.00000000000002 of the upper limit can stay in a Pool for a step; a formula with an outlet name that would make it longer than 10,000 characters keeps the old name.
 - **Dragging** from the list on the left, now the Build tab, and by a double-click was tested with simulated events only, not with a real mouse.
-- **Other files:** `docs/screenshot.png` shows the window of stage 2. The script that downloaded the fonts Inter and Fira Code is gone, because nothing used them.
+- **Other files:** `docs/screenshot.png` shows the window of stage 3. The script that downloaded the fonts Inter and Fira Code is gone, because nothing used them.
 - **Reasons of failed formulas:** a harmless power inside `abs()` can be named in place of the one that failed, and an exponent just beside 3 is shown as 3.
 
 ## Found while stage 2 was built
 
 For the plans of the next stages. None gives a wrong result or loses work.
 
-- **Stage 3, canvas:** `card_size()` is meant to be the one source for the size of a card, but `element_item.py` uses `CARD_WIDTH` itself in over a dozen places. The signals `element_added` and `element_removed` of the scene are connected to nothing. "Phase 8" stands in the comments of two files.
-- **Stage 3, marks on the cards:** a click on a line of the last run shows its element, as with the problems of the model. It is found by its name, the first thing in single quotes in the line, so the run tells no more than before.
 - **Stage 4, details panel:** after a run, a double-click on a Time History opens the results, and its settings can only be opened after *Clear results*. The panel has to end that. Decide who gets Escape, which is Stop for the whole window and closes the list of problems, and where the list stands beside the panel. The state of the run and the problems are kept in several fields of `MainWindow`; one small class for them belongs before the panel.
 - **Rows of buttons:** a button in "More" comes back only when the window is resized, and Enter works on the tabs but not on the buttons below them.
 - **Results window:** the legend of a chart can lie over a line in its first place, "Best (auto)".

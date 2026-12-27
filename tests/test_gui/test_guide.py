@@ -2,7 +2,8 @@
 docs/elements.md says what HydroSim does: every element, input, output, setting and word for a
 formula is in it, and the numbers in its tables are what the elements give. They are read from
 there. The numbers in its sentences are not checked: who changes the program has to read those too.
-The buttons that it and README.md name are looked for in the window, and the shortcuts too.
+The buttons that it and README.md name are looked for in the window, and the shortcuts too. The
+pictures are only checked for their size: who changes the look of the window has to take them again.
 """
 import ast
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PyQt6.QtGui import QKeySequence
+from PyQt6.QtGui import QImage, QKeySequence
 from PyQt6.QtWidgets import QCheckBox, QLabel
 
 from hydrosim.engine.parser import _RESERVED, SAFE_AST_NODES, SAFE_FUNCTIONS, ExpressionParser
@@ -234,6 +235,54 @@ def test_the_shortcuts_are_those_of_the_commands(window, qtbot):
     assert not keys.pop("Home > Delete")
     # The window calls this key by its short name
     assert given == {path: ["Escape" if key == "Esc" else key for key in its] for path, its in keys.items() if its}
+
+
+@pytest.mark.parametrize("path", [GUIDE, README], ids=lambda path: path.name)
+def test_every_key_in_the_text_is_one_of_the_window(window, path):
+    text  = path.read_text(encoding="utf-8")
+    named = set(re.findall(r"(?<!\w)(?:Ctrl\+(?:Shift\+)?[A-Z0-9=-]|F\d+)(?!\w)", text))
+    there = {key.toString() for command in window.actions() for key in command.shortcuts()}
+    assert {"Ctrl+C", "Ctrl+V", "Ctrl+Z", "F5"} <= named
+    assert not named - there
+
+
+@pytest.mark.parametrize("path", [GUIDE, README], ids=lambda path: path.name)
+def test_the_commands_for_arranging_and_copying_are_named(path):
+    """That they are in the window is checked by test_every_path_leads_to_a_button."""
+    named = {steps for steps, _ in PATH.findall(path.read_text(encoding="utf-8"))}
+    assert {"Build > Tidy up", "Home > Copy", "Home > Paste"} <= named
+
+
+# What was so before the cards were small: a dot for each input and output, links from dot to dot,
+# and settings that opened with a new element
+NO_LONGER = [
+    r"(settings|dialog|window) of a new element open", r"new element[^.]*\b(settings|dialog)\b[^.]*\bopens?\b",
+    r"\ba dot on the (left|right)", r"\bdot (for|of) (each|every) (in|out)put", r"\bto a dot\b",
+]
+
+
+@pytest.mark.parametrize("path", [GUIDE, README], ids=lambda path: path.name)
+def test_the_text_does_not_tell_of_the_large_cards(path):
+    # The table for those who know the earlier window says what was there
+    text  = words(path.read_text(encoding="utf-8").partition("## Where Things Are Now")[0])
+    found = [match[0] for pattern in NO_LONGER for match in re.finditer(pattern, text, re.IGNORECASE)]
+    assert not found
+
+
+# ── The pictures ──────────────────────────────────────────────────────────────
+
+# Of the whole window, 1440 x 860, with two pixels for one
+@pytest.mark.parametrize("name", ["screenshot", "guide_canvas", "guide_problems"])
+def test_the_size_of_the_pictures_of_the_window(name):
+    picture = QImage(str(ROOT / "docs" / f"{name}.png"))
+    assert (picture.width(), picture.height()) == (2880, 1720)
+
+
+def test_the_first_picture_is_the_model_that_its_caption_names():
+    captions = re.findall(r"!\[([^\]]+)\]\(docs/screenshot\.png\)", README.read_text(encoding="utf-8"))
+    caption  = only(captions, "README, the picture of the window")
+    names = re.findall(r'"([^"]+)"', caption)
+    assert names == ["Hawkesbury_Water_Balance_2020"] and (ROOT / f"{names[0]}.hydrosim").is_file()
 
 
 # ── The elements ──────────────────────────────────────────────────────────────
