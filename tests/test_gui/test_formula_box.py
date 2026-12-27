@@ -380,7 +380,7 @@ def test_without_another_element_there_is_no_name_to_insert(window, others):
 # ── Test ──────────────────────────────────────────────────────────────────────
 
 def test_the_test_says_the_value_or_the_error(window, edits):  # noqa: F811
-    text_box, before = runoff(window, "Rain + 3"), state(window)
+    text_box, before = runoff(window, "Rain + 3", Expression("Other", "Runoff * 2")), state(window)
     formula = editor(window, "formula")
     assert answer(formula) == ""
     click(formula, "Test")
@@ -388,9 +388,14 @@ def test_the_test_says_the_value_or_the_error(window, edits):  # noqa: F811
     text_box.setFocus()
     write("1")
     assert answer(formula) == ""        # it was about another text
+    loop = editing.parameters_problem(window._graph, element(window, "Runoff").id, {"formula": "Other + 1"})
+    assert "Other" in loop
     for typed, said in (("t + dt / 4", "= 0.25  mm"), ("2 * Rain", "= 0  mm"), ("Rain +", "Error: "), ("", "Error: "),
+                        ("Runoff * 2", "'Runoff' cannot use its own value"), ("Other + 1", loop),
+                        ("Runoff * ", "Error: "), ("Rain + 3", "= 3  mm"),
                         ("2 *", "Error: "), ("2 * Nobody", "Unknown element(s): Nobody"),
-                        ("sqrt(Nobody - 1)", "Unknown element(s): Nobody"), ("2 * Lake.depth", "'Lake' has no output 'depth'"),
+                        ("sqrt(Nobody - 1)", "Unknown element(s): Nobody"),
+                        ("2 * Lake.depth", "'Lake' has no output 'depth'"),
                         ("Nobody +", "Error: "), ("sqrt() + Nobody", "Error: ")):
         fill(text_box, typed, leave_with=None)
         click(formula, "Test")
@@ -409,24 +414,60 @@ def test_the_test_in_the_window_knows_the_names_too(window):
     runoff(window, "2 * Rain")
 
     def act(dialog, typed):
-        for text, said in (("2 * Nobody", "Unknown element(s): Nobody"), ("2 * Rain", "= 0  mm")):
+        for text, said in (("2 * Nobody", "Unknown element(s): Nobody"), ("2 * Rain", "= 0  mm"),
+                           ("Runoff * 2", "'Runoff' cannot use its own value")):
             typed.selectAll()
             write(text)
             click(dialog, "Test")
-            assert answer(dialog) == said
+            assert answer(dialog) == said and why_not(dialog) == ("" if said.startswith("=") else said)
             is_red = theme.ERR_DARK in dialog.findChild(QLabel, "answer").styleSheet()
             assert is_red == (not said.startswith("="))
 
     in_larger(window, act)
 
 
-def test_an_answer_with_other_units_goes(window):
-    runoff(window, "Rain + 3")
-    click(editor(window, "formula"), "Test")
-    fill(box(window, "output_units"), "ML")
-    assert answer(editor(window, "formula")) == ""
-    click(editor(window, "formula"), "Test")
-    assert answer(editor(window, "formula")) == "= 3  ML"
+def test_the_answer_of_test_follows_the_model(window):
+    text_box = runoff(window, "2 * Rain")
+    formula, unknown = editor(window, "formula"), "Unknown element(s): Rain"
+
+    def change(act) -> str:
+        """The answer after it, which has the colour of what it says."""
+        act()
+        QApplication.processEvents()
+        said = answer(formula)
+        look = formula.findChild(QLabel, "answer").styleSheet()
+        assert editor(window, "formula") is formula
+        assert not said or (theme.ERR_DARK in look) == (not said.startswith("="))
+        assert_in_step(window)
+        return said
+
+    def delete():
+        editing.delete(window._graph, [element(window, "Rain").id])
+        window._after_edit()
+
+    undo, redo = window._act_undo.trigger, window._act_redo.trigger
+    # What is not shown stays away
+    assert [change(delete), change(undo), change(redo)] == ["", "", ""]
+    click(formula, "Test")
+    assert answer(formula) == unknown
+    assert change(undo) == "= 0  mm"
+    assert change(redo) == unknown
+    assert change(undo) == "= 0  mm"
+    text_box.setFocus()
+    assert change(lambda: key(ENTER)) == "= 0  mm"
+
+    # Also where the change of the model is one of the formula, or of the units
+    def rename():
+        editing.rename(window._graph, element(window, "Rain").id, "Storm")
+        window._after_edit()
+
+    assert change(rename) == "= 0  mm" and text_box.toPlainText() == "2 * Storm"
+    assert change(lambda: fill(box(window, "output_units"), "ML")) == "= 0  ML"
+    assert change(undo) == "= 0  mm"
+    assert change(undo) == "= 0  mm" and text_box.toPlainText() == "2 * Rain"
+    fill(text_box, "3 * Rain")
+    assert answer(formula) == ""
+    assert change(undo) == ""
 
 
 # ── The larger window ─────────────────────────────────────────────────────────

@@ -31,7 +31,7 @@ class FormulaWords:
     """
 
     def __init__(self, graph: ModelGraph | None, element: ElementBase):
-        self._graph = graph
+        self._graph, self._element = graph, element
         others = [el for el in graph.elements.values() if el.id != element.id] if graph else []
         # As a formula names them: "Rain", but "Weir.Town" if there are several outputs
         self.references = [
@@ -49,9 +49,15 @@ class FormulaWords:
                 QRegularExpression.PatternOption.CaseInsensitiveOption)
             self._rules.append((names, _format(SYNTAX_ELEM, bold=True)))
 
-    def unknown_names(self, formula: str) -> str:
-        """What a formula names that the model does not have, in words for the user, or ""."""
-        return editing.unknown_names(self._graph, formula) if self._graph else ""
+    def why_refused(self, key: str, formula: str) -> str:
+        """
+        Why the element cannot have this formula as the value `key`, as when it is set, or "". One that it
+        has already can name what was deleted since, and that is a reason here too.
+        """
+        if self._graph is None:
+            return ""
+        return (editing.parameters_problem(self._graph, self._element.id, {key: formula})
+                or editing.unknown_names(self._graph, formula))
 
     def coloured_parts(self, text: str) -> Iterator[tuple[int, int, QTextCharFormat]]:
         """

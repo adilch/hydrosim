@@ -29,14 +29,14 @@ _CTRL  = Qt.KeyboardModifier.ControlModifier
 def tested(formula: str, units: str, words: FormulaWords) -> tuple[str, bool]:
     """
     The value of a formula at t = 0 with 0 for every element, or why there is none, and whether it is a
-    value. A name that the model does not have gives none, or 0 would stand for it too.
+    value. One that Enter refuses has none, such as one with a name that the model does not have.
     """
     try:
         inputs = {name: 0.0 for name in ExpressionParser.extract_references(formula)}
-        parser = ExpressionParser(formula, {name.lower(): name for name in inputs})
-        unknown = words.unknown_names(formula)
-        if unknown:
-            return unknown, False
+        parser = ExpressionParser(formula.strip(), {name.lower(): name for name in inputs})
+        refused = words.why_refused("formula", formula)
+        if refused:
+            return refused, False
         return f"= {parser.evaluate(inputs, t=0.0, dt=1.0):.6g}  {units}", True
     except Exception as exc:
         return f"Error: {exc}", False
@@ -289,8 +289,11 @@ class FormulaBox(QWidget):
         return self._text.text()
 
     def show_text(self, text: str) -> None:
-        """Show another formula, in place of what is typed."""
+        """Show another formula, in place of what is typed. An answer that is shown is about that one then."""
+        is_answered = not self._answer.isHidden()
         self._text.show_text(text)
+        if is_answered:
+            self._test()
 
     def insert(self, names: str) -> None:
         """Put a name in where the cursor was last, or else at the end."""
@@ -301,17 +304,17 @@ class FormulaBox(QWidget):
         self._text.close_list()
 
     def set_words(self, words: FormulaWords) -> None:
-        """Take the names and colours of the model as it is now."""
+        """Take the names and colours of the model as it is now. An answer that is shown follows it."""
         self._words = words
         self._text.set_words(words)
         self._enable(words)
+        self._test_again()
 
     def set_units(self, units: str) -> None:
         """Those of what the formula gives."""
         if units != self._units:
             self._units = units
-            self._answer.hide()
-            make_room(self)
+            self._test_again()
 
     def _enable(self, words: FormulaWords) -> None:
         self._insert.set_available(bool(words.references), "Add another element that gives a value first")
@@ -321,8 +324,12 @@ class FormulaBox(QWidget):
         make_room(self)
         self.changed.emit()
 
+    def _test_again(self) -> None:
+        if not self._answer.isHidden():
+            self._test()
+
     def _test(self) -> None:
-        said, is_value = tested(self.text().strip(), self._units, self._words)
+        said, is_value = tested(self.text(), self._units, self._words)
         self._answer.setStyleSheet(f"color: {theme.OK_DARK if is_value else theme.ERR_DARK};")
         self._answer.setText(RedReason.breakable(said))
         self._answer.show()
