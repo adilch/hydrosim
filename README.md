@@ -4,7 +4,7 @@
 
 Build a water balance model by putting elements on a canvas and linking them, run it step by step through time, and look at the results as charts, tables and statistics.
 
-![The HydroSim window with the model "Hawkesbury_Water_Balance_2020" after a run](docs/screenshot.png)
+![The HydroSim window with the model "Hawkesbury water balance" after a run](docs/screenshot.png)
 
 **[Guide to the elements](docs/elements.md)** — what each element does, with small examples to follow by hand
 
@@ -53,11 +53,14 @@ hydrosim
 
 At the first start, HydroSim offers to open a small example. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
-A more detailed example is also included:
-```
-Hawkesbury_Water_Balance_2020.hydrosim   — dual-store daily water balance, 365 days
-```
-Open it with **Home > Open**, then press F5 to run it.
+| Example | What it shows |
+|---|---|
+| Simple water balance | Rain, runoff and one soil store over a year: five elements to start with |
+| Hawkesbury water balance | A catchment with a soil store and shallow groundwater, day by day through 2020 |
+| Blue Mountains reservoir | A reservoir whose level and area follow its volume, with runoff in and evaporation out |
+| Water supply system | A dam that supplies a town and a farm, in 100 runs with random rain |
+
+Press F5 to run one.
 
 ---
 
@@ -240,8 +243,7 @@ hydrosim/
 │   └── resources/      # SVG icons, example models
 ├── docs/elements.md    # Guide to the elements
 ├── tests/              # pytest test suite
-├── pyproject.toml
-└── Hawkesbury_Water_Balance_2020.hydrosim   # example model
+└── pyproject.toml
 ```
 
 ---

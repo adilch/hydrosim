@@ -748,7 +748,8 @@ def test_damaged_preferences(next_start, home, example_files, content):
 
 def test_the_menu_lists_every_example(window, example_files):
     names_in_menu = [entry.text() for entry in window._example_menu.actions()]
-    assert names_in_menu == [SIMPLE, "Water supply system"]
+    assert names_in_menu == [
+        SIMPLE, "Hawkesbury water balance", "Blue Mountains reservoir", "Water supply system"]
     assert set(example_files.values()) == set(examples.FOLDER.iterdir())
     assert window._act_examples.menu() is window._example_menu
 

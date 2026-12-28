@@ -107,7 +107,7 @@ To move the view, hold the middle button, or the space bar and the left button, 
 
 The panel at the right of the canvas shows what is selected, and you change it there. Click a card, and the panel shows the element: its name, its description and its settings, and below them its links.
 
-![The model "Hawkesbury_Water_Balance_2020" with the Water Store "SoilMoisture" selected](guide_details.png)
+![The model "Hawkesbury water balance" with the Water Store "SoilMoisture" selected](guide_details.png)
 
 If nothing is selected, the panel shows the model: its name, its description, the run period and the time step. *Settings* opens the same window as **Run > Settings**. If you select several cards, or a link, the panel says how many, with the buttons *Copy* and *Delete*.
 

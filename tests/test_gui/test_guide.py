@@ -3,7 +3,8 @@ docs/elements.md says what HydroSim does: every element, input, output, setting 
 formula is in it, and the numbers in its tables are what the elements give. They are read from
 there. The numbers in its sentences are not checked: who changes the program has to read those too.
 The buttons that it and README.md name are looked for in the window, and the shortcuts too. The
-pictures are only checked for their size: who changes the look of the window has to take them again.
+pictures are only checked for their size: who changes the look of the window has to take them again,
+with docs/make_pictures.py.
 """
 import ast
 import re
@@ -27,7 +28,7 @@ from hydrosim.gui.dialogs.formula_box import FormulaBox
 from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.dialogs.table_window import TableWindow
-from hydrosim.gui.examples import EXAMPLES
+from hydrosim.gui.examples import ABOUT, EXAMPLES
 from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
@@ -449,7 +450,11 @@ def test_the_new_texts_have_no_words_of_a_programmer():
 # ── The pictures ──────────────────────────────────────────────────────────────
 
 # Of the whole window, 1440 x 860, with two pixels for one
-@pytest.mark.parametrize("name", ["screenshot", "guide_canvas", "guide_problems", "guide_details"])
+OF_THE_WINDOW = ["screenshot", "guide_canvas", "guide_problems", "guide_details"]
+OF_A_CHART    = ["guide_chart"]
+
+
+@pytest.mark.parametrize("name", OF_THE_WINDOW)
 def test_the_size_of_the_pictures_of_the_window(name):
     picture = QImage(str(ROOT / "docs" / f"{name}.png"))
     assert (picture.width(), picture.height()) == (2880, 1720)
@@ -459,15 +464,39 @@ def test_the_first_picture_is_the_model_that_its_caption_names():
     captions = re.findall(r"!\[([^\]]+)\]\(docs/screenshot\.png\)", README.read_text(encoding="utf-8"))
     caption  = only(captions, "README, the picture of the window")
     names = re.findall(r'"([^"]+)"', caption)
-    assert names == ["Hawkesbury_Water_Balance_2020"] and (ROOT / f"{names[0]}.hydrosim").is_file()
+    assert names == ["Hawkesbury water balance"] and names[0] in EXAMPLES
 
 
 def test_the_picture_of_the_panel_is_what_its_caption_says():
     captions = re.findall(r"!\[([^\]]+)\]\(guide_details\.png\)", section(PANEL))
     caption  = only(captions, f"'{PANEL}', the picture of the panel")
     model, name = re.fullmatch(r'The model "([^"]+)" with the Water Store "([^"]+)" selected', caption).groups()
-    graph, _, _ = ModelSerialiser.load(ROOT / f"{model}.hydrosim")
+    graph, _, _ = ModelSerialiser.load(EXAMPLES[model])
     assert isinstance(graph.get_element_by_name(name), WaterStore)
+
+
+def test_the_script_takes_the_pictures_of_the_window():
+    """The script is only read here: it would take the pictures anew."""
+    script = ast.parse((ROOT / "docs" / "make_pictures.py").read_text(encoding="utf-8"))
+    taken  = only([node.value for node in script.body if isinstance(node, ast.Assign)
+                   and [target.id for target in node.targets if isinstance(target, ast.Name)] == ["PICTURES"]],
+                  "docs/make_pictures.py, PICTURES")
+    shown  = [name for path in (README, GUIDE)
+              for name in re.findall(r"!\[[^\]]+\]\((?:docs/)?(\w+)\.png\)", path.read_text(encoding="utf-8"))]
+    assert sorted(shown) == sorted(OF_THE_WINDOW + OF_A_CHART)
+    assert sorted(key.value for key in taken.keys) == sorted(OF_THE_WINDOW)
+
+
+def test_the_readme_says_where_the_examples_are():
+    usage = section("Usage", README)
+    assert "All examples are in **Home > Examples**." in usage
+    rows = only([rows[1:] for rows in tables(usage) if rows[0] == ["Example", "What it shows"]],
+                "README, the table of the examples")
+    assert rows == [[name, ABOUT[name]] for name in EXAMPLES]
+    # None is a file to look for in the project folder
+    text = README.read_text(encoding="utf-8")
+    assert not re.findall(r"\w+\.hydrosim\b", text)
+    assert not [path.stem for path in EXAMPLES.values() if path.stem in text]
 
 
 # ── The elements ──────────────────────────────────────────────────────────────
