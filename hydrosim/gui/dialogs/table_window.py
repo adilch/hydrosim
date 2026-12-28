@@ -166,7 +166,8 @@ class _WholeTable(TableEditor):
         self._element  = element
         self._buttons: list[QPushButton] = []
         self._clear_button: QPushButton | None = None
-        super().__init__(field, value, store, FormulaWords(graph, element))
+        table = _LargeTable(field.columns)
+        super().__init__(field, value, store, table, _KeysOfTable(field.columns, FormulaWords(graph, element), table))
 
     def take_keyboard(self) -> None:
         """Begin in the first cell."""
@@ -191,12 +192,6 @@ class _WholeTable(TableEditor):
         super()._on_cell_closed()
         self.cell_left.emit()
 
-    def _make_table(self, columns: tuple[Field, ...]) -> FieldTable:
-        return _LargeTable(columns)
-
-    def _make_delegate(self, columns: tuple[Field, ...], words: FormulaWords, table: FieldTable) -> CellDelegate:
-        return _KeysOfTable(columns, words, table)
-
     def _make_buttons(self) -> list[QPushButton]:
         buttons = super()._make_buttons()
         self._clear_button = self._button("Clear all", self._clear_all)
@@ -214,9 +209,9 @@ class _WholeTable(TableEditor):
     def _clear_all(self) -> None:
         self._replace_rows([])
 
-    def _take_rows(self, rows: list[list[float]]) -> None:
-        """The rows of a file. Those of a series can stand in any order there, but not in its table."""
-        self._replace_rows(sorted(rows, key=lambda row: row[0]) if isinstance(self._element, TimeSeries) else rows)
+    def _replace_rows(self, rows: list[list[float]]) -> None:
+        """Those of a series can stand in any order in a file, but not in its table."""
+        super()._replace_rows(sorted(rows, key=lambda row: row[0]) if isinstance(self._element, TimeSeries) else rows)
 
     def _preview(self) -> None:
         problem = self._field.problem(self.rows())

@@ -199,18 +199,19 @@ def test_the_outputs_of_a_reservoir_follow_its_curve():
     assert "level" not in lake.output_ports and links(graph) == set()
 
 
-def test_a_formula_as_a_value_links_like_set_formula():
-    def of_this_text(change, text):
+def test_the_links_of_an_expression_follow_its_formula():
+    for text, read in (
+        ("Rain * 2", {"Rain": ("Rain", "value")}),
+        ("Tank.overflow + rain", {"Tank.overflow": ("Tank", "overflow"), "rain": ("Rain", "value")}),
+        ("Tank", {"Tank": ("Tank", "storage")}),
+        ("3", {}),
+    ):
         x = Expression("X", "Rain + Gone")
         graph = model(Constant("Rain"), WaterStore("Tank"), x, Expression("Y", "X"))
-        change(graph, x.id, text)
-        return links(graph), list(x.input_ports), x.formula
-
-    def as_a_value(graph, element_id, text):
-        assert editing.set_parameters(graph, element_id, {"formula": text}) == []
-
-    for text in ("Rain * 2", "Tank.overflow + rain", "Tank", "3"):
-        assert of_this_text(as_a_value, text) == of_this_text(editing.set_formula, text)
+        assert editing.set_parameters(graph, x.id, {"formula": text}) == []
+        assert x.formula == text and list(x.input_ports) == list(read)
+        assert links(graph) == {("X", "value", "Y", "X"), *(
+            (*output, "X", name) for name, output in read.items())}
 
     x = Expression("X", "Rain")
     graph = model(Constant("Rain"), x, Expression("Y", "X"))
@@ -240,7 +241,6 @@ def test_a_formula_that_is_left_alone_is_no_reason(formula):
 def test_a_formula_that_names_nothing_is_refused_in_every_kind():
     pick  = Selector("Pick", cases=[["Rain > 1", "Rain"], ["Rain > 0", "2"]], otherwise="3")
     graph = model(Constant("Rain", 1.0), Constant("Snow", 1.0), Expression("Runoff", "Rain"), pick)
-    editing.refresh_links(graph, pick.id)
     before = snapshot.take(graph, run_settings(1))
     for of, values, place in (
         (graph.get_element_by_name("Runoff"), {"formula": "Nope + 1"}, ""),

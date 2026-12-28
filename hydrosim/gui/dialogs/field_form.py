@@ -550,10 +550,11 @@ class TableEditor(QWidget):
     the user sees, and no row is left out without a word.
     """
 
-    def __init__(self, field: Field, value: object, store: Store, words: FormulaWords):
+    def __init__(self, field: Field, value: object, store: Store, table: FieldTable, delegate: CellDelegate):
         super().__init__()
         self._field = field
         self._store = store
+        self._table = table
         rows  = value if isinstance(value, list) else []
         count = len(field.row_labels) or len(rows)
         self._rows = [self._whole(rows[r] if r < len(rows) else None) for r in range(count)]
@@ -562,8 +563,6 @@ class TableEditor(QWidget):
         # Row, column and old value of the cell that is being typed in
         self._before: tuple[int, int, object] | None = None
 
-        table = self._table = self._make_table(field.columns)
-        delegate = self._make_delegate(field.columns, words, table)
         delegate.typed.connect(self._on_cell_typed)
         delegate.closed.connect(self._on_cell_closed)
         table.setItemDelegate(delegate)
@@ -589,12 +588,6 @@ class TableEditor(QWidget):
     def old_rows(self) -> list[int | None]:
         """For each row the number that it had at first, or None if it was added."""
         return list(self._old_rows)
-
-    def _make_table(self, columns: tuple[Field, ...]) -> FieldTable:
-        return FieldTable(columns)
-
-    def _make_delegate(self, columns: tuple[Field, ...], words: FormulaWords, table: FieldTable) -> CellDelegate:
-        return CellDelegate(columns, words, table)
 
     def _make_buttons(self) -> list[QPushButton]:
         self._remove_button = self._button("Remove row", self._remove_row)
@@ -676,11 +669,7 @@ class TableEditor(QWidget):
     def _import_csv(self) -> None:
         columns  = self._field.columns
         required = [column for column in columns if not column.optional]        # which come first
-        import_csv(self, "Import CSV", [column.label for column in columns], len(required), self._take_rows)
-
-    def _take_rows(self, rows: list[list[float]]) -> None:
-        """The rows of a file."""
-        self._replace_rows(rows)
+        import_csv(self, "Import CSV", [column.label for column in columns], len(required), self._replace_rows)
 
     def _replace_rows(self, rows: list[list[float]]) -> None:
         self._rows     = [self._whole(row) for row in rows]

@@ -11,6 +11,7 @@ from hydrosim.model import editing, snapshot
 from hydrosim.model.base import PortType
 from hydrosim.model.elements import Constant, Expression, LookupTable, TimeHistoryResult
 from hydrosim.model.graph import ModelGraph
+from tests.helpers import set_formula
 from tests.test_gui.conftest import crowd, in_dialog, item, open_example
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -80,7 +81,7 @@ def test_sync_adds_what_is_new(window):
 def test_links_follow_after_ports_change(window):
     open_example(window, HAWKESBURY)
     runoff = item(window, "RunoffRate")
-    editing.set_formula(window._graph, runoff.element.id, "RunoffCoeff * PET")
+    set_formula(window._graph, runoff.element.id, "RunoffCoeff * PET")
     window._scene.sync(window._graph)
 
     links = window._scene.connection_items.values()
@@ -221,7 +222,7 @@ def test_an_input_and_an_output_of_the_same_name(window):
     assert not dot(window, "Double", PortType.OUTPUT)._connected
 
     double = window._graph.get_element_by_name("Double")
-    editing.set_formula(window._graph, double.id, "2")
+    set_formula(window._graph, double.id, "2")
     window._scene.sync(window._graph)
     assert not dot(window, "Double", PortType.INPUT)._connected
     assert dots(window) == 3        # a formula can name something at any time, so it keeps the left one

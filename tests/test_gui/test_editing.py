@@ -386,10 +386,8 @@ def test_drawing_links(window, qtbot, moves):
 
 
 def test_a_link_that_is_refused(window, qtbot, boxes):
-    show(window, Constant("Rain"), Expression("A", "Rain", position=(300.0, 0.0)),
+    show(window, Constant("Rain"), Expression("A", "Rain * Missing", position=(300.0, 0.0)),
          Expression("B", "A * Gone", position=(600.0, 0.0)))
-    editing.set_formula(window._graph, element(window, "A").id, "Rain * Missing")
-    window._scene.sync(window._graph)
     before = state(window)
     drop_on(window, qtbot, "B", "A")
     text = window._pointer_message.text()
@@ -817,17 +815,36 @@ def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
     (BLUE_MOUNTAINS, "BlueReservoir"),
 ])
 def test_element_deleted_while_its_name_is_typed(window, qtbot, example, name):
+    """By a Redo, which drops what is typed. The box of the name goes with the element."""
     open_example(window, example)
-    window._canvas.zoom_to_fit()
+    make_active(window)
+    before = state(window)
     item(window, name).setSelected(True)
-    box = window._details._values.name_box
+    press(window, qtbot, Qt.Key.Key_Delete)
+    without, details = state(window), window._details
+    window._act_undo.trigger()
+    assert state(window) == before
+    window._scene.clearSelection()
+    item(window, name).setSelected(True)
+    box = details._values.name_box
     fill(box, "Other", leave_with=None)
-    editing.delete(window._graph, [element(window, name).id])
-    window._scene.sync(window._graph)
-    after = state(window)
-    if not sip.isdeleted(box) and box.isVisible():
-        QTest.keyClick(box, Qt.Key.Key_Return)
-    assert state(window) == after
+    QTest.keyClick(box, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+
+    def nothing_is_set():
+        return (state(window) == without and element(window, "Other") is None
+                and window._history.can_undo and not window._history.can_redo)
+
+    assert nothing_is_set() and details._values is None
+    assert details._model_page.isVisible() and not details._element_page.isVisible()
+    assert window._canvas.hasFocus() and not box.isVisible()
+    for holder in (box, window._canvas):        # the box is there until Qt has time to delete it
+        QTest.keyClick(holder, Qt.Key.Key_Return)
+        assert nothing_is_set()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(box) and nothing_is_set()
+    assert_in_step(window)
+    window._act_undo.trigger()          # one step, and it is the deletion
+    assert state(window) == before and not window._history.can_undo
     assert_in_step(window)
 
 

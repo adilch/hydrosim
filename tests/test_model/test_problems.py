@@ -23,7 +23,7 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level, Problem, counted, element_named_in, problems_of
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
-from tests.helpers import run_settings, series_of, words_of_a_programmer
+from tests.helpers import run_settings, series_of, set_formula, words_of_a_programmer
 from tests.test_engine.test_many_runs import feed, many, model
 from tests.test_engine.test_water_balance import Tank
 from tests.test_model.test_examples import EXAMPLES
@@ -370,7 +370,7 @@ def test_the_lag_of_the_advice_breaks_the_loop():
     editing.add(graph, late)
     editing.link(graph, ids["X"], "value", late.id, "input")
     assert found(graph) == [loop]
-    editing.set_formula(graph, ids["Y"], "Late * 2")
+    set_formula(graph, ids["Y"], "Late * 2")
     assert counted(problems_of(graph, run_settings(5))) == 0
 
 
@@ -601,7 +601,7 @@ def follow(graph, problem):
     editing.link(graph, source.id, output, lag.id, "input")
     assert ("use it in the formula" in problem.advice) == bool(receiver.formulas())
     if isinstance(receiver, Expression):
-        editing.set_formula(graph, receiver.id, receiver.formula.replace(f"{source.name}.{output}", lag.name))
+        set_formula(graph, receiver.id, receiver.formula.replace(f"{source.name}.{output}", lag.name))
     elif isinstance(receiver, Selector):
         def by_the_lag(formula):
             return formula.replace(f"{source.name}.{output}", lag.name)
@@ -689,7 +689,7 @@ def test_the_lag_of_the_advice_gives_an_element_its_value_of_the_step_before(dt)
     lag = lag_of(advice)
     editing.add(graph, lag)
     editing.link(graph, wetness.id, "value", lag.id, "input")
-    editing.set_formula(graph, wetness.id, "Late * 0.9 + Rain")
+    set_formula(graph, wetness.id, "Late * 0.9 + Rain")
     assert counted(problems_of(graph, settings)) == 0
     expected = [0.0]
     for _ in range(40):

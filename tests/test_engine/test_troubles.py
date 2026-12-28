@@ -167,7 +167,6 @@ def test_a_supply_that_is_0_but_for_rounding(river, use, demand):
     graph = shared(supply, demand)
     from hydrosim.model import editing
     editing.add(graph, Constant("River", river))
-    editing.refresh_links(graph, supply.id)
     assert run(graph, run_settings(3)).warnings == []
 
 

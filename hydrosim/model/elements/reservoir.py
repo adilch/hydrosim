@@ -40,7 +40,6 @@ class Reservoir(PlainElement):
     Port availability:
         'level'  — present only when bathymetry has ≥2 valid [elevation, volume] rows
         'area'   — present only when bathymetry has ≥2 valid [elevation, area] rows
-    Call rebuild_output_ports() after changing self.bathymetry.
 
     Other elements read volume, level and area at their start-of-step values;
     overflow and deficit are flows that reach them in the same step.
@@ -100,7 +99,7 @@ class Reservoir(PlainElement):
         return True
 
     def _define_ports(self) -> None:
-        """Build all ports. Called once during __init__."""
+        """Build all ports, those of the curve only if it has the rows for them."""
         rate_units = self.flow_units
         self._add_input_port("inflow",  rate_units, "Inflow rate",  required=False)
         self._add_input_port("outflow", rate_units, "Outflow rate", required=False)
@@ -112,19 +111,6 @@ class Reservoir(PlainElement):
             self._add_output_port("level", "m", "Water surface elevation (E-V curve)")
         if self._has_ea_data():
             self._add_output_port("area",  "m2", "Water surface area (E-A curve)")
-
-    def rebuild_output_ports(self) -> None:
-        """
-        To call after bathymetry data changes to update which
-        output ports are available. Canvas card must be refreshed after this.
-        """
-        self._output_ports.pop("level", None)
-        self._output_ports.pop("area",  None)
-        if self._has_ev_data():
-            self._add_output_port("level", "m",  "Water surface elevation (E-V curve)")
-        if self._has_ea_data():
-            self._add_output_port("area",  "m2", "Water surface area (E-A curve)")
-        self._forget_run()
 
     def _forget_run(self) -> None:
         self._prepared  = False

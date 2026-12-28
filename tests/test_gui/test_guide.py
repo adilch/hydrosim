@@ -36,7 +36,7 @@ from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import sentences
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.helpers import run_element, run_graph, run_settings
+from tests.helpers import run_element, run_graph, run_settings, set_formula
 from tests.test_gui.conftest import add_by_click, open_example, press
 
 ROOT   = Path(__file__).resolve().parents[2]
@@ -751,7 +751,7 @@ def add_losses(graph):
 
 
 def without_borehole(graph):
-    editing.set_formula(graph, graph.get_element_by_name("Borehole").id, "Pump * 0")
+    set_formula(graph, graph.get_element_by_name("Borehole").id, "Pump * 0")
 
 
 def test_the_numbers_of_the_walk():

@@ -64,7 +64,7 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> list[str]:
     If they do not read the same, it is not linked to either. An open input counts as
     reading what it names.
 
-    Returns the links that were removed, worded as in refresh_links().
+    Returns the links that were removed, as "BlueReservoir.area → EvapLoss".
     Raises EditError, and changes nothing, for a bad name.
     """
     problem = name_problem(graph, new_name, element_id)
@@ -141,7 +141,10 @@ def add(graph: ModelGraph, element: ElementBase) -> None:
     if element.formulas():
         for name in element.input_ports:
             _link_input(graph, element, name)
-    refresh_links(graph, element.id)
+    for reader in _with_formulas(graph):
+        for name in reader.input_ports:
+            if named_output(graph, name)[0] is element:
+                _link_input(graph, reader, name)
 
 
 def delete(
@@ -208,7 +211,7 @@ def paste(
     """
     Add what copy() has written, each element this far from where its original was, and with its
     name if that is free, else with the next one. Returns the new ids, in the order of the copy,
-    and the links of formulas that could not be kept, worded as in refresh_links().
+    and the links of formulas that could not be kept, worded as in rename().
 
     A formula that names an element which was copied too names its copy then. All other names
     in it stay, and so does the spelling where the copy has the name of its original. An input
@@ -302,9 +305,11 @@ def set_parameters(
     and an input that loses its link stays open. An open input is linked only if it named
     nothing before and names an output that is added now, not one with a new name.
 
-    If the element itself has formulas, its links follow them as in set_formula().
+    If the element itself has formulas, its links follow them: links of inputs that are gone
+    are removed, links still in use stay as they are, and new inputs are linked to the elements
+    they name. An input that was open stays open.
 
-    Returns the links that were removed, worded as in refresh_links(), but not those of names
+    Returns the links that were removed, worded as in rename(), but not those of names
     that are gone from its own formulas.
     Raises EditError if parameters_problem() finds one, and ValueError for `rows` that do not
     fit the tables. Nothing is changed then.
@@ -452,22 +457,6 @@ def unknown_names(graph: ModelGraph, formula: str) -> str:
     return ""
 
 
-def set_formula(graph: ModelGraph, element_id: str, formula: str) -> None:
-    """
-    Change the formula of an Expression, and its links with it: links of inputs
-    that are gone are removed, links still in use stay as they are, and new
-    inputs are linked to the elements they name. An input that was open stays open.
-    Raises EditError, and changes nothing, if formula_problem() finds one.
-    """
-    problem = formula_problem(graph, element_id, formula)
-    if problem:
-        raise EditError(problem)
-    expression = graph.get_element(element_id)
-    before     = _links_by_input(graph, expression)
-    expression.set_formula(formula)
-    _follow_formulas(graph, expression, before)
-
-
 def link(
     graph: ModelGraph, from_id: str, from_port: str, to_id: str, to_port: str
 ) -> Connection:
@@ -478,36 +467,6 @@ def link(
     except ValueError as exc:
         raise EditError(str(exc)) from exc
     return conn
-
-
-def refresh_links(
-    graph: ModelGraph, element_id: str, outputs_before: Iterable[str] = ()
-) -> list[str]:
-    """
-    Bring the links of an element in line after it was added or its outputs changed.
-    Links to inputs or outputs it no longer has are removed, and returned as
-    "BlueReservoir.area → EvapLoss". Then formulas with another unlinked input that
-    names an output that it did not have before are linked to it, except where that
-    would make a loop.
-    """
-    element = graph.get_element(element_id)
-    removed, left_open = [], set()
-    for conn in (*graph.get_connections_from(element_id),
-                 *graph.get_connections_to(element_id)):
-        source = graph.get_element(conn.from_element_id)
-        target = graph.get_element(conn.to_element_id)
-        if (conn.from_port_name not in source.output_ports
-                or conn.to_port_name not in target.input_ports):
-            left_open.add((target.id, conn.to_port_name))
-            removed.append(_remove_link(graph, conn))
-
-    for reader in _with_formulas(graph):
-        for name in reader.input_ports:
-            source, output = named_output(graph, name)
-            if (source is element and output not in outputs_before
-                    and (reader.id, name) not in left_open):
-                _link_input(graph, reader, name)
-    return removed
 
 
 # ── What a drop of one element on another can mean ────────────────────────────
@@ -891,8 +850,10 @@ def _follow_formulas(
     graph: ModelGraph, element: ElementBase, before: Mapping[str, Connection | None]
 ) -> None:
     """
-    Bring the links to an element in line after its formulas changed, see set_formula().
-    `before` is what _links_by_input() gave before.
+    Bring the links to an element in line after its formulas changed: links of inputs that are
+    gone are removed, links still in use stay as they are, and new inputs are linked to the
+    elements they name. An input that was open stays open. `before` is what _links_by_input()
+    gave before.
     """
     kept      = _links_to_keep(before, element.input_ports)
     kept_ids  = {conn.id for conn in kept.values()}

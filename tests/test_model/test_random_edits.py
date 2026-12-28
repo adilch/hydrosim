@@ -161,9 +161,9 @@ def cases_of(texts):
     return {"cases": [list(row) for row in zip(texts[:-1:2], texts[1::2])], "otherwise": texts[-1]}
 
 
-def set_cases(graph, reader, values):
+def set_formulas_anyway(graph, reader, values):
     """
-    Set the formulas of a Selector. New ones that name nothing are refused, but a file can have
+    Set the formulas of an element. New ones that name nothing are refused, but a file can have
     them, and what they name can be deleted. So they are set then as if nobody had looked at that.
     """
     present = reader.formulas()
@@ -190,9 +190,10 @@ def set_formulas(graph, reader, texts):
     for name in reader.input_ports:
         before.setdefault(name.lower(), {})[name] = links.get(name)
     if isinstance(reader, Expression):
-        editing.set_formula(graph, reader.id, " + ".join(texts))
+        values = {"formula": " + ".join(texts)}
     else:
-        assert set_cases(graph, reader, cases_of(texts)) == []
+        values = cases_of(texts)
+    assert set_formulas_anyway(graph, reader, values) == []
 
     reads = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
     for name in reader.input_ports:
@@ -708,9 +709,8 @@ def random_edit(rng, graph, kept):
     else:   # clear a reservoir's curve, or give it one
         reservoir = pick_element(rng, graph, Reservoir)
         if reservoir is not None:
-            reservoir.bathymetry = [] if reservoir.bathymetry else [list(r) for r in CURVE]
-            reservoir.rebuild_output_ports()
-            editing.refresh_links(graph, reservoir.id)
+            curve = [] if reservoir.bathymetry else [list(row) for row in CURVE]
+            editing.set_parameters(graph, reservoir.id, {"bathymetry": curve})
 
 
 def check(graph, settings):

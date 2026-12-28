@@ -11,6 +11,7 @@ from hydrosim.model.elements import Constant, Expression, Lag, Sum, TimeHistoryR
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.layout import all_in_one_place, tidy
 from hydrosim.model.serialiser import ModelSerialiser
+from tests.helpers import set_formula
 from tests.test_model.test_examples import EXAMPLES
 
 HAWKESBURY = next(path for path in EXAMPLES if path.stem == "Hawkesbury_Water_Balance_2020")
@@ -124,7 +125,7 @@ def test_a_loop_of_three_formulas_through_a_lag():
         editing.add(graph, new)
     ids = {one.name: one.id for one in graph.elements.values()}
     editing.link(graph, ids["C"], "value", ids["Before"], next(iter(graph.get_element(ids["Before"]).input_ports)))
-    editing.set_formula(graph, ids["A"], "Before + 1")
+    set_formula(graph, ids["A"], "Before + 1")
     assert len(graph.connections) == 4
     assert columns(graph) == [["A"], ["B"], ["C"], ["Before"]]
 

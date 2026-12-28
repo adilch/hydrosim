@@ -6,6 +6,7 @@ import numpy as np
 
 from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
+from hydrosim.model import editing
 from hydrosim.model.base import Connection, ElementBase, RunInfo, SimState, SimulationSettings
 from hydrosim.model.elements import TimeHistoryResult, TimeSeries
 from hydrosim.model.graph import ModelGraph
@@ -14,6 +15,11 @@ from hydrosim.model.graph import ModelGraph
 def run_settings(steps: int, dt: float = 1.0, start_date: date | None = None) -> SimulationSettings:
     mode = "calendar" if start_date else "elapsed"
     return SimulationSettings(0.0, steps * dt, dt, mode, start_date)
+
+
+def set_formula(graph: ModelGraph, element_id: str, formula: str) -> None:
+    """Change the formula of an Expression, as the details panel does."""
+    editing.set_parameters(graph, element_id, {"formula": formula})
 
 
 def series_of(results: ResultsStore, name: str, port: str) -> np.ndarray:

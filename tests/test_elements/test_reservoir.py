@@ -2,8 +2,10 @@
 import pytest
 import numpy as np
 
+from hydrosim.model import editing
 from hydrosim.model.elements.reservoir import Reservoir
 from hydrosim.model.base import SimState, ERR_INVALID_PARAMETER, ERR_BOUNDS_VIOLATION
+from hydrosim.model.graph import ModelGraph
 
 
 # ── Sample bathymetry ─────────────────────────────────────────────────────────
@@ -58,11 +60,12 @@ def test_no_area_column_no_area_port():
     assert "area"  not in r.output_ports
 
 
-def test_rebuild_output_ports_adds_level():
+def test_a_curve_given_later_adds_level_and_area():
     r = Reservoir(name="R")
     assert "level" not in r.output_ports
-    r.bathymetry = _BATHY
-    r.rebuild_output_ports()
+    graph = ModelGraph()
+    graph.add_element(r)
+    editing.set_parameters(graph, r.id, {"bathymetry": _BATHY})
     assert "level" in r.output_ports
     assert "area"  in r.output_ports
 

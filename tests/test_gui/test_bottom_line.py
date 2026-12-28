@@ -21,6 +21,7 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level, Problem, problems_of
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
+from tests.helpers import set_formula
 from tests.test_gui.conftest import (
     LEFT, add_by_click, click_command, edit, element, item, leave_as_it_is, listed, log_text, move_mouse_to,
     offers_a_run, open_example, place, press, problems_shown, repeat, run_state, step_shown, text_contrast,
@@ -987,7 +988,7 @@ def test_the_warnings_of_a_run_go(window, qtbot, home, ending):
     click_problems(window)
     assert lines_of_the_run(window)
     if ending == "next run":
-        editing.set_formula(window._graph, "loss", "Rain * 2")
+        set_formula(window._graph, "loss", "Rain * 2")
         element(window, "Lake").upper_bound = 1e9
         window._after_edit()
         run(window, qtbot)

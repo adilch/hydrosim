@@ -55,7 +55,7 @@ def open_model(window, graph, settings=None):
 
 def set_formula(window, qtbot, formula):
     """Change the formula of 'Loss', and wait for the check."""
-    editing.set_formula(window._graph, "loss", formula)
+    editing.set_parameters(window._graph, "loss", {"formula": formula})
     window._after_edit()
     checked(qtbot, window)
 
