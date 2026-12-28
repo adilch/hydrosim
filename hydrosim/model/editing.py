@@ -665,10 +665,14 @@ def _remove_link(graph: ModelGraph, conn: Connection) -> str:
 def _with_parameters(
     graph: ModelGraph, element_id: str, values: Mapping
 ) -> FieldElement | PlainElement:
-    """A copy of an element, which is not in the model, with these values."""
+    """
+    A copy of an element, which is not in the model, with these values. It is only to be looked at:
+    the tables that stay as they are belong to both.
+    """
     element = graph.get_element(element_id)
-    # The present ones go, and a long table takes a while to copy
-    not_copied = [getattr(element, key, None) for key in values]
+    # The present values of those given go, and a long table takes a while to copy
+    tables     = [field.key for field in element.FIELDS if field.kind == "table"]
+    not_copied = [getattr(element, key, None) for key in (*values, *tables)]
     changed = deepcopy(element, {id(value): value for value in not_copied})
     changed.set_parameters(values)
     return changed

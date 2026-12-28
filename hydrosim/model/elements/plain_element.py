@@ -45,7 +45,7 @@ class PlainElement(ElementBase):
         for key in values:
             if key not in fields:
                 raise TypeError(f"{type(self).__name__} has no parameter {key!r}")
-        present = self.parameters()
+        present = {key: self.parameter(fields[key]) for key in values}      # and no copy of a long table that stays
         for key, value in values.items():
             if not is_same(self._given(fields[key], value), present[key]):
                 setattr(self, key, self._kept(fields[key], value))

@@ -1,6 +1,7 @@
 """The values of every kind of element, read, checked and set in one way (hydrosim.model.editing)."""
 import copy
 import math
+import time
 
 import pytest
 
@@ -566,3 +567,89 @@ def test_an_unknown_key_changes_nothing(type_name):
         with pytest.raises(TypeError):
             element.set_parameters(values)
         assert element.parameters() == before
+
+
+# ── The tables that stay as they are ──────────────────────────────────────────
+
+WITH_A_TABLE = [name for name, cls in ELEMENT_TYPES.items() if any(field.kind == "table" for field in cls.FIELDS)]
+WRONG = {"number": "x", "integer": "x", "text": 5, "choice": "none of them", "yes_no": "x", "formula": "1 +"}
+
+
+def rows_of(field):
+    """Rows that the table of a field can have, one as a damaged file has it if a cell can be left out."""
+    def cell(column, n):
+        if column.kind == "text":
+            return f"Out{n}"
+        return str(n) if column.kind == "formula" else min((column.low or 0) + n, column.high or math.inf)
+
+    rows = [[cell(column, n) for column in field.columns] for n in range(len(field.row_labels) or 3)]
+    for c, column in enumerate(field.columns):
+        if column.optional:
+            rows[1][c] = NAN
+    return rows
+
+
+def another(field, value):
+    """A value for this field that is right, and not the one that it has."""
+    if field.kind == "choice":
+        return next(option for option, _ in field.options if option != value)
+    if field.kind == "yes_no":
+        return not value
+    if field.kind in ("number", "integer"):
+        lowest = field.low or 0
+        return lowest if value != lowest else lowest + 1
+    return "2" if field.kind == "formula" else "mm"
+
+
+@pytest.mark.parametrize("type_name", WITH_A_TABLE)
+def test_another_value_leaves_the_tables_alone(type_name):
+    """Also while it is only looked at, and where it is refused: they are shared with what is checked then."""
+    cls    = ELEMENT_TYPES[type_name]
+    tables = {field.key: rows_of(field) for field in cls.FIELDS if field.kind == "table"}
+    others = [field for field in cls.FIELDS if field.kind != "table"]
+    refused, taken = [], []
+    for field in others:
+        element = cls("Elm", **copy.deepcopy(tables))
+        graph   = model(element)
+        written = repr(tables)      # with the kinds of the numbers
+        before  = snapshot.take(graph, run_settings(1))
+
+        def assert_as_before():
+            assert repr({key: getattr(element, key) for key in tables}) == written
+            restored, _ = snapshot.restore(before)
+            assert snapshot.take(restored, run_settings(1)) == before
+
+        for value in (WRONG[field.kind], another(field, getattr(element, field.key))):
+            problem = editing.parameters_problem(graph, element.id, {field.key: value})
+            assert_as_before()
+            assert snapshot.take(graph, run_settings(1)) == before
+            if problem:
+                with pytest.raises(editing.EditError):
+                    editing.set_parameters(graph, element.id, {field.key: value})
+                assert snapshot.take(graph, run_settings(1)) == before
+                refused.append(field.key)
+            else:
+                editing.set_parameters(graph, element.id, {field.key: value})
+                taken.append(field.key)
+                before = snapshot.take(graph, run_settings(1))
+            assert_as_before()
+    assert not others or refused and taken
+
+
+def test_new_units_of_a_long_series_are_set_as_fast_as_it_is_kept_for_undo():
+    """The two are timed here side by side, so that a slow machine is no reason to fail."""
+    rain  = TimeSeries("Rain", data=[[n / 24, 1.0] for n in range(100_000)])
+    graph = model(rain)
+
+    def best_of_three(act):
+        taken = []
+        for n in range(3):
+            start = time.perf_counter()
+            act(n)
+            taken.append(time.perf_counter() - start)
+        return min(taken)
+
+    keep = best_of_three(lambda n: snapshot.take(graph, run_settings(1)))
+    edit = best_of_three(lambda n: editing.set_parameters(graph, rain.id, {"units": f"mm{n}"}))
+    assert rain.units == "mm2"
+    assert edit < 1.25 * keep, f"{1000 * edit:.0f} ms, and {1000 * keep:.0f} ms for the undo state"
