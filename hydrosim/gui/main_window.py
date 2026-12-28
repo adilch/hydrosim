@@ -7,7 +7,6 @@ from __future__ import annotations
 import re
 import traceback
 import uuid
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,6 +29,7 @@ from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
+from hydrosim.gui.run_record import NEW_ONES_ARE_READY, NEW_ONES_WAIT, RunRecord
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, layout, snapshot
 from hydrosim.model.base import SimulationSettings
@@ -37,7 +37,7 @@ from hydrosim.model.elements import ELEMENT_TYPES, TimeSeries
 from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
-from hydrosim.model.problems import Level, Problem, element_named_in, problems_of
+from hydrosim.model.problems import Level, Problem, problems_of
 from hydrosim.model.validator import ModelValidator
 
 from hydrosim.gui.styles.theme import (
@@ -49,11 +49,6 @@ if TYPE_CHECKING:
 
 # The model is checked when nothing was changed for so long, in ms
 _CHECK_AFTER = 300
-
-# New results wait for the dialogs of the results window. If one of the main window is opened just
-# when the last of these is closed, they wait for that one as well
-_NEW_ONES_ARE_READY = "New results are ready"
-_NEW_ONES_WAIT      = "They are shown when you close the open dialog."
 
 # In the preferences: whether the buttons of a tab and the details panel are shown, and how wide that is
 _ROW_SHOWN     = "tab_row_shown"
@@ -151,8 +146,6 @@ class MainWindow(QMainWindow):
         self._metadata:     dict        = {}     # as in the file, empty for a new model
         self._description   = ""                 # of the model, in the history and not in _metadata
         self._autosave_file: Path | None = None  # of this model, if there is one
-        self._results_store = None
-        self._run_numbers:  str | None  = None   # snapshot.numbers of what gave the results
         self._known_numbers: tuple[str | None, str] = (None, "")   # a state of the model, and its numbers
         self._sim_thread:   SimulationThread | None = None   # only during a run
         self._run_count     = 0
@@ -164,13 +157,7 @@ class MainWindow(QMainWindow):
         self._add_place     = QPointF()          # on the canvas, for what is chosen in the add box
         self._copied        = ""                 # what was copied last, for any model that is open then
         self._pastes        = 0                  # how often that was pasted into this model
-
-        # What the bottom line and the list of problems say
-        self._problems: list[Problem] = []       # of the last check
-        self._waiting:  tuple[ResultsStore, str] | None = None   # results that cannot be shown yet, and their numbers
-        self._run_lines: list[Problem] = []      # what the run said that gave the newest results
-        self._failure:  tuple[Problem, str] | None = None        # why the last run failed, if it did, and its numbers
-        self._said:     tuple[RunState, str] | None = None       # what was done last, until the next edit
+        self._record        = RunRecord()        # what the last check and the last runs said
 
         # Debug mode — off by default
         self._debug_mode:     bool = False
@@ -414,7 +401,7 @@ class MainWindow(QMainWindow):
         without the window knowing, and to look for it can take long on a network drive.
         """
         running = "A run is going on" if self._sim_thread is not None else ""
-        failed     = self._failure is not None
+        failed     = self._record.has_failed
         no_results = "" if self._results_store is not None else running or (
             "The last run failed, so there are no results" if failed else "Run the model first")
         no_charts = no_results or ("" if self._result_mgr.has_charts else (
@@ -627,7 +614,7 @@ class MainWindow(QMainWindow):
             self._put_into_columns()
         self._history       = History(snapshot.take(graph, settings, description))
         self._saved_state: str | None = self._history.current if saved else None
-        self._problems      = []        # those of the other model
+        self._record.problems = []      # those of the other model
         # Empty first: this model can have the ids of the one that was open, and its
         # cards would keep their selection and result marks
         self._scene.sync(ModelGraph())
@@ -650,7 +637,7 @@ class MainWindow(QMainWindow):
         """Show another state of the same model. Selection, view and results stay."""
         self._graph, self._sim_settings = snapshot.restore(state)
         self._description = snapshot.description(state)
-        self._said = None
+        self._record.say_no_more()
         self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
@@ -668,7 +655,7 @@ class MainWindow(QMainWindow):
             settings.dt, settings.n_steps, ModelValidator(self._graph).number_of_runs(settings)))
         self._show_details()
 
-        self._result_mgr.set_out_of_date(self._results_store is not None and self._run_numbers != self._numbers)
+        self._result_mgr.set_out_of_date(self._record.out_of_date(lambda: self._numbers))
         self._scene.mark_results_available(
             [eid for eid in self._graph.elements if self._result_mgr.has(eid)])
         self._show_commands()
@@ -694,39 +681,36 @@ class MainWindow(QMainWindow):
         return self._known_numbers[1]
 
     @property
-    def _newest(self) -> tuple[ResultsStore, str] | None:
-        """The results of the last run that gave any, and its numbers. Those that are shown can be older."""
-        shown = None if self._results_store is None else (self._results_store, self._run_numbers)
-        return self._waiting or shown
+    def _results_store(self) -> ResultsStore | None:
+        """The results that are shown."""
+        return self._record.results
+
+    @property
+    def _run_numbers(self) -> str | None:
+        """snapshot.numbers of what gave these results."""
+        return self._record.run_numbers
+
+    @_run_numbers.setter
+    def _run_numbers(self, numbers: str | None) -> None:
+        self._record.run_numbers = numbers
+
+    @property
+    def _problems(self) -> list[Problem]:
+        """The problems of the last check."""
+        return self._record.problems
 
     def _show_run_state(self) -> None:
-        """What the bottom line says about the run and the results. The first of these that is true."""
+        """What the bottom line says about the run and the results."""
         if self._sim_thread is not None:
             self._bottom_line.set_run(RunState.RUNNING, f"Running, {self._percent_done} %")
             return
-        results, numbers = self._newest or (None, None)
-        old = results is not None and numbers != self._numbers      # else a run would give the same again
-        tip = ""
-        if self._result_mgr.waits:
-            state, text, tip = RunState.WAITING, _NEW_ONES_ARE_READY, _NEW_ONES_WAIT
-        elif self._said is not None:
-            state, text = self._said
-            if old:
-                text += ", results out of date"
-                state = RunState.OUT_OF_DATE if state is RunState.READY else state
-        elif old:
-            state, text = RunState.OUT_OF_DATE, "Results out of date"
-        elif results is not None:
-            runs, steps = results.runs, results.completed_steps
-            state, text = RunState.FINISHED, f"Finished, {steps_text(steps) if runs == 1 else runs_text(runs, steps)}"
-        else:
-            state, text = RunState.READY, "Ready"
-        self._bottom_line.set_run(state, text, run_again=old, tip=tip)
+        state, text, run_again, tip = self._record.run_state(lambda: self._numbers)
+        self._bottom_line.set_run(state, text, run_again=run_again, tip=tip)
 
     def _say(self, text: str, state: RunState = RunState.READY) -> None:
         """Say in the bottom line what was done, until the next edit. During a run, that goes before."""
         if self._sim_thread is None:
-            self._said = state, text
+            self._record.say(text, state)
             self._show_run_state()
 
     # ── Problems ──────────────────────────────────────────────────────────────
@@ -735,49 +719,20 @@ class MainWindow(QMainWindow):
         """Look for problems now, and show them. False if that failed, which stands in the list then."""
         self._check_timer.stop()
         try:
-            self._problems, worked = problems_of(self._graph, self._sim_settings), True
+            self._record.problems, worked = problems_of(self._graph, self._sim_settings), True
         except Exception:       # a mistake in HydroSim. The user can go on
             self.log(f"ERROR — {traceback.format_exc()}")
-            self._problems = [Problem(Level.WARNING, "The model could not be checked", "The log says why")]
+            self._record.problems = [Problem(Level.WARNING, "The model could not be checked", "The log says why")]
             worked = False
         self._show_problems()
         return worked
 
     def _show_problems(self) -> None:
-        """
-        Those of the last check, and what a run said. That counts if the model is the one that ran.
-        If there is no such run, the last one stays in the list without being counted.
-        """
-        def still_there(lines: list[Problem]) -> list[Problem]:
-            """The same lines, without the elements that are no longer in the model."""
-            return [line if line.element_id in self._graph.elements else replace(line, element_id=None)
-                    for line in lines]
-
-        told = []       # what each run said, and its numbers. A failure is newer than the results
-        if self._failure is not None:
-            reason, numbers = self._failure
-            told.append((still_there([reason]), numbers))
-        if self._newest is not None:
-            _, numbers = self._newest
-            told.append((still_there(self._run_lines), numbers))
-        newest  = told[0][0] if told else []
-        counted = next((lines for lines, numbers in told if numbers == self._numbers), None)
-        shown   = newest if counted is None else counted
-        if self._said is not None and self._said[0] is RunState.FAILED and shown is not newest:
-            shown = newest + shown      # the bottom line says that the run failed, so the list says why
-        present = self._problems + (counted or [])
+        """Those of the last check, and what a run said: in the bottom line, on the cards and in the list."""
+        present, of_the_runs = self._record.told(self._graph, lambda: self._numbers)
         self._bottom_line.set_problems(present)
-        self._mark_cards(present)
-        self._problem_list.show_problems(self._problems, shown)
-
-    def _mark_cards(self, problems: list[Problem]) -> None:
-        """Mark the elements that these are about. A note gives no mark."""
-        marks: dict[str, tuple[Level, list[str]]] = {}
-        for problem in problems:
-            if problem.level > Level.NOTE and problem.element_id is not None:
-                worst, texts = marks.get(problem.element_id, (problem.level, []))
-                marks[problem.element_id] = max(worst, problem.level), [*texts, problem.text]
-        self._scene.mark_problems(marks)
+        self._scene.mark_problems(self._record.marks(present))
+        self._problem_list.show_problems(self._problems, of_the_runs)
 
     def _on_check(self) -> None:
         """Open the list, also if there is nothing wrong."""
@@ -973,9 +928,7 @@ class MainWindow(QMainWindow):
         graph, settings = snapshot.restore(self._history.current)
         numbers = self._numbers
 
-        # The results of the run before stay until there are new ones, and so does what it said
-        self._said    = None
-        self._failure = None
+        self._record.begin_run()
         self._run_count += 1
         self._sim_thread = SimulationThread(
             graph, settings,
@@ -1036,14 +989,12 @@ class MainWindow(QMainWindow):
     def _on_sim_finished(self, results, graph: ModelGraph, numbers: str) -> None:
         """graph is the model that ran, and numbers its snapshot.numbers."""
         self._end_run()
-        self._run_lines = [
-            *(self._line_of_a_run(Level.WARNING, line, graph) for line in results.warnings),
-            *(self._line_of_a_run(Level.NOTE, line, graph) for line in results.notes)]
+        self._record.take_lines(results, graph)
         self.set_simulation_running(False)
         self._result_mgr.when_free(lambda: self._show_new_results(results, graph, numbers))
         if self._result_mgr.waits:
-            self._waiting = results, numbers
-            self.log(f"{_NEW_ONES_ARE_READY}. {_NEW_ONES_WAIT}")
+            self._record.let_wait(results, numbers)
+            self.log(f"{NEW_ONES_ARE_READY}. {NEW_ONES_WAIT}")
             self._show_model_state()
         self._show_problems()
         if self._debug_mode:
@@ -1052,22 +1003,12 @@ class MainWindow(QMainWindow):
                 "and water balance."
             )
 
-    @staticmethod
-    def _line_of_a_run(level: Level, line: str, graph: ModelGraph) -> Problem:
-        """
-        A line that a run wrote, with the element that it names in the model that ran. From then on
-        the id tells which one it is: the element can get another name, and another one can get this.
-        """
-        return Problem(level, line, element_id=element_named_in(graph, line))
-
     def _show_new_results(self, results, graph: ModelGraph, numbers: str) -> None:
         """
         They take the place of the old ones, without opening the window. If they had to
         wait for a dialog of it, the next run may be under way.
         """
-        self._waiting       = None
-        self._results_store = results
-        self._run_numbers   = numbers
+        self._record.take_results(results, numbers)
         self._result_mgr.replace_all(results, graph, parent=self)
         self._result_mgr.rebind(self._graph)
         self._show_model_state()
@@ -1084,7 +1025,7 @@ class MainWindow(QMainWindow):
         """
         self._end_run()
         self.log(f"ERROR — Simulation Error: {msg}")
-        self._failure = self._line_of_a_run(Level.ERROR, f"The run failed: {msg}", graph), numbers
+        self._record.fail(msg, graph, numbers)
         self.set_simulation_running(False)
         self._say("The run failed", RunState.FAILED)
         self._show_problems()
@@ -1100,12 +1041,7 @@ class MainWindow(QMainWindow):
             self._after_edit()
 
     def _on_clear_results(self) -> None:
-        self._results_store = None
-        self._run_numbers   = None
-        self._waiting       = None
-        self._run_lines     = []
-        self._failure       = None
-        self._said          = None
+        self._record.clear()
         self._result_mgr.close_all()
         self._show_model_state()
         self._show_problems()
@@ -1215,7 +1151,7 @@ class MainWindow(QMainWindow):
         step that can be undone, and show it. One that changed nothing is no step.
         """
         if self._history.record(snapshot.take(self._graph, self._sim_settings, self._description)):
-            self._said = None
+            self._record.say_no_more()
             self._check_timer.start()
         self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
