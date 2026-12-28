@@ -1,5 +1,6 @@
 """The values of every kind of element, read, checked and set in one way (hydrosim.model.editing)."""
 import copy
+import gc
 import math
 import time
 
@@ -637,7 +638,10 @@ def test_another_value_leaves_the_tables_alone(type_name):
 
 
 def test_new_units_of_a_long_series_are_set_as_fast_as_it_is_kept_for_undo():
-    """The two are timed here side by side, so that a slow machine is no reason to fail."""
+    """
+    The two are timed here side by side, so that a slow machine is no reason to fail. The garbage
+    collector is off meanwhile, as its turn depends on what the tests before have left, not on the edit.
+    """
     rain  = TimeSeries("Rain", data=[[n / 24, 1.0] for n in range(100_000)])
     graph = model(rain)
 
@@ -649,7 +653,14 @@ def test_new_units_of_a_long_series_are_set_as_fast_as_it_is_kept_for_undo():
             taken.append(time.perf_counter() - start)
         return min(taken)
 
-    keep = best_of_three(lambda n: snapshot.take(graph, run_settings(1)))
-    edit = best_of_three(lambda n: editing.set_parameters(graph, rain.id, {"units": f"mm{n}"}))
+    collecting = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        keep = best_of_three(lambda n: snapshot.take(graph, run_settings(1)))
+        edit = best_of_three(lambda n: editing.set_parameters(graph, rain.id, {"units": f"mm{n}"}))
+    finally:
+        if collecting:
+            gc.enable()
     assert rain.units == "mm2"
     assert edit < 1.25 * keep, f"{1000 * edit:.0f} ms, and {1000 * keep:.0f} ms for the undo state"
