@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from math import ceil
 
 from PyQt6 import sip
 from PyQt6.QtCore import QModelIndex, QPoint, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QIcon, QKeySequence, QPainter
 from PyQt6.QtWidgets import QListWidgetItem, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
 from hydrosim.gui import catalogue, icons
@@ -103,6 +104,11 @@ def _tip(found: Found) -> str:
     return {"recent": str(found.target), "element": found.text}.get(found.kind, "")
 
 
+def _width_of(words: str, font: QFont) -> int:
+    """The whole pixels that the words need. On a scaled screen QFontMetrics can say one less, and they would be cut."""
+    return ceil(QFontMetricsF(font).horizontalAdvance(words))
+
+
 class _Row(QStyledItemDelegate):
     """Draws a row: the icon, the text, and at the right the note or why the row cannot be chosen."""
 
@@ -128,10 +134,10 @@ class _Row(QStyledItemDelegate):
         quiet  = theme.TEXT_SECONDARY_ACTIVE if marked else theme.TEXT_SECONDARY
         text_font, note_font = theme.font(13), theme.font(12)
         note   = found.off or found.note
-        needed = QFontMetrics(text_font).horizontalAdvance(found.text)
+        needed = _width_of(found.text, text_font)
         # A long note takes what a short text leaves, and a long text what the note leaves
         most   = room.width() - theme.SEARCH_PAD - min(needed, room.width() // 2)
-        beside = min(QFontMetrics(note_font).horizontalAdvance(note), most)
+        beside = min(_width_of(note, note_font), most)
 
         painter.save()
         for words, font, colour, part, side in (

@@ -1,14 +1,15 @@
 """The box that finds elements and commands: what it finds, how it is shown, and what a choice does."""
 import gc
+import math
 import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QPoint, QRect, Qt
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QFont, QFontMetrics, QFontMetricsF, QPainter, QPixmap
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QToolButton
+from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox, QStyleOptionViewItem, QToolButton
 
 from hydrosim.gui import catalogue, examples
 from hydrosim.gui.add_box import matching
@@ -839,6 +840,79 @@ def test_a_long_name_leaves_room_for_the_kind(real_font, window):
     box._list.setCurrentRow(2)
     first, second = (list_.viewport().grab(kind.translated(0, row.top())).toImage() for row in (long_row, short_row))
     assert first == second and list_.item(0).toolTip() == "W" * 60
+
+
+class Listening(QPainter):
+    """Keeps the words that it is given to draw."""
+
+    def __init__(self, on: QPixmap):
+        super().__init__(on)
+        self.words = []
+
+    def drawText(self, part, flags, words) -> None:
+        self.words.append(words)
+        super().drawText(part, flags, words)
+
+
+def drawn_words(window, row: Found, width: int) -> list[str]:
+    """What a row of this width draws: its text and its note."""
+    box = window._search_box
+    box.open_with(lambda text: [row])
+    option = QStyleOptionViewItem()
+    option.widget, option.rect = box._list, QRect(0, 0, width, theme.SEARCH_ROW_H)
+    on = QPixmap(option.rect.size())
+    painter = Listening(on)
+    try:
+        box._list.itemDelegate().paint(painter, option, box._list.model().index(0, 0))
+    finally:
+        painter.end()
+    return painter.words
+
+
+def round_down(monkeypatch, words: str, size: int) -> None:
+    """
+    Space the letters of all fonts so that these words are a part of a pixel wider than their
+    rounded width, as on a screen at 125 %.
+    """
+    plain = theme.font
+
+    def spaced(by: float):
+        def font(*args, **kwargs) -> QFont:
+            made = plain(*args, **kwargs)
+            made.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, by)
+            return made
+        return font
+
+    for hundredths in range(2, 100):
+        font = spaced(hundredths / 100)
+        real = QFontMetricsF(font(size)).horizontalAdvance(words)
+        rounded = QFontMetrics(font(size)).horizontalAdvance(words)
+        if rounded + 0.1 < real < rounded + 0.5:
+            monkeypatch.setattr(theme, "font", font)
+            return
+    raise AssertionError(f"no spacing makes the width of {words!r} one that is rounded down")
+
+
+@pytest.mark.parametrize("note, off", [
+    ("Home", ""), ("View", ""), ("Constant", ""), ("Time Series", ""), ("Water Store", ""),
+    ("Home", "There is nothing to undo"), ("Run", RUNNING)])
+def test_a_note_that_has_room_is_whole_on_a_scaled_screen(real_font, window, monkeypatch, note, off):
+    round_down(monkeypatch, off or note, 12)
+    assert drawn_words(window, Found("example", "Dam", note, "", off), theme.SEARCH_W) == ["Dam", off or note]
+
+
+@pytest.mark.parametrize("rounded_down", ["text", "note"])
+def test_a_row_is_cut_only_if_it_is_too_narrow_on_a_scaled_screen(real_font, window, monkeypatch, rounded_down):
+    """The narrowest row with room for both draws both whole, and with a pixel less the note is cut."""
+    text, note = "Dam", "There is nothing to undo"
+    round_down(monkeypatch, *((text, 13) if rounded_down == "text" else (note, 12)))
+    needed = sum(math.ceil(QFontMetricsF(theme.font(size)).horizontalAdvance(words))
+                 for words, size in ((text, 13), (note, 12)))
+    width = needed + theme.ADD_BOX_ICON + 4 * theme.SEARCH_PAD      # one at each end, and two between the three
+    row = Found("example", text, note, "")
+    assert drawn_words(window, row, width) == [text, note]
+    whole, cut = drawn_words(window, row, width - 1)
+    assert whole == text and cut.endswith("…") and note.startswith(cut[:-1]) and len(cut) > 10
 
 
 def test_each_row_has_the_icon_of_what_it_is(real_font, window, home):
