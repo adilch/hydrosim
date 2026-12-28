@@ -137,6 +137,7 @@ def test_a_double_click_with_ctrl_selects_the_card_alone(window):
 def test_a_double_click_shows_the_name_again(window):
     """Also in a panel that was scrolled down, with a value that is refused, which stays there."""
     window.resize(1024, 700)
+    window._act_toggle_log.trigger()        # the log leaves less room than the values need
     show(window, Reservoir("Dam", bathymetry=[[0, 0], [1, 5]]))
     double_click_on(window, "Dam")
     fill(editor(window, "initial_volume"), "-5")

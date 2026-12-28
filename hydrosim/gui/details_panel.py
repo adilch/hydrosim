@@ -21,7 +21,7 @@ from hydrosim.gui.details_links import ElementLinks
 from hydrosim.gui.dialogs import PanelButton
 from hydrosim.gui.dialogs.field_form import FieldForm, LabelledBox
 from hydrosim.gui.dialogs.formula_box import FormulaWindow
-from hydrosim.gui.dialogs.growing_box import GrowingBox
+from hydrosim.gui.dialogs.growing_box import GrowingBox, make_room
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.keyboard import LeavesKeyboard, ends_typing, is_undo_of_window
 from hydrosim.gui.styles import theme
@@ -450,6 +450,8 @@ class DetailsPanel(LeavesKeyboard):
         if old:
             old.hide()
             old.deleteLater()
+        for links in (self._links.coming_in, self._links.going_out):
+            make_room(links)        # or the bar is there for a moment, for the rows of the element before
 
     def _is_shown(self, page: QWidget, element: ElementBase | None) -> bool:
         """Whether the panel shows this page already, and on it this element."""

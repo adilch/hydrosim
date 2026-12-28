@@ -5,7 +5,9 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QRect, Qt
 from PyQt6.QtGui import QFocusEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QLineEdit, QWidget
+from PyQt6.QtWidgets import (
+    QAbstractButton, QApplication, QCheckBox, QComboBox, QLabel, QLineEdit, QPlainTextEdit, QWidget,
+)
 
 from hydrosim.gui.canvas.element_item import second_line
 from hydrosim.gui.dialogs import COMMON_UNITS, NumberBox
@@ -102,6 +104,83 @@ def test_every_kind_fits_the_narrowest_panel(small, type_name):  # noqa: F811
             assert part.width() >= part.sizeHint().width(), part.text()
         if isinstance(part, QLabel):
             assert part.height() >= part.heightForWidth(part.width()), part.text()
+
+
+LONG = " + ".join(["max(0, Rain - 10) * 0.6"] * 6)
+SHOWN = {
+    **{name: lambda name=name: ELEMENT_TYPES[name]("Shown") for name in ELEMENT_TYPES},
+    "a long formula":     lambda: Expression("Shown", LONG),
+    "a long description": lambda: Expression("Shown", "2 * Rain", description="A long text about it. " * 20),
+    "the model":          lambda: None,
+}
+
+
+@pytest.mark.parametrize("width", [260, 280, 420])
+@pytest.mark.parametrize("what", SHOWN)
+def test_the_panel_scrolls_only_when_it_must(real_font, window, what, width):
+    shown, scroll = SHOWN[what](), window._details._scroll
+    show(window, Constant("Rain", 2.0), *([shown] if shown else []))
+    if shown:
+        select(window, ("Shown",))
+    room, page, bar = scroll.viewport(), scroll.widget(), scroll.verticalScrollBar()
+
+    def seen(kind):
+        return [part for part in page.findChildren(kind) if part.isVisible()]
+
+    def bottom(part) -> int:
+        """Where it ends on the page."""
+        return part.mapTo(page, QPoint(0, part.height())).y()
+
+    def check() -> int:
+        """Nothing is cut off, and the page is as high as its parts or the view. Returns what the parts need."""
+        for text_box in seen(QPlainTextEdit):
+            lines = round(text_box.document().size().height())
+            most  = theme.FORMULA_ROWS[1] if text_box.objectName() == "box" else 4
+            assert (text_box.verticalScrollBar().maximum() > 0) == (lines > most)
+            assert text_box.height() >= min(lines, most) * text_box.fontMetrics().lineSpacing()
+        for label in seen(QLabel):
+            assert label.height() >= label.heightForWidth(label.width()), label.text()
+        for formula in seen(FormulaBox):
+            places = [button.geometry() for button in formula.buttons]
+            assert all(formula.rect().contains(place) for place in places)
+            assert not any(one.intersects(other) for one in places for other in places if one is not other)
+            assert min(place.top() for place in places) >= seen(QPlainTextEdit)[-1].geometry().bottom()
+        parts  = seen(QLabel) + seen(QAbstractButton) + seen(QPlainTextEdit) + seen(QLineEdit) + seen(QComboBox)
+        needed = max(bottom(part) for part in parts) + theme.DETAILS_MARGIN
+        # A line of the links is a little higher than the letters in it
+        assert page.height() <= max(room.height(), needed + 4)
+        assert bar.maximum() == page.height() - room.height() and bar.isVisible() == (needed > room.height())
+        return needed
+
+    window.resize(1440, 860)
+    drag_edge(window, width)
+    assert window._details.width() == width
+    needed = check()
+    if what == "Expression":
+        rows = {button.y() for button in values(window).form.formula_box().buttons}
+        assert len(rows) == (1 if width == 420 else 2)
+
+    # Too low for the parts: the bar is there, and leads to the last of them
+    window.setMinimumHeight(0)
+    window.resize(1440, window.height() - room.height() + min(needed - 60, room.height()))
+    QApplication.processEvents()
+    assert check() > room.height() and bar.maximum() > 0
+    bar.setValue(bar.maximum())
+    last = max(seen(QLabel) + seen(QAbstractButton), key=bottom)
+    assert room.rect().contains(QRect(last.mapTo(room, QPoint()), last.size()))
+
+
+def test_the_bar_goes_at_once_with_the_page_that_needed_it(small):  # noqa: F811
+    """Else a short page is narrower for a moment, for the links of the one before."""
+    window, bar = small, small._details._scroll.verticalScrollBar()
+    show(window, Constant("Rain"), Lag("Later"), *(Expression(f"Z{n:02}", "Rain") for n in range(40)))
+    for _ in range(2):
+        select(window, ("Rain",))
+        QApplication.processEvents()
+        assert bar.isVisible() and bar.maximum() > 0
+        select(window, ("Later",))
+        QApplication.processEvents()
+        assert not bar.isVisible() and bar.maximum() == 0
 
 
 def test_many_fields_scroll_down(small):  # noqa: F811

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from math import ceil
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QSize, Qt
 from PyQt6.QtGui import QFontMetricsF, QTextBlock, QTextLayout, QTextOption
 from PyQt6.QtWidgets import QPlainTextEdit, QSizePolicy, QWidget
 
@@ -33,7 +33,7 @@ class GrowingBox(QPlainTextEdit):
         self.setTabChangesFocus(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         if rows:
-            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             self.textChanged.connect(self._fit)
 
     def event(self, event: QEvent) -> bool:
@@ -54,6 +54,19 @@ class GrowingBox(QPlainTextEdit):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff if fits else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.updateGeometry()
 
+    def sizeHint(self) -> QSize:
+        return self._with_fewest_rows(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:
+        return self._with_fewest_rows(super().minimumSizeHint())
+
+    def _with_fewest_rows(self, hint: QSize) -> QSize:
+        """
+        The least height. How much more the text needs is said by heightForWidth(). Qt's own hints are
+        192 and 60 for any text, and what is around the box would keep that free.
+        """
+        return QSize(hint.width(), self._height_of(self._rows[0])) if self._rows else hint
+
     def hasHeightForWidth(self) -> bool:
         return self._rows is not None
 
@@ -61,7 +74,9 @@ class GrowingBox(QPlainTextEdit):
         if not self._rows:
             return super().heightForWidth(width)
         least, most = self._rows
-        lines = max(least, min(self._lines(width), most))
+        return self._height_of(max(least, min(self._lines(width), most)))
+
+    def _height_of(self, lines: int) -> int:
         return ceil(lines * QFontMetricsF(self.font()).lineSpacing() + self._around()) + 1      # with less, it scrolls
 
     def _around(self) -> float:
