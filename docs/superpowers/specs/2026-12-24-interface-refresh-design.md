@@ -164,17 +164,23 @@ A copy keeps its name where that is free, as it can be in another model. Otherwi
 
 ### 4. Details panel
 
-A panel on the right, 280 px wide, adjustable from 260 to 420, which can be hidden. It is wider than the 200 px list it replaces, so with the panel open the canvas is 80 px narrower than today. With it hidden the canvas has the full width.
+A panel on the right, 280 px wide, adjustable from 260 to 420 by dragging its left edge, which can be hidden (View tab, or F4). Its width and whether it is hidden are kept for the next start. It is wider than the 200 px list it replaces, so with the panel open the canvas is 80 px narrower than before. With it hidden the canvas has the full width. The panel scrolls down when what it shows does not fit, and never sideways.
 
-- **One element selected:** its fields, then "Coming in" and "Going out" with a link to each neighbour and a button to remove the link.
-- **Nothing selected:** model name, description, run period, time step, and a button for the run settings.
-- **Several selected:** how many, with Copy and Delete.
+- **One element selected:** its name and description, its values, then "Coming in" and "Going out" with a link to each neighbour and a button to remove the link. An input without a link is not listed.
+- **Nothing selected:** the name of the model (the file's, not to be changed there), its description, run period, time step, and a button for the run settings. The description of the model is part of undo and of "unsaved".
+- **Several selected, or links alone:** how many, with Copy and Delete.
 
-There is no OK button. A value takes effect on Enter or on leaving the field. A value that is not allowed is marked red with the reason, and the model keeps the previous one.
+There is no OK button. A value takes effect on Enter or on leaving the field. A command counts as leaving, and so does a click on the canvas or on another card; a click on Undo or Redo drops what is typed, and Escape puts the value of the model back. A value that is not allowed is marked red with the reason, and the model keeps the previous one. Three things were built otherwise than that sentence reads:
 
-The current dialogs cannot simply be moved into the panel: their contents need between 314 px (Constant) and 768 px (Reservoir). So the panel gets new, narrower forms that use the same checks. The checks move out of the dialogs so that both share them. The time series table and the reservoir curve need more room than the panel has. Each gets a window of its own, opened from a button in the panel. The table, CSV import and preview are taken from the current dialogs, without the name, units and other fields that the panel now holds. The formula box in the panel has the existing colouring, a list of names to insert and the "Test at t=0" result, and a button that opens the same box in a larger window. When stage 4 is done, the old element dialogs are removed.
+- What an element already has wrong is no reason to refuse another value of it, or a new element could not get its units before its table. So a value that keeps the same problem is taken without red in the panel; the card, the bottom line and the list of problems show the problem. See "Found while stage 4 was built".
+- A choice from a list is always taken, also when it brings a value into use that does not fit yet: "Table of values" starts with an empty table.
+- Unticking "No limit" or "Automatic" sets nothing by itself. The number box gets the keyboard, and the number is set by Enter or by leaving.
 
-Double-clicking an element opens the panel at its first field. For a time series it opens the table. For a chart it opens the results once the model has been run, as it does today.
+The dialogs could not simply be moved into the panel: their contents needed between 314 px (Constant) and 768 px (Reservoir). The panel has one form for all 20 kinds of element, and its checks are those of `editing.py`. Its labels are the words of the guide and of the messages, one below the other ("Initial storage", "Lower bound", "Upper bound"), and not those of the picture above ("Start, Lowest, Highest" in one row, and "Notes"). "Data Type" of a Time Series is not shown, as it has no effect on a run.
+
+Every table (a time series, the curve of a reservoir, the cases of a Selector and the others) opens from the button "Edit table" in a window with OK and Cancel, as one undo step, with CSV import and, for a reservoir, a preview of its curves. The formula of an Expression has its colouring, "Insert name", "Test" and "Larger", which opens the same box in a window. The formula lines of a Selector offer the names while typing. "Test" gives no value for a formula that Enter would refuse, and says the reason. A long description or formula shows whole lines only. The old element dialogs are removed.
+
+A double click on an element makes its name ready to type over. For a time series it opens the table. For a chart it opens the results once the model has been run, as before; its settings are in the panel like those of any element.
 
 ### 5. Bottom line and log
 
@@ -258,6 +264,20 @@ For the plans of the next stages. None gives a wrong result or loses work.
 - **Window:** a window that is shown maximized from its first moment is fitted to its old size. The app does not start that way today. After a card was moved far out and the move undone, the view can still be moved over the empty canvas out there, until *Fit* is used.
 - **Tests:** "FigureCanvasQTAgg has been deleted" is still printed without a failure. The random edits of `test_undo.py` link through the window and not through the canvas. `tidy()` in `layout.py` does five things in one function.
 - **By hand, not tried yet:** moving a card freely with Alt held, with real key presses; and a pan with the middle button whose release goes to another window, which now ends at the next move of the mouse.
+
+## Found while stage 4 was built
+
+For the plans of the next stages. None gives a wrong result or loses work.
+
+- **Stage 5, first step: the panel says what is wrong with its element.** A value that keeps the same problem is taken without red in the panel: a new Random Value takes High 0.3, then "Triangular", then "Most likely" 0.9. And it is uneven: where the sentence of a reason holds the numbers, as for the amounts of a store, such a value is refused in red, and after a choice the value that puts it right can be refused until another is changed. The panel should show the present problems of its element below its head; the rule in `editing.py` can then stay. To decide: what an element shows that nothing uses yet, problems that do not stop a run, and when the line is checked again.
+- **Before search is added:** the state of the run and the problems are still kept in several fields of `MainWindow`, whose file has 1,629 lines; the small class for them was put off twice. `field_form.py` (856 lines) holds the form and every single box, and `editing.py` has 923.
+- **Long tables:** at 100,000 rows every change in the table window checks all rows, which takes 0.3 to 0.4 s ("Add row", a cell), and Ctrl+Enter from a cell that is still typed in takes about 1.4 s. `editing.table_problem()` misses some wrong tables of the newer kinds when another value of the element is wrong from a file.
+- **Formula box:** "Insert name" ignores a name that is half typed, and a letter that fits no name ends its list. The red sentence can stand twice after "Test" and Enter. A click in the empty strip below the last whole line of a long text puts the cursor into the line that is not shown, which then scrolls into view. `tested()` asks about the value "formula" whatever the field is, and the larger window reads the units without the guard that the panel has.
+- **Links in the panel:** ten links to one Sum are listed "in_10" before "in_2". Quick clicks to remove several links lose every second click, which is the price of the guard against a double click.
+- **Keys:** the arrow keys in a number box and then Ctrl+Z take back the last change of the model; Ctrl+Y brings it back. Ctrl+Tab with a name chosen in a list only puts the name in.
+- **Other systems:** where the click that closes a list is not handed on, as on macOS, a click on the canvas while the list of names is open only closes the list, and the second click sets the value. Not tried there.
+- **Tests and code:** "FigureCanvasQTAgg has been deleted" is still printed without a failure. Two speed tests allow more time than the constraint says and print their times. A refused value is checked twice, "which values changed" is worked out in two places, and the table window decides "Preview" and sorting by the class of the element. A few names have no user left: the rule `QPushButton[primary="true"]` and eight functions. The commit `0993d61` has a failing test of its own that the next one puts right. Once, and offscreen only, a table window crashed that closed while its hidden list of names was the active window; it could not be made to happen again in four ways.
+- **By hand, not tried yet:** a drag of the panel's edge with the mouse in the hand, and the app on a screen at 150 %.
 
 ## Constraints
 
