@@ -187,6 +187,9 @@ DETAILS_ICON      = 18
 DETAILS_LINK_H    = 22   # a row with a link, and its button
 DETAILS_LINK_ICON = 14
 DETAILS_LINK_GAP  = 6    # between two parts of the row
+DETAILS_SIGN      = 16   # of an error or a warning
+DETAILS_SIGN_GAP  = 8    # between it and its sentence
+DETAILS_PROBLEM_GAP = 8  # between two problems
 DETAILS_TEXT_ROWS = 4    # of the description of the model, at most. A longer one scrolls
 
 # ── Zoom ───────────────────────────────────────────────────────────────────────

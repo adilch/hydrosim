@@ -322,6 +322,13 @@ def test_the_guide_says_how_values_are_set(said):
     assert said in words(section(PANEL))
 
 
+def test_the_guide_says_where_the_problems_of_an_element_stand():
+    """That they stand there is checked in test_details_problems.py."""
+    text = words(section(PANEL))
+    assert "Below the name of the element stands what is wrong with it, with the signs of an error and a warning" in text
+    assert "An element without any link has its faults there too" in text
+
+
 def test_the_readme_says_that_leaving_a_box_sets_its_value():
     assert "Enter sets a value in the details panel, and so does leaving the box." in section("Where Things Are Now", README)
 

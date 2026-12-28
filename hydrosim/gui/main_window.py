@@ -728,10 +728,11 @@ class MainWindow(QMainWindow):
         return worked
 
     def _show_problems(self) -> None:
-        """Those of the last check, and what a run said: in the bottom line, on the cards and in the list."""
+        """Those of the last check, and what a run said: in the bottom line, on the cards, in the panel and the list."""
         present, of_the_runs = self._record.told(self._graph, lambda: self._numbers)
         self._bottom_line.set_problems(present)
         self._scene.mark_problems(self._record.marks(present))
+        self._details.show_problems(present)
         self._problem_list.show_problems(self._problems, of_the_runs)
 
     def _on_check(self) -> None:

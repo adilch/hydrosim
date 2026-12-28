@@ -111,6 +111,8 @@ The panel at the right of the canvas shows what is selected, and you change it t
 
 If nothing is selected, the panel shows the model: its name, its description, the run period and the time step. *Settings* opens the same window as **Run > Settings**. If you select several cards, or a link, the panel says how many, with the buttons *Copy* and *Delete*.
 
+Below the name of the element stands what is wrong with it, with the signs of an error and a warning as in the list of problems, and below the name of the model what is wrong with no single element. An element without any link has its faults there too, as warnings, because it is left out of a run.
+
 **View > Details** or F4 hides the panel and shows it again. Drag its left edge to make it wider or narrower.
 
 **Set a value.** Click in a box and type. Press Enter or leave the box, and the model has the value. A click on the canvas or on another card leaves the box too. There is no *OK* for this. A choice from a list counts at once, and so does a tick. Some limits can be left out: tick *No limit* beside the box. To set a limit again, take the tick away and type the number.
