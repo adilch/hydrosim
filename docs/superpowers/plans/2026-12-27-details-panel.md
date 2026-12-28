@@ -293,6 +293,7 @@ A drop of an element on an `Expression` that does not use it yet (`LinkChoice.to
 - A double click on a card shows the panel, also if it was hidden, with the keyboard in "Name" and the name selected. On a Time Series it opens the table. On a Time History it shows the results if the model has any, as today, and otherwise does as on any card; in both cases the panel has its settings, so that they can be changed after a run without *Clear results*.
 - A new element, from a button, a drop or the add box, is selected with the keyboard in "Name" and the name selected, if the panel is shown. Hidden, the canvas keeps the keyboard as today. After Paste the canvas keeps it.
 - A double click of the middle button on a card does nothing.
+- With the dialogs gone, a choice must not be a dead end. A choice is taken at once, also when a value that it brings into use does not fit yet: a table without rows, as in a new Random Value set to "Table of values" or a new Routing set to "Unit hydrograph", or a number that the others do not allow. The element then has that problem, as a new Splitter has one (the mark on its card, the bottom line), and the value is in the panel to be put right. A value that is itself changed is still refused when it is wrong.
 - Every test that drives a dialog drives the panel or a window of Task 6 or 7 instead. A test goes only if what it tests is gone (the OK button of a dialog, the size of its window); the report lists each of those with its reason.
 
 - [ ] **Step 1: Write the failing tests**:
@@ -302,6 +303,8 @@ A drop of an element on an `Expression` that does not use it yet (`LinkChoice.to
   - `test_a_new_element_has_its_name_ready`: typing and Enter renames it, in a second undo step after the adding. Hidden panel: Delete removes it at once, as today
   - `test_paste_leaves_the_keyboard_on_the_canvas`
   - `test_a_middle_double_click_opens_nothing`
+  - `test_a_choice_is_taken_with_what_it_brings` (model): "Table of values" and "Unit hydrograph" on new elements, and "Triangular" after "High" was set below "Most likely"; the reason is then a problem of the element, and goes when the value is put right
+  - `test_a_table_behind_a_choice_can_be_reached`: in the panel "Table of values" is taken in one step, "Edit table" is there, its rows are set, and the element has no problem; undo twice gives the element as it was
   - `test_no_element_has_a_dialog`: no class in `hydrosim/gui` except `SimulationSettingsDialog`, `TableWindow`, `FormulaWindow` and the preview of the curves is a `QDialog` that takes an element
 - [ ] **Step 2: Run them.** Expected: fail, a dialog opens.
 - [ ] **Step 3: Implement, and move the tests.**
