@@ -115,16 +115,12 @@ class PickBox(LeavesKeyboard):
         """That of the box, if what stands below the field is so high."""
         return self._field.sizeHint().height() + below + 3 * ADD_BOX_GAP
 
-    def _height_of_rows(self, count: int) -> int:
-        """They are all of one height."""
-        return count * self._list.sizeHintForRow(0) + 2 * self._list.frameWidth()
-
     def _fit(self) -> None:
         """As high as the rows need. The corner is where the full height has room, so it stays while the user types."""
         room  = self._room()
         most  = self._largest().boundedTo(room.size())
-        rows  = self._list.count()
-        below = self._height_of_rows(rows) if rows else self._nothing.sizeHint().height()
+        rows  = self._list.count() * self._list.sizeHintForRow(0)       # they are all of one height
+        below = rows + 2 * self._list.frameWidth() if rows else self._nothing.sizeHint().height()
         size  = QSize(most.width(), min(self._height_with(below), most.height()))
         self.setGeometry(QRect(self._place_in(room, most), size))
 

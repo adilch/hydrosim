@@ -25,6 +25,7 @@ TOOLTIP_BG     = "#1A1A2E"
 # ── Text ───────────────────────────────────────────────────────────────────────
 TEXT_PRIMARY   = "#1A1A2E"
 TEXT_SECONDARY = "#6B7280"
+TEXT_SECONDARY_ACTIVE = "#565E6C"   # the same on SURFACE_ACTIVE, on which that is too pale
 TEXT_TERTIARY  = "#9CA3AF"   # of something that is off
 TEXT_FAINT     = "#C2C7D0"   # an icon of something that is off
 ON_ACCENT      = "#FFFFFF"   # on blue, green or the dark of a tooltip
@@ -173,6 +174,13 @@ ADD_BOX_W    = 240
 ADD_BOX_H    = 340  # at most, a longer list scrolls
 ADD_BOX_ICON = 18   # in every PickBox, like the gap
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
+
+# ── The search ─────────────────────────────────────────────────────────────────
+SEARCH_W     = 480
+SEARCH_ROWS  = 10   # at most, a longer list scrolls
+SEARCH_ROW_H = 28
+SEARCH_PAD   = 8    # at both ends of a row, and between its icon, its text and its note
+SEARCH_TOP   = 6    # between the tabs and the box
 
 # ── The page at the start ──────────────────────────────────────────────────────
 START_W            = 968   # of what is on it, at most

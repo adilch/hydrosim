@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
-from hydrosim.gui import autosaves, catalogue, examples
+from hydrosim.gui import autosaves, catalogue, examples, search
 from hydrosim.gui.add_box import AddBox
 from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
 from hydrosim.gui.canvas.element_item import card_size, on_grid
@@ -28,6 +28,7 @@ from hydrosim.gui.pointer_message import PointerMessage
 from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.run_record import NEW_ONES_ARE_READY, NEW_ONES_WAIT, RunRecord
+from hydrosim.gui.search_box import SearchBox
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.gui.start_page import StartPage
 from hydrosim.model import editing, layout, snapshot
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
       Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox.
                   At its right the DetailsPanel (280px, which the user can change or hide)
       StartPage   (over the canvas and the panel, from the start until there is a model to work on)
+      SearchBox   (over the middle of the window below the tabs, while the user looks for something)
       BottomLine  (28px)
       _SimLogDock (only when the user opens it, or switches debug mode on)
 
@@ -210,6 +212,7 @@ class MainWindow(QMainWindow):
 
         self._pointer_message = PointerMessage(self, self._canvas)
         self._add_box = AddBox(self, self._canvas)
+        self._search_box = SearchBox(self, self._ribbon, self._act_find.shortcuts())
 
     def _build_middle(self) -> QSplitter:
         """The canvas and the details panel, with an edge between them that can be dragged."""
@@ -236,7 +239,8 @@ class MainWindow(QMainWindow):
             "Home": (
                 Group("File", (self._act_new, self._act_open, self._act_recent, self._act_examples,
                                self._act_save, self._act_save_as)),
-                Group("Edit", (self._act_undo, self._act_redo, self._act_delete, self._act_copy, self._act_paste)),
+                Group("Edit", (self._act_undo, self._act_redo, self._act_delete, self._act_copy, self._act_paste,
+                               self._act_find)),
                 Group("HydroSim", (self._act_about, self._act_exit)),
             ),
             "Build": (*self._groups_of_elements(), Group("Arrange", (self._act_tidy,))),
@@ -254,7 +258,8 @@ class MainWindow(QMainWindow):
                 Group("Log", (self._act_toggle_log,)),
             ),
         }
-        always = (self._act_save, self._act_undo, self._act_redo)
+        self._commands_to_find = search.commands_of(tabs, self._act_find)
+        always = (self._act_find, self._act_save, self._act_undo, self._act_redo)
         ribbon = Ribbon(tabs, always, self._act_run, self._act_stop)
         ribbon.show_tab("Build")
         ribbon.set_row_shown(self._load_prefs().get(_ROW_SHOWN) is not False)
@@ -317,6 +322,8 @@ class MainWindow(QMainWindow):
             "Copy", "copy", "Keep a copy of the selected elements and the links between them", "Ctrl+C")
         self._act_paste = self._command(
             "Paste", "paste", "Add the elements that you copied last, also to another model", "Ctrl+V")
+        self._act_find = self._command(
+            "Find", "find", "Find an element by its name, or a command by its word", "Ctrl+K", "Ctrl+F")
 
         self._act_tidy = self._command(
             "Tidy up", "tidy", "Put all elements into columns by the direction of their links")
@@ -443,6 +450,7 @@ class MainWindow(QMainWindow):
         self._act_delete.triggered.connect(self._scene.delete_selected)
         self._act_copy.triggered.connect(self._on_copy)
         self._act_paste.triggered.connect(self._on_paste)
+        self._act_find.triggered.connect(self._on_find)
         self._act_tidy.triggered.connect(self._on_tidy)
         self._scene.selectionChanged.connect(self._on_selection_changed)
 
@@ -468,9 +476,11 @@ class MainWindow(QMainWindow):
         self._details.link_removal_requested.connect(self._on_link_removal_requested)
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
-        for part in (self._ribbon, self._problem_list, self._details, self._bottom_line, self._add_box):
+        for part in (self._ribbon, self._problem_list, self._details, self._bottom_line, self._add_box,
+                     self._search_box):
             part.keyboard_left.connect(self._take_keyboard)
         self._add_box.chosen.connect(lambda type_name: self._add_at(type_name, self._add_place))
+        self._search_box.chosen.connect(self._on_found)
 
         self._start_page.new_requested.connect(self._act_new.trigger)
         self._start_page.open_requested.connect(self._act_open.trigger)
@@ -612,6 +622,7 @@ class MainWindow(QMainWindow):
         self._end_run()
         self._pointer_message.vanish()
         self._add_box.close_box()
+        self._search_box.close_box()
         if self._autosave_file != autosave_file:
             self._remove_autosave()
         self._model_path    = path
@@ -779,6 +790,24 @@ class MainWindow(QMainWindow):
             return QRect()
         place = self._canvas.viewport().mapFrom(self._canvas_panel, self._problem_list.pos())
         return QRect(place, self._problem_list.size())
+
+    # ── The search ────────────────────────────────────────────────────────────
+
+    def _on_find(self) -> None:
+        recent = [Path(entry.data()) for entry in self._recent_menu.actions()]
+        self._search_box.open_with(
+            lambda text: search.found(text, self._graph, self._commands_to_find, recent))
+
+    def _on_found(self, found: search.Found) -> None:
+        """User chose something in the search: do what its button does, or its entry in a list."""
+        act = {
+            "element": self._on_element_requested,
+            "command": Command.trigger,
+            "add":     self._on_add_requested,
+            "example": self._on_open_example,
+            "recent":  self._on_open_recent,
+        }[found.kind]
+        act(found.target)
 
     # ── File operations ───────────────────────────────────────────────────────
 

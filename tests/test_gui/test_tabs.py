@@ -26,7 +26,7 @@ from tests.test_gui.test_undo import CTRL, HAWKESBURY, results, run, undo
 
 # The words of each tab, in groups. Those of Build are the elements, which are no commands, and one command
 TABS = {
-    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste"],
+    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste", "Find"],
              ["About", "Exit"]],
     "Build": [["Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"],
               ["Water Store", "Reservoir", "Running Total", "Pool"],
@@ -42,6 +42,7 @@ KEYS = {
     "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
     "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "F4": "Details", "Ctrl+L": "Log",
+    "Ctrl+K": "Find", "Ctrl+F": "Find",
 }
 
 # Why commands are off
@@ -139,7 +140,7 @@ def test_the_tabs_and_their_words(real_font, window):
         assert shown == groups
     top = [button.text() for button in window._ribbon.findChildren(QToolButton)
            if button.isVisible() and button.mapTo(window._ribbon, QPoint()).y() < 32]
-    assert top == ["Save", "Undo", "Redo", "Run"]
+    assert top == ["Find", "Save", "Undo", "Redo", "Run"]
 
 
 def test_every_command_belongs_to_the_window(window):

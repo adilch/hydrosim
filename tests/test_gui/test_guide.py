@@ -29,6 +29,7 @@ from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.examples import ABOUT, EXAMPLES
+from hydrosim.gui.search import found
 from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
@@ -319,6 +320,22 @@ def test_the_guide_explains_the_start_page(window):
     assert "HydroSim starts with a page" in usage and "At the first start" not in usage
     assert not words_of_a_programmer(text.partition("**The start page**")[2].partition("**The bottom line**")[0].replace(
         "guide_start.png", "").replace("HydroSim", ""))
+
+
+# ── The search ────────────────────────────────────────────────────────────────
+
+def test_the_guide_explains_the_search(window):
+    """What it finds, in the words of the box, and its keys, there and in the README."""
+    text = words(section("The window").partition("**The search**")[2].partition("**The bottom line**")[0])
+    assert "**Home > Find**" in text and "Ctrl+K or Ctrl+F" in text
+    assert window._act_find.tip in text
+    window._act_find.trigger()
+    assert any(row.text == "Add Reservoir" for row in found("res", window._graph, [], [])) and "*Add Reservoir*" in text
+    for said in ("grey", "Enter", "Escape", "examples", "recent"):
+        assert said in text, said
+    assert not words_of_a_programmer(text)
+    features = section("Features", README)
+    assert "**Search**" in features and "Ctrl+K or Ctrl+F" in features
 
 
 # ── The details panel ─────────────────────────────────────────────────────────

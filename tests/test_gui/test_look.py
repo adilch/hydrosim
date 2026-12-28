@@ -39,7 +39,7 @@ ICONS = Path(hydrosim.__file__).parent / "resources" / "icons"
 OLD_TEAL = "#00897b"
 
 COMMANDS = """
-    new open recent examples save save_as undo redo delete copy paste about exit settings check run stop
+    new open recent examples save save_as undo redo delete copy paste find about exit settings check run stop
     clear_results debug charts export_chart export_all fit zoom_in zoom_out zoom_100 log more
     error warning note no_problems""".split()
 

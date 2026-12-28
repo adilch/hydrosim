@@ -4,7 +4,7 @@ A HydroSim model is made of elements and of links between them. This guide says 
 
 The guide is written for people who know water. You need no programming. If you know GoldSim, each section names the element that does the same there.
 
-- [The window](#the-window): start page, tabs, bottom line, list of problems
+- [The window](#the-window): start page, tabs, search, bottom line, list of problems
 - [Building a model](#building-a-model): cards, adding, linking, selecting, copying, tidying up
 - [The details panel](#the-details-panel): setting values, tables, links of an element
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
@@ -24,13 +24,13 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 | Tab | What you find there |
 |---|---|
-| **Home** | New, open and save, the examples, undo, redo, delete, copy and paste |
+| **Home** | New, open and save, the examples, undo, redo, delete, copy and paste, find |
 | **Build** | The elements, and *Tidy up* |
 | **Run** | The settings of a run, check, run and stop |
 | **Results** | The charts, and their values as CSV files |
 | **View** | Zoom, the details panel and the log |
 
-*Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
+*Find*, *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
 How to put elements on the canvas and link them is in [Building a model](#building-a-model). How to set their values is in [The details panel](#the-details-panel).
 
@@ -45,6 +45,15 @@ HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you
 ![The start page with two recent models and unsaved changes](guide_start.png)
 
 The page goes as soon as there is a model to work on. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
+
+**The search** opens with Ctrl+K or Ctrl+F, or with **Home > Find**: Find an element by its name, or a command by its word. A box comes up below the tabs. Type a part of a name or a word, and the list below it shows what has it:
+
+- The elements of the model, each with its kind. Choose one to select it and bring it to the middle of the canvas.
+- The commands, each with its tab. A command is also found by what its tooltip says: "timestep" finds *Settings*. One that is off is grey, with the reason beside it, and cannot be chosen.
+- The kinds of elements: "res" finds *Add Reservoir*, which adds one as a click in the **Build** tab does.
+- The examples, and the recent models by the names of their files.
+
+Enter chooses the marked row, and the arrow keys go to another one. A click on a row chooses it too. Escape or a click beside the box closes it.
 
 **The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 

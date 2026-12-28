@@ -17,6 +17,7 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 - **Copy and paste** — of elements with the links between them, also into another model
 - **Tidy up** — puts all elements into columns in the direction of the links
 - **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
+- **Search** — Ctrl+K or Ctrl+F finds an element by its name and a command by its word, and also the kinds of elements, the examples and the recent models
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
@@ -90,6 +91,7 @@ The guide explains [the window](docs/elements.md#the-window) and [the details pa
 | `Del` or `Backspace` | **Home > Delete** |
 | `Ctrl+C` | **Home > Copy** |
 | `Ctrl+V` | **Home > Paste** |
+| `Ctrl+K` or `Ctrl+F` | **Home > Find** |
 | `Ctrl+Q` | **Home > Exit** |
 | `Ctrl+T` | **Run > Settings** |
 | `F5` | **Run > Run** |

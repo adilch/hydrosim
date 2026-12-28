@@ -853,7 +853,7 @@ PageRow:hover, PageRow:pressed {    /* no darker, or the grey letters are too pa
 }
 PageButton:focus, PageButton:pressed { border-color: @SEL_BLUE@; }
 
-/* ── A box to pick something, such as the one that adds an element ────────────────────────────────────────────────── */
+/* ── A box to pick something, such as the one that adds an element ───────── */
 PickBox {
     background: @PANEL_BG@;
     border: 1px solid @BORDER_STRONG@;

@@ -483,7 +483,7 @@ def test_when_the_two_commands_are_off(window, boxes):
 
 def test_they_stand_after_delete(window):
     groups = [[button.action for button in items] for items, _ in window._ribbon._rows["Home"]._groups]
-    assert groups[1][2:] == [window._act_delete, window._act_copy, window._act_paste]
+    assert groups[1][2:] == [window._act_delete, window._act_copy, window._act_paste, window._act_find]
 
 
 def test_every_command_of_home_is_reached_in_the_smallest_window(real_font, window):

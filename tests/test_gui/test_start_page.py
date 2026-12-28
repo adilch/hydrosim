@@ -200,6 +200,43 @@ def test_new_leaves_the_page(window, boxes):
     assert_on_the_canvas(window)
 
 
+def test_the_search_opens_over_the_page(window, home):
+    """Escape there gives the keyboard back to the row that had it, and New leaves the page as its command does."""
+    remember(home, home / "Creek.hydrosim")
+    window._rebuild_recent_menu()
+    page = open_page(window)
+    on_the_page(window, SIMPLE).setFocus()
+    box = window._search_box
+    for letter in (Qt.Key.Key_K, Qt.Key.Key_F):
+        QTest.keyClick(QApplication.focusWidget(), letter, Qt.KeyboardModifier.ControlModifier)
+        assert box.isVisible() and QApplication.focusWidget() is box._field
+        middle = box.rect().center()
+        assert box.isAncestorOf(window.childAt(box.mapTo(window, middle)))      # nothing of the page is over it
+        QTest.keyClick(box._field, Qt.Key.Key_Escape)
+        assert not box.isVisible() and focused() == SIMPLE
+        assert_on_the_page(window)
+
+    window._act_find.trigger()
+    QTest.mouseClick(page, Qt.MouseButton.LeftButton, pos=QPoint(3, page.height() - 3))
+    assert not box.isVisible() and focused() == SIMPLE
+
+    window._act_find.trigger()
+    QTest.keyClicks(box._field, "new")
+    assert_on_the_page(window)
+    QTest.keyClick(box._field, Qt.Key.Key_Return)
+    assert not box.isVisible()
+    assert_on_the_canvas(window)
+
+
+@pytest.mark.parametrize("chosen", [SIMPLE, "Add Pool"])
+def test_what_is_found_over_the_page_leaves_it(window, chosen):
+    open_page(window)
+    window._act_find.trigger()
+    QTest.keyClicks(window._search_box._field, chosen)
+    QTest.keyClick(window._search_box._field, Qt.Key.Key_Return)
+    assert not page_of(window).isVisible() and names(window)
+
+
 @pytest.mark.parametrize("way", ["Ctrl+N", "button of the tab", "saved"])
 def test_the_page_goes_in_other_ways_too(window, boxes, home, way):
     open_page(window)
