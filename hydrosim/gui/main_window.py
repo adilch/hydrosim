@@ -211,7 +211,7 @@ class MainWindow(QMainWindow):
         self._log_dock.hide()
 
         self._pointer_message = PointerMessage(self, self._canvas)
-        self._add_box = AddBox(self, self._canvas)
+        self._add_box = AddBox(self, self._canvas, self._act_find.shortcuts())
         self._search_box = SearchBox(self, self._ribbon, self._act_find.shortcuts())
 
     def _build_middle(self) -> QSplitter:
@@ -435,6 +435,7 @@ class MainWindow(QMainWindow):
         ):
             command.set_available(not why_not, why_not)
         self._bottom_line.set_run_available(self._act_run.isEnabled(), self._act_run.toolTip())
+        self._search_box.find_again()
 
     # ── Signal wiring ─────────────────────────────────────────────────────────
 
@@ -794,9 +795,9 @@ class MainWindow(QMainWindow):
     # ── The search ────────────────────────────────────────────────────────────
 
     def _on_find(self) -> None:
-        recent = [Path(entry.data()) for entry in self._recent_menu.actions()]
-        self._search_box.open_with(
-            lambda text: search.found(text, self._graph, self._commands_to_find, recent))
+        self._search_box.open_with(lambda text: search.found(
+            text, self._graph, self._commands_to_find,
+            [Path(entry.data()) for entry in self._recent_menu.actions()]))
 
     def _on_found(self, found: search.Found) -> None:
         """User chose something in the search: do what its button does, or its entry in a list."""

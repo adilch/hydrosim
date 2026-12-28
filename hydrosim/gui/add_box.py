@@ -1,8 +1,10 @@
 """The box that adds an element at a place of the canvas: a field to type in, and the elements under it."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PyQt6.QtCore import QPoint, QRect, QSize, Qt
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QIcon, QKeySequence
 from PyQt6.QtWidgets import QListWidgetItem, QWidget
 
 from hydrosim.gui import catalogue
@@ -34,9 +36,10 @@ class AddBox(PickBox):
     `chosen` is the type of the element, as the catalogue names it.
     """
 
-    def __init__(self, parent: QWidget, over: QWidget):
+    def __init__(self, parent: QWidget, over: QWidget, keys: Sequence[QKeySequence]):
+        """`keys` are those of the search, which opens from here too."""
         super().__init__(parent, over, "Type a name or a kind", "Element to add", "Elements",
-                         "No element matches '{}'.")
+                         "No element matches '{}'.", keys)
         self._place = QPoint()
 
     def open_at(self, place: QPoint) -> None:

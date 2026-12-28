@@ -1,8 +1,10 @@
 """A box over the window to pick something: a field to type in, and below it a list of what matches."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtGui import QKeyEvent, QKeySequence
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from hydrosim.gui.keyboard import LeavesKeyboard
@@ -22,16 +24,19 @@ class PickBox(LeavesKeyboard):
 
     chosen = pyqtSignal(object)     # what the row has as its UserRole
 
-    def __init__(self, parent: QWidget, over: QWidget, hint: str, field_name: str, list_name: str, nothing: str):
+    def __init__(self, parent: QWidget, over: QWidget, hint: str, field_name: str, list_name: str, nothing: str,
+                 keys: Sequence[QKeySequence]):
         """
         over:                  the part that the box lies over
         hint:                  what the empty field says
         field_name, list_name: what a screen reader says
         nothing:               the sentence when nothing matches, with {} for what was typed
+        keys:                  the shortcuts that the window has also while the box is open
         """
         super().__init__(parent)
         self._over = over
         self._says_nothing = nothing
+        self._keys = keys
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)     # else a click on its edge is one outside
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
@@ -94,10 +99,6 @@ class PickBox(LeavesKeyboard):
     def _can_be_chosen(self, row: QListWidgetItem) -> bool:
         return True
 
-    def _is_for_window(self, event: QKeyEvent) -> bool:
-        """Whether a key is a shortcut of the window also while the box is open."""
-        return False
-
     def _give_keyboard_back(self) -> None:
         self.keyboard_left.emit()
 
@@ -147,6 +148,9 @@ class PickBox(LeavesKeyboard):
         what = row.data(Qt.ItemDataRole.UserRole)
         self.close_box()
         self.chosen.emit(what)
+
+    def _is_for_window(self, event: QKeyEvent) -> bool:
+        return QKeySequence(event.keyCombination()) in self._keys
 
     # ── What happens around it ────────────────────────────────────────────────
 

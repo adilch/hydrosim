@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 
 from PyQt6 import sip
 from PyQt6.QtCore import QModelIndex, QPoint, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeyEvent, QKeySequence, QPainter
+from PyQt6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter
 from PyQt6.QtWidgets import QListWidgetItem, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
 from hydrosim.gui import catalogue, icons
@@ -26,9 +26,8 @@ class SearchBox(PickBox):
     def __init__(self, parent: QWidget, below: QWidget, keys: Sequence[QKeySequence]):
         """`below` are the tabs, and `keys` those that open the box: they work while it is open too."""
         super().__init__(parent, parent, "Find an element or a command", "Element or command to find",
-                         "What was found", "Nothing matches '{}'.")
+                         "What was found", "Nothing matches '{}'.", keys)
         self._below = below
-        self._keys  = keys
         self._find: Callable[[str], list[Found]] = lambda text: []
         self._before: QWidget | None = None     # what had the keyboard
         self._list.setItemDelegate(_Row(self._list))
@@ -43,6 +42,22 @@ class SearchBox(PickBox):
         self._before = self.window().focusWidget()
         self._open()
 
+    def find_again(self) -> None:
+        """
+        Show what is so now: a command can have come on or gone off. The current row stays the
+        current one if it is still there, and the list does not scroll. Nothing happens if the box is closed.
+        """
+        if self.isHidden():
+            return
+        row, bar = self._list.currentItem(), self._list.verticalScrollBar()
+        before, place = row and row.data(_FOUND), bar.value()
+        self._show_matching(self._field.text())
+        for n in range(self._list.count()):
+            now = self._list.item(n).data(_FOUND)
+            if before and (now.kind, now.target) == (before.kind, before.target):
+                self._list.setCurrentRow(n)
+        bar.setValue(place)
+
     def _add_rows(self, text: str) -> None:
         for found in self._find(text):
             row = QListWidgetItem(_icon(found), found.text, self._list)
@@ -51,9 +66,6 @@ class SearchBox(PickBox):
 
     def _can_be_chosen(self, row: QListWidgetItem) -> bool:
         return not row.data(_FOUND).off
-
-    def _is_for_window(self, event: QKeyEvent) -> bool:
-        return QKeySequence(event.keyCombination()) in self._keys
 
     def _give_keyboard_back(self) -> None:
         before = self._before

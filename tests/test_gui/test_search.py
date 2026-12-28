@@ -597,6 +597,92 @@ def test_the_add_box_closes_when_the_search_opens(window, way):
     assert QApplication.focusWidget() is window._canvas
 
 
+@pytest.mark.parametrize("letter", [Qt.Key.Key_K, Qt.Key.Key_F])
+def test_ctrl_k_in_the_add_box_opens_the_search(window, letter):
+    show(window, Constant("Rain"))
+    before  = state(window)
+    add_box = open_box(window, typed="pool")
+    key(letter, CTRL)
+    assert not add_box.isVisible() and not gone(window) and state(window) == before
+    box = window._search_box
+    assert QApplication.focusWidget() is box._field and box._field.text() == ""
+    key(ESCAPE)
+    assert QApplication.focusWidget() is window._canvas
+
+
+def current_row(window) -> Found | None:
+    row = window._search_box._list.currentItem()
+    return row and row.data(Qt.ItemDataRole.UserRole)
+
+
+def off_rows(window) -> dict[str, str]:
+    return {row.text: row.off for row in rows_of(window) if row.off}
+
+
+@pytest.mark.parametrize("typed", ["", "run"])
+def test_the_rows_follow_the_end_of_a_run(real_font, window, qtbot, held_run, typed):
+    show(window, Constant("Rain"), *(Constant(f"Tank_{n}", position=(0.0, 60.0 + 60 * n)) for n in range(15)))
+    press(window, qtbot, Qt.Key.Key_F5)
+    box = open_search(window, typed)
+    assert off_rows(window)["Run"] == off_rows(window)["Clear results"] == RUNNING
+    key(DOWN)
+    current, bar = current_row(window), box._list.verticalScrollBar()
+    if not typed:
+        turn_wheel(box._list.viewport(), QPoint(5, 5))      # the user reads on, and the current row is out of sight
+        turn_wheel(box._list.viewport(), QPoint(5, 5))
+        assert bar.value() > 1
+    place, corner = bar.value(), box.geometry()
+
+    held_run.set()
+    qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
+    assert box._field.text() == typed and QApplication.focusWidget() is box._field
+    off = off_rows(window)
+    assert "Run" not in off and "Clear results" not in off and RUNNING not in off.values()
+    assert off["Stop"] == window._act_stop.why_off == "No run is going on"
+    now = current_row(window)
+    assert (now.kind, now.text) == (current.kind, current.text)
+    assert bar.value() == place and box.geometry() == corner
+
+    click_row(window, "command", "Run")
+    assert gone(window) and window._sim_thread is not None
+    qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
+
+
+def test_the_rows_follow_the_start_of_a_run(window, qtbot, held_run):
+    """No key and no click can begin one while the box is open, but a screen reader can press the button."""
+    show(window, Constant("Rain"))
+    box = open_search(window, "run")
+    assert current_row(window).text == "Run"
+    window._act_run.trigger()
+    assert box.isVisible() and off_rows(window)["Run"] == RUNNING and "Stop" not in off_rows(window)
+    assert current_row(window).text == "Run"        # it is still there to read, with its reason
+    key(ENTER)
+    assert box.isVisible()
+    held_run.set()
+    qtbot.waitUntil(lambda: window._sim_thread is None, timeout=20_000)
+    assert "Run" not in off_rows(window)
+
+
+def test_a_row_that_comes_on_becomes_the_current_one_if_there_was_none(window):
+    show(window, Constant("Rain"))
+    open_search(window, "undo")
+    assert current_row(window) is None
+    editing.add(window._graph, Constant("Snow", position=(0.0, 200.0)))
+    window._after_edit()
+    assert not gone(window)
+    assert current_row(window).text == "Undo" and not off_rows(window)
+
+
+def test_a_closed_box_does_not_search(window, monkeypatch):
+    show(window, Constant("Rain"))
+    open_search(window, "rain")
+    key(ESCAPE)
+    asked = []
+    monkeypatch.setattr(window._search_box, "_find", lambda text: asked.append(text) or [])
+    window._show_commands()
+    assert asked == [] and gone(window)
+
+
 def test_the_list_of_problems_stays_open(window):
     basin(window)
     window._act_check.trigger()
@@ -607,16 +693,21 @@ def test_the_list_of_problems_stays_open(window):
     assert window._problem_list.isVisible()
 
 
-def test_an_element_that_is_gone_breaks_nothing(window):
+def test_an_element_that_is_gone_breaks_nothing(window, boxes):
     show(window, Constant("Rain"))
     window._on_add_requested("Pool")
     window._canvas.setFocus()
-    box = open_search(window, "pool_1")
+    box = open_search(window, "pool")
+    pool = current_row(window)
+    assert (pool.kind, pool.text) == ("element", "Pool_1")
     window._act_undo.trigger()
     assert box.isVisible() and element(window, "Pool_1") is None
+    assert "Pool_1" not in shown(window) and current_row(window).text == "Add Pool"
+    assert not current_row(window).off
+    # Even if it had been chosen just before
     before = state(window)
-    key(ENTER)
-    assert gone(window) and window._scene.selectedItems() == [] and state(window) == before
+    box.chosen.emit(pool)
+    assert window._scene.selectedItems() == [] and state(window) == before and boxes.shown == []
     assert_in_step(window)
 
 
