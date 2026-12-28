@@ -22,7 +22,7 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.statistics import summarise
 from hydrosim.gui.canvas.element_item import _fullness, second_line
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
-from hydrosim.gui.dialogs.field_dialog import FieldForm
+from hydrosim.gui.dialogs.field_form import FieldForm
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.examples import EXAMPLES
 from hydrosim.gui.styles import theme
@@ -43,8 +43,7 @@ ROOT   = Path(__file__).resolve().parents[2]
 GUIDE  = ROOT / "docs" / "elements.md"
 README = ROOT / "README.md"
 
-# The labels that the first elements have in the details panel. (Their dialogs, which go soon, have
-# some of their own.)
+# The labels that the first elements have in the details panel
 LABELS = {
     "Constant":   ["Value", "Units"],
     "TimeSeries": ["Units", "Interpolation", "Data"],
@@ -113,7 +112,7 @@ def table(heading, *header):
 
 def is_named(word, text):
     """
-    If a label stands in a text as in the dialog: in italics, or in a cell of a table. A part of
+    If a label stands in a text as in the details panel: in italics, or in a cell of a table. A part of
     another word does not count, such as the "low" in "below".
     """
     word  = re.escape(word)
@@ -435,7 +434,7 @@ def test_inputs_outputs_and_settings_are_named(type_name):
 
 @pytest.mark.parametrize("type_name", LABELS)
 def test_the_labels_of_the_first_elements_are_in_the_panel(qtbot, type_name):
-    form = FieldForm(ELEMENT_TYPES[type_name]("Shown"), ModelGraph(), in_panel=True)
+    form = FieldForm(ELEMENT_TYPES[type_name]("Shown"), ModelGraph())
     qtbot.addWidget(form)
     shown = {shown.text() for kind in (QLabel, QCheckBox) for shown in form.findChildren(kind)}
     assert set(LABELS[type_name]) <= shown

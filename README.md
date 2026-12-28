@@ -63,7 +63,7 @@ Open it with **Home > Open**, then press F5 to run it.
 ## Quick Start
 
 1. Choose **Home > New**, or an example in **Home > Examples**
-2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. A double click on its card opens its settings
+2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. The details panel has the name and the settings of the new element. A double click on a card leads there too
 3. Drag from the dot on the right of a card (outputs) and let go anywhere on another card. If more than one link is possible, a menu asks which one you mean. **Build > Tidy up** puts the elements into columns
 4. Look at the number of problems in the bottom line. A click on it opens the list
 5. Press F5, or the green *Run* button at the top right
@@ -127,7 +127,7 @@ For those who know the earlier window with menus:
 | Help > About HydroSim | **Home > About** |
 | The list of elements on the left | The **Build** tab. The search field is gone |
 | The number of elements in the bottom line | Gone |
-| The settings that opened with a new element | Double-click its card |
+| The settings that opened with a new element | The details panel, which shows the element that is selected |
 | The names of the inputs and outputs on a card, each with a dot | One dot on each side for all of them. Rest the mouse on the card to read the names. If a new link can be meant in several ways, a menu lists them |
 | A link drawn from dot to dot | Drag from the right dot of a card and let go anywhere on the other card |
 | The formula on the card of an Expression | Rest the mouse on the card. The card has the units, or the formula if there are none |

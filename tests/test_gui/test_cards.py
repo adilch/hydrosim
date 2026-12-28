@@ -181,7 +181,7 @@ def test_a_longer_second_line_widens_the_card(window, real_font):
     for source, output, target, name in (("Rain", "value", "Lake", "inflow"), ("Lake", "storage", "Chart", "series_1")):
         window._link(element(window, source).id, output, element(window, target).id, name)
     assert card_size(element(window, "Lake")).width() == 120
-    edit(window, "Lake", lambda dialog: dialog._initial_spin.setValue(1_500_000))
+    edit(window, "Lake", initial_storage=1_500_000)
     assert item(window, "Lake")._card_rect().width() > 120
     assert drawn_texts(item(window, "Lake")) == ["Lake", "1,500,000 mm"]
     assert_in_step(window)
@@ -334,7 +334,7 @@ def test_no_number_is_cut_on_a_card(real_font):
 def test_the_tile_has_the_tint_of_its_kind(qapp):
     for kind, made in ELEMENT_TYPES.items():
         card = ElementItem(made("New"))
-        assert places_of(drawn(card, 1), theme.DIALOG_ICON_BG[card.element.category.value], 1).width() >= 22, kind
+        assert places_of(drawn(card, 1), theme.ICON_BG[card.element.category.value], 1).width() >= 22, kind
 
 
 def test_the_border_of_a_selected_card_is_blue(qapp):
@@ -432,7 +432,7 @@ def test_the_tooltip_of_a_link(window):
         return {link.toolTip() for link in window._scene.connection_items.values()}
 
     assert "SoilMoisture.overflow → ShallowGroundwater.inflow" in tips()
-    edit(window, "SoilMoisture", lambda dialog: dialog._name_field.setText("Soil"))
+    edit(window, "SoilMoisture", name="Soil")
     assert "Soil.overflow → ShallowGroundwater.inflow" in tips()
     assert not any("SoilMoisture." in tip for tip in tips())
 
@@ -475,7 +475,7 @@ def test_links_end_at_the_dots(window, qtbot):
     assert_in_step(window)
     drag(window, qtbot, item(window, "SoilMoisture"), 40)
     assert_in_step(window)
-    edit(window, "SoilMoisture", lambda dialog: dialog._name_field.setText("S"))       # a narrower card
+    edit(window, "SoilMoisture", name="S")       # a narrower card
     assert_in_step(window)
     undo(window, qtbot)
     undo(window, qtbot)

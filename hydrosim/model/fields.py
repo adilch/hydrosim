@@ -1,6 +1,6 @@
 """
 Descriptions of the values that an element is set up with. The newer elements list
-theirs once; checking, saving and the dialog all work from that list.
+theirs once; checking, saving and the details panel all work from that list.
 Zero PyQt6 dependencies.
 """
 from __future__ import annotations

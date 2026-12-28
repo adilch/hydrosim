@@ -33,7 +33,7 @@ from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model import editing, layout, snapshot
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import ELEMENT_TYPES
+from hydrosim.model.elements import ELEMENT_TYPES, TimeSeries
 from hydrosim.model.fields import runs_text, sentences, step_text, steps_text
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.history import History
@@ -1251,20 +1251,28 @@ class MainWindow(QMainWindow):
         self._add_element(element, show=True)
 
     def _add_element(self, element: "ElementBase", show: bool = False) -> None:  # type: ignore
-        """Add a new element and select it alone. `show` moves the view if it cannot be seen."""
+        """Add an element and select it alone, its name ready if the panel is shown. `show` brings it into view."""
         editing.add(self._graph, element)
         self._after_edit()
         self._select_alone([element.id], show)
+        if self._act_details.isChecked():
+            self._details.edit_name()
 
     def _select_alone(self, element_ids: list[str], show: bool) -> None:
         """Select these elements alone, such as new ones. `show` as in _add_element()."""
         cards = [self._scene.element_items[element_id] for element_id in element_ids]
-        self._scene.clearSelection()
-        for card in cards:
-            card.setSelected(True)
+        if self._scene.selectedItems() != cards:        # else the panel would drop what is refused there
+            self._scene.clearSelection()
+            for card in cards:
+                card.setSelected(True)
         if show:
             self._canvas.bring_into_view(cards, self._behind_the_list())
         self._canvas.setFocus()     # so that Delete removes them
+
+    def _open_details(self) -> None:
+        """Show the panel, if it is hidden."""
+        if not self._act_details.isChecked():
+            self._act_details.trigger()
 
     def _create_element_of_type(self, type_name: str, position: tuple) -> "ElementBase | None":  # type: ignore
         """Instantiate a default element of the given type name, with a free name."""
@@ -1274,20 +1282,8 @@ class MainWindow(QMainWindow):
         base = "Result" if type_name == "TimeHistoryResult" else type_name
         return klass(name=editing.free_name(self._graph, base), position=position)
 
-    def _open_property_dialog(self, element: "ElementBase") -> None:  # type: ignore
-        """Open the appropriate property dialog for an element."""
-        klass = catalogue.entry(type(element).__name__).dialog
-        dlg = klass(element, self._graph, parent=self)
-        old_name = element.name
-        if dlg.exec():
-            # Changes already applied inside dialog._on_ok → apply_changes()
-            self._on_element_edited(dlg.removed_links, old_name)
-
     def _on_element_edited(self, removed_links: list[str], old_name: str) -> None:
-        """
-        A dialog or the panel has changed an element. Tell of what went with that: links, and formulas
-        that still have the old name after a rename.
-        """
+        """The panel has changed an element. Tell of links that went, and of formulas that still have the old name."""
         self._after_edit()
         parts = []
         if removed_links:
@@ -1310,17 +1306,21 @@ class MainWindow(QMainWindow):
             self._warn("Links removed" if removed_links else "Formulas left alone", "\n\n".join(parts))
 
     def _on_element_double_clicked(self, element_id: str) -> None:
-        """Canvas double-click → open result viewer or property dialog."""
+        """A chart that has results shows them, and a series its table. Of any other the name is ready to type over."""
         element = self._graph.elements.get(element_id)
         if element is None:
             return
+        self._set_what_is_typed()
+        self._scene.end_drag()      # something else may get the release of the button
+        self._select_alone([element_id], show=False)
         if self._result_mgr.has(element_id):
-            self._scene.end_drag()   # its window may get the release of the button
-            self._result_mgr.show_result(
-                element, self._results_store, self._graph, parent=self
-            )
+            self._result_mgr.show_result(element, self._results_store, self._graph, parent=self)
+            return
+        self._open_details()
+        if isinstance(element, TimeSeries):
+            self._details.open_table()
         else:
-            self._open_property_dialog(element)
+            self._details.edit_name()
 
     def _on_selection_changed(self) -> None:
         self._show_commands()
@@ -1364,11 +1364,8 @@ class MainWindow(QMainWindow):
             else:
                 self._on_element_edited(removed_links, "")
             return
-        card = self._scene.element_items[element_id]
-        if self._scene.selectedItems() != [card]:       # else what is typed there would be dropped
-            self._select_alone([element_id], show=False)
-        if not self._act_details.isChecked():
-            self._act_details.trigger()
+        self._select_alone([element_id], show=False)
+        self._open_details()
         self._details.insert_into_formula(names)
 
     def _ask_which_link(self, choices: list[editing.LinkChoice], place: QPoint) -> editing.LinkChoice | None:

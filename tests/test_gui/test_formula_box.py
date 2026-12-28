@@ -7,8 +7,8 @@ from PyQt6.QtGui import QGuiApplication, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QWidget
 
-from hydrosim.gui.dialogs.field_dialog import FieldForm, PanelButton
-from hydrosim.gui.dialogs.formula_box import FormulaBox, FormulaWindow
+from hydrosim.gui.dialogs.field_form import FieldForm, PanelButton
+from hydrosim.gui.dialogs.formula_box import FormulaBox, FormulaHighlighter, FormulaWindow
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -135,7 +135,7 @@ def why_not(dialog) -> str:
 def test_only_the_formula_of_an_expression_has_a_box(qtbot):
     with_a_box = [(name, field.key) for name, of in ELEMENT_TYPES.items() for field in of.FIELDS if field.box]
     assert with_a_box == [("Expression", "formula")]
-    form = FieldForm(Selector("Choice"), in_panel=True)
+    form = FieldForm(Selector("Choice"))
     qtbot.addWidget(form)
     assert isinstance(form._editors["otherwise"], FormulaLine)
 
@@ -222,6 +222,73 @@ def test_a_formula_that_is_not_allowed(window, edits):  # noqa: F811
     assert reason(window, "formula") == "" and text_box.toPlainText() == "Storm * 2"    # it is asked again
     key(ENTER)
     assert element(window, "Runoff").formula == "Storm * 2"
+
+
+@pytest.mark.parametrize("formula, problem", [
+    ("Lake.nope * 2", "'Lake' has no output 'nope'"),
+    ("Lake + Plot", "'Plot' has no output"),
+    ("Nope.nope", "Unknown element(s): Nope"),
+    ("LAKE.Storage + lake + Rain.value", ""),
+])
+def test_an_unknown_output_is_a_reason(window, formula, problem):
+    text_box = runoff(window, "1", TimeHistoryResult("Plot"))
+    fill(text_box, formula)
+    assert reason(window, "formula") == problem
+    assert element(window, "Runoff").formula == ("1" if problem else formula)
+
+
+@pytest.fixture
+def formula_window(qtbot):
+    """The window of the formula of an Expression, which is in a model with the other elements."""
+    def make(of, *others) -> FormulaWindow:
+        graph = ModelGraph()
+        for one in (*others, of):
+            editing.add(graph, one)
+        dialog = FormulaWindow(of, graph)
+        qtbot.addWidget(dialog)
+        with qtbot.waitActive(dialog):
+            dialog.show()
+            dialog.activateWindow()
+        return dialog
+    return make
+
+
+def test_an_unknown_output_in_an_old_formula_is_no_obstacle(formula_window):
+    """Test tells of it."""
+    dialog = formula_window(Expression("A", formula="Soil.nope"), WaterStore("Soil"))
+    assert why_not(dialog) == ""
+    click(dialog, "Test")
+    assert answer(dialog) == "'Soil' has no output 'nope'"
+
+
+def test_a_very_long_formula_has_no_colours(formula_window, monkeypatch):
+    """They would stop the window. The text is there from beginning to end, to be shortened."""
+    long   = "(Rain * 2\n+ max(12" + ", 2" * 3_327 + "))"
+    dialog = formula_window(Expression("A", formula=long), Constant("Rain"))
+    typed  = dialog.findChild(QPlainTextEdit)
+
+    def coloured():
+        """For each line of the box, if it has colours."""
+        document = typed.document()
+        return [bool(document.findBlockByNumber(n).layout().formats()) for n in range(document.blockCount())]
+
+    assert len(long) == 10_001 and typed.toPlainText() == long and coloured() == [False, False]
+    typed.moveCursor(QTextCursor.MoveOperation.End)
+    for _ in range(2):      # only the second line changes
+        QTest.keyClick(typed, Qt.Key.Key_Backspace)
+        assert coloured() == [True, True]
+        QTest.keyClick(typed, Qt.Key.Key_ParenRight)
+        assert coloured() == [False, False]
+    assert typed.toPlainText() == long
+    typed.setPlainText("1 + " + long)
+    assert why_not(dialog) == "The formula is too long: it has 10005 characters, and 10000 is the most"
+    typed.setPlainText("Rain * 2")
+    assert coloured() == [True] and why_not(dialog) == ""
+
+    drawn = []
+    monkeypatch.setattr(FormulaHighlighter, "setFormat", lambda *args: drawn.append(args))
+    typed.setPlainText(long)    # not even for a moment
+    assert drawn == [] and coloured() == [False, False]
 
 
 @pytest.mark.parametrize("given", ["max(Rain,\n    2)", "max(Rain,\r\n    2)"])
@@ -424,6 +491,63 @@ def test_the_test_in_the_window_knows_the_names_too(window):
             assert is_red == (not said.startswith("="))
 
     in_larger(window, act)
+
+
+def test_a_function_with_too_few_values_is_named_by_test_and_by_ok(formula_window):
+    """Also in the side of an if_() that Test, with 0 for every element, does not work out."""
+    dialog  = formula_window(Expression("A", formula="Dam"), Constant("Dam"))
+    typed   = dialog.findChild(QPlainTextEdit)
+    message = "if_() needs 3 values: condition, value if true, value if not. It has 2 here."
+    typed.setPlainText("if_(Dam < 300, 3, if_(Dam < 600, 4))")
+    click(dialog, "Test")
+    assert answer(dialog) == f"Error: {message}" and why_not(dialog) == message
+    typed.setPlainText("if_(Dam < 300, 3, if_(Dam < 600, 4, 5))")
+    click(dialog, "Test")
+    assert answer(dialog).startswith("= 3") and why_not(dialog) == ""
+
+
+def seen(widget) -> bool:
+    """Whether all of it is on the screen."""
+    return not widget.size().isEmpty() and widget.visibleRegion().boundingRect() == widget.rect()
+
+
+ANSWERS = pytest.mark.parametrize("formula, text", [
+    ("t + 3", "= 3  -"), ("-1.23456e-100", "= -1.23456e-100  -"),
+    ("log(t)", "Error: log() needs a number above 0, and got 0"),
+    ("sqrt(t - 1000)", "Error: sqrt() needs a number of 0 or more, and got -1000"),
+    ("(t - 1234.5) ** 0.25", "Error: A number below 0 needs a whole power, and this is (-1234.5) ** 0.25"),
+    ("t // 2",      # the longest that there is
+     "Error: Only numbers, names, functions, + - * / ** %, comparisons, and, or, not can be used")])
+
+
+@ANSWERS
+def test_the_answer_of_test_is_seen_at_once(real_font, formula_window, formula, text):
+    """At every height of the window, from the smallest on. It makes the window no wider."""
+    dialog = formula_window(Expression("Loss", formula))
+    said   = dialog.findChild(QLabel, "answer")
+    for height in (1, 300, 520, 700):
+        dialog.resize(420, height)
+        QApplication.processEvents()
+        width = dialog.width()
+        click(dialog, "Test")
+        for _ in range(3):      # a change of the layout can bring another one
+            QApplication.processEvents()
+        assert answer(dialog) == text and dialog.width() == width
+        assert seen(said) and seen(help_of(dialog, "Test")) and said.height() >= said.heightForWidth(said.width())
+
+
+@ANSWERS
+def test_the_answer_of_test_is_seen_in_the_panel(small, formula, text):  # noqa: F811
+    window = small
+    show(window, Expression("Loss", formula))
+    select(window, ("Loss",))
+    drag_edge(window, 0)
+    click(editor(window, "formula"), "Test")
+    for _ in range(3):
+        QApplication.processEvents()
+    assert answer(editor(window, "formula")) == text
+    assert window._details._scroll.horizontalScrollBar().maximum() == 0
+    assert seen(editor(window, "formula").findChild(QLabel, "answer"))
 
 
 def test_the_answer_of_test_follows_the_model(window):

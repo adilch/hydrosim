@@ -230,7 +230,7 @@ def test_a_division_by_0_marks_the_formula_as_long_as_it_counts(window, qtbot):
     assert marks(window) == {"Loss": AMBER}
     assert in_one_line(item(window, "Loss")).endswith(line)
 
-    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(5.0))
+    edit(window, "Rain", value=5.0)
     checked(qtbot, window)
     assert problems_shown(window) == "No problems" and marks(window) == {}
     assert "division" not in item(window, "Loss").toolTip()
@@ -386,7 +386,7 @@ def selected(window):
 def test_after_a_repair_the_next_problem_of_the_model_is_chosen(window, qtbot):
     """And not a line of the run about the element that was repaired."""
     choose_after_a_run(window, qtbot, "'Pond.inflow_1'")
-    edit(window, "Take", lambda dialog: dialog._units_field.setText("m3/day"))
+    edit(window, "Take", units="m3/day")
     checked(qtbot, window)
     assert "'Basin.inflow_1'" in chosen(window).text
     rows(window).setFocus()

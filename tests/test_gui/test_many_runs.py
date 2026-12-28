@@ -708,7 +708,7 @@ def test_the_choosers_propose_the_name_of_the_export(window, qtbot, boxes):
         return names
 
     assert proposed() == [["a_b.csv", "a_b.png"], ["A_B (2).csv", "A_B (2).png"], ["_CON.csv", "_CON.png"]]
-    edit(window, "Chart0", lambda dialog: dialog._title_field.setText("Level?"))
+    edit(window, "Chart0", title="Level?")
     assert proposed() == [["Level_.csv", "Level_.png"], ["A_B.csv", "A_B.png"], ["_CON.csv", "_CON.png"]]
 
 
@@ -728,6 +728,6 @@ def test_a_saved_model_with_runs_opens_with_them(window, home, qtbot):
     ModelSerialiser.save(lake_model(), many(30, seed=5), path)
     window._load_file(path)
     assert step_shown(window) == "Daily, 30 steps, 30 runs" and not starred(window)
-    edit(window, "Use", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "Use", value=0.5)
     undo(window, qtbot)
     assert not starred(window) and window._sim_settings == many(30, seed=5)

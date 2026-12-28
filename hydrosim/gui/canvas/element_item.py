@@ -27,7 +27,7 @@ from hydrosim.gui.styles.theme import (
     CARD_MARK_INSET, CARD_MARK_R, CARD_MARK_RING_W,
     CARD_NAME_H, CARD_NAME_SIZE, CARD_NAME_Y, CARD_PADDING_H, CARD_RESULTS_R, CARD_SELECTED_W,
     CARD_SHADOW, CARD_SHADOW_DROP, CARD_SHADOW_LAYERS, CARD_TILE, CARD_TILE_R, CARD_WIDTHS,
-    CAT_STOCK, DIALOG_ICON_BG, ERR_RED,
+    CAT_STOCK, ERR_RED, ICON_BG,
     OK_GREEN, PANEL_BG,
     PORT_DIAMETER,
     SEL_BLUE, SURFACE_ACTIVE, TEXT_PRIMARY, TEXT_SECONDARY, WARN_AMBER,
@@ -262,7 +262,7 @@ class ElementItem(QGraphicsItem):
         self.element    = element
         self._entry     = catalogue.entry(type(element).__name__)
         self._colour    = QColor(self._entry.colour)
-        self._tile      = QBrush(QColor(DIALOG_ICON_BG[element.category.value]))
+        self._tile      = QBrush(QColor(ICON_BG[element.category.value]))
         self._dots: dict[PortType, PortItem] = {}
         self._size        = card_size(element)
         self._series      = 0
@@ -520,7 +520,6 @@ class ElementItem(QGraphicsItem):
         scene = self.scene()
         if scene and hasattr(scene, "element_double_clicked"):
             scene.element_double_clicked.emit(self.element.id)
-        super().mouseDoubleClickEvent(event)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and self._snaps:

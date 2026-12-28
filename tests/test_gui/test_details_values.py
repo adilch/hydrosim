@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QLineEdi
 
 from hydrosim.gui.canvas.element_item import second_line
 from hydrosim.gui.dialogs import COMMON_UNITS, NumberBox
-from hydrosim.gui.dialogs.field_dialog import FieldForm
+from hydrosim.gui.dialogs.field_form import FieldForm
 from hydrosim.gui.dialogs.formula_box import FormulaBox
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
@@ -18,7 +18,7 @@ from hydrosim.model.elements import (
     TimeSeries, WaterStore,
 )
 from tests.helpers import words_of_a_programmer
-from tests.test_gui.conftest import LEFT, assert_in_step, contrast, element, open_example, press, state
+from tests.test_gui.conftest import LEFT, assert_in_step, contrast, edit, element, fill, open_example, press, state
 from tests.test_gui.test_cards import show
 from tests.test_gui.test_details_panel import drag_edge, pages, select, small  # noqa: F401 (a fixture)
 from tests.test_gui.test_undo import HAWKESBURY
@@ -45,17 +45,6 @@ def editor(window, key) -> QWidget:
 def box(window, key) -> QWidget:
     """What is typed or chosen in, also if a check box stands beside it."""
     return editor(window, key).findChild(QWidget, "box") or editor(window, key)
-
-
-def fill(widget, text, leave_with=ENTER) -> None:
-    """Type in place of what is there."""
-    widget.setFocus()
-    assert widget.hasFocus()
-    widget.selectAll()
-    QTest.keyClick(widget, Qt.Key.Key_Delete)
-    QTest.keyClicks(widget, text)
-    if leave_with is not None:
-        QTest.keyClick(widget, leave_with)
 
 
 def reason(window, key) -> str:
@@ -168,7 +157,7 @@ def test_a_table_is_a_line_with_its_number_of_rows(window):
 # ── Setting a value ───────────────────────────────────────────────────────────
 
 def test_the_form_says_when_a_value_is_finished(qtbot):
-    form, said = FieldForm(WaterStore("Lake"), in_panel=True), []
+    form, said = FieldForm(WaterStore("Lake")), []
     form.committed.connect(said.append)
     qtbot.addWidget(form)
     with qtbot.waitActive(form):
@@ -442,6 +431,22 @@ def test_a_name_that_is_taken_is_refused(real_font, window, edits):
         assert window._details._scroll.horizontalScrollBar().maximum() == 0
     fill(name, "Rain")
     assert reason(window, "name") == "" and edits == []
+
+
+def test_a_chart_without_a_title_has_its_name(window, qtbot):
+    """Also after a new name. A title of its own stays."""
+    show(window, Constant("Rain"), TimeHistoryResult("Result_1"), TimeHistoryResult("Result_2", title="Soil water"))
+    for name in ("Result_1", "Result_2"):
+        editing.link(window._graph, element(window, "Rain").id, "value", element(window, name).id, "series_1")
+    window._after_edit()
+    for name, new, title in (("Result_1", "Flows", "Flows"), ("Result_2", "Levels", "Soil water")):
+        edit(window, name, name=new)
+        press(window, qtbot, Qt.Key.Key_F5)
+        qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
+        window._on_element_double_clicked(element(window, new).id)
+        assert window._result_mgr._dashboard._current_tab().title == title
+    edit(window, "Flows", title="My flows", name="Runoff")
+    assert (element(window, "Runoff").title, element(window, "Levels").title) == ("My flows", "Soil water")
 
 
 def test_what_went_with_a_change_is_told(window, boxes):

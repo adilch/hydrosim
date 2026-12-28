@@ -568,25 +568,25 @@ def _formula(element: ElementBase) -> str:
 
 def _one_step(settings: SimulationSettings | None) -> str:
     """
-    The delay of a Lag that gives a value one timestep late, to type in its dialog: "0.25 days".
+    The delay of a Lag that gives a value one timestep late, to type in its settings: "0.25 days".
     A new Lag has a delay of a day. The number is the one that the run settings show.
     """
     if settings is None or settings.dt < 1e-10 or not is_finite(settings.dt):
-        return "one timestep"       # for the last two, the dialog has no number
+        return "one timestep"       # for the last two, its settings have no number
     # Of a shorter one, which only a file can have, six decimals can be two timesteps
     days = round(settings.dt, 6) if settings.dt >= 1e-6 else settings.dt
     return f"{_as_typed(days)} {'day' if days == 1 else 'days'}"
 
 
 def _starting_flow(source: ElementBase) -> str:
-    """What a flow of this element is before the first step, to type in a dialog, or "" for 0, as in a new Lag."""
+    """What a flow of this element is before the first step, to type in its settings, or "" for 0, as in a new Lag."""
     from hydrosim.model.elements.routing import Routing
     flow = source.starting_flow if isinstance(source, Routing) else 0
     return _as_typed(flow) if is_finite(flow) and round(flow, 10) else ""
 
 
 def _as_typed(number: float) -> str:
-    """As the box of a dialog takes it, which has ten decimals and no exponent: 5e-05 as "0.00005"."""
+    """As the box of the setting takes it, which has ten decimals and no exponent: 5e-05 as "0.00005"."""
     return f"{number:.10f}".rstrip("0").rstrip(".")
 
 

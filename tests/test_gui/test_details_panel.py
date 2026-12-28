@@ -455,7 +455,7 @@ def test_one_element_shows_its_name_and_kind(real_font, window):
     assert details._element_name.shown() == "Lake"
     tile = details._tile.grab().toImage()
     middle = tile.width() // 2
-    assert tile.pixelColor(middle, 2).name() == theme.DIALOG_ICON_BG["stock"].lower()
+    assert tile.pixelColor(middle, 2).name() == theme.ICON_BG["stock"].lower()
     assert theme.CAT_STOCK.lower() in {tile.pixelColor(x, middle).name() for x in range(tile.width())}
 
     select(window, (MOST_OF_A_CARD,))

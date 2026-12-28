@@ -42,8 +42,8 @@ CAT_COLOURS = {
     "result":     CAT_RESULT,
 }
 
-# Behind the icon, in a dialog and on a card
-DIALOG_ICON_BG = {
+# Behind the icon, on a card and in the details panel
+ICON_BG = {
     "input":      "#E8F5EE",
     "stock":      "#E3F0FA",
     "expression": "#EFEAF8",
@@ -61,10 +61,9 @@ TEXT_SELECTION   = "#BFD9ED"   # behind selected letters
 
 # ── Good, wrong, and to be careful with ────────────────────────────────────────
 OK_GREEN    = "#43A047"
-OK_DARK     = "#2F7D33"      # text on OK_TINT, and behind the white text of Run
+OK_DARK     = "#2F7D33"      # text on white, and behind the white text of Run
 OK_DARK_HOVER   = "#286B2C"
 OK_DARK_PRESSED = "#215A25"
-OK_TINT     = "#E8F5E9"
 ERR_RED     = "#E53935"
 ERR_DARK    = "#B3261E"      # text on ERR_TINT
 ERR_TINT    = "#FEF2F2"
@@ -81,8 +80,6 @@ SYNTAX_ELEM = "#4CAF82"
 SYNTAX_OP   = "#8A93A0"
 SYNTAX_NUM  = "#7B68C8"
 SYNTAX_FN   = "#00897B"
-CHIP_BG     = "#F2F8F4"      # a name that can be put into a formula
-CHIP_BORDER = "#D9EBE0"
 
 # ── Charts ─────────────────────────────────────────────────────────────────────
 SERIES_COLOURS = (
@@ -205,9 +202,6 @@ FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
 FORMULA_ROWS     = (2, 6)       # of the box of a formula, at least and at most. A longer one scrolls
 FORMULA_WINDOW   = (640, 360)   # the window with the same box
-
-# ── Storage indicator (WaterStore dialog) ──────────────────────────────────────
-STORAGE_FILL_TOP     = "#4AA3DA"   # the light end of the fill, which goes on to CAT_STOCK
 
 
 def font(pixels: int, bold: bool = False, mono: bool = False) -> QFont:

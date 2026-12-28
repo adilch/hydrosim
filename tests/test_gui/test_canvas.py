@@ -350,21 +350,16 @@ def test_a_box_without_a_reply_fails_the_test(window, boxes):
 
 
 def test_in_dialog_works_on_the_dialog_that_opens(window):
-    show_chart(window, n_links=0)
-    rain = window._graph.get_element_by_name("Rain")
-
     def change_value(dialog):
-        dialog._value_spin.setValue(7.0)
+        dialog._end_spin.setValue(7.0)
         dialog._ok_btn.click()
 
-    in_dialog(lambda: window._open_property_dialog(rain), change_value)
-    assert rain.value == 7.0
+    in_dialog(window._act_sim_settings.trigger, change_value)
+    assert window._sim_settings.end_time == 7.0
 
 
 def test_in_dialog_passes_errors_on(window):
-    show_chart(window, n_links=0)
-    rain = window._graph.get_element_by_name("Rain")
     with pytest.raises(ZeroDivisionError):
-        in_dialog(lambda: window._open_property_dialog(rain), lambda dialog: 1 / 0)
+        in_dialog(window._act_sim_settings.trigger, lambda dialog: 1 / 0)
     with pytest.raises(pytest.fail.Exception, match="No dialog was opened"):
         in_dialog(lambda: None, lambda dialog: None)

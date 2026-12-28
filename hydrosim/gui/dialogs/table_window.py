@@ -9,13 +9,12 @@ from itertools import pairwise
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QDialog, QHBoxLayout, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.dialogs import RedReason, ok_and_cancel
-from hydrosim.gui.dialogs.field_dialog import CellDelegate, FieldTable, TableEditor
+from hydrosim.gui.dialogs.field_form import CellDelegate, FieldTable, TableEditor
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
-from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CHART_FRAME, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
 )
@@ -160,8 +159,6 @@ def _is_same_table(first: list[list], second: list[list]) -> bool:
 class _WholeTable(TableEditor):
     """The table with its buttons, as high as the window has room for."""
 
-    ADD, REMOVE, IMPORT = "Add row", "Remove row", "Import CSV"
-
     cell_left = pyqtSignal()    # a cell is no longer open
 
     def __init__(self, field: Field, value: object, store, element: FieldElement | PlainElement, graph: ModelGraph):
@@ -170,8 +167,6 @@ class _WholeTable(TableEditor):
         self._buttons: list[QPushButton] = []
         self._clear_button: QPushButton | None = None
         super().__init__(field, value, store, FormulaWords(graph, element))
-        self.layout().setAlignment(self._table, Qt.AlignmentFlag(0))       # or it would not grow
-        self.layout().setSpacing(8)
 
     def take_keyboard(self) -> None:
         """Begin in the first cell."""
@@ -219,11 +214,6 @@ class _WholeTable(TableEditor):
     def _clear_all(self) -> None:
         self._replace_rows([])
 
-    def _import_csv(self) -> None:
-        columns  = self._field.columns
-        required = [column for column in columns if not column.optional]        # which come first
-        import_csv(self, "Import CSV", [column.label for column in columns], len(required), self._take_rows)
-
     def _take_rows(self, rows: list[list[float]]) -> None:
         """The rows of a file. Those of a series can stand in any order there, but not in its table."""
         self._replace_rows(sorted(rows, key=lambda row: row[0]) if isinstance(self._element, TimeSeries) else rows)
@@ -246,10 +236,6 @@ class _LargeTable(FieldTable):
     """
 
     _FEWEST = 3     # rows, in the lowest window
-
-    def __init__(self, columns: tuple[Field, ...]):
-        super().__init__(columns)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
 
     def go_down(self) -> None:
         if self.currentRow() + 1 < self.rowCount():
@@ -279,12 +265,6 @@ class _LargeTable(FieldTable):
             return super().focusNextPrevChild(forward)
         self.go_out(forward)
         return True
-
-    def fit(self) -> None:
-        self.updateGeometry()
-
-    def hasHeightForWidth(self) -> bool:
-        return False
 
     def sizeHint(self) -> QSize:
         return QSize(super().sizeHint().width(), self._height_of(FORM_TABLE_ROWS))

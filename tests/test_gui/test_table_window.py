@@ -1,4 +1,5 @@
 """The tables of the elements: a line in the details panel, and a window to change them in."""
+import copy
 import time
 
 import pytest
@@ -6,9 +7,12 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QTableWidget
 
+from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.dialogs.table_window import TableWindow
+from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
+from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RainGenerator, RandomValue, Reservoir,
     Routing, Selector, Splitter, TimeHistoryResult, TimeSeries, WaterStore,
@@ -734,6 +738,76 @@ def test_an_outlet_keeps_its_links_when_its_row_gets_another_name(window, boxes,
     assert sorted(links) == ["Weir.City → Chart", "Weir.City → X"]
 
 
+# ── What can stand in a cell ──────────────────────────────────────────────────
+
+def put_in(dialog, *rows) -> None:
+    """Put these texts into the table in place of its rows."""
+    QTest.mouseClick(button(dialog, "Clear all"), LEFT)
+    for r, row in enumerate(rows):
+        QTest.mouseClick(button(dialog, "Add row"), LEFT)
+        for c in range(grid(dialog).columnCount()):
+            grid(dialog).item(r, c).setText(row[c] if c < len(row) else "")
+
+
+@pytest.mark.parametrize("make, rows, problem", [
+    (lambda: TimeSeries("A", data=[[0, 1]]), [("0", "1"), ("1", "12,5"), ("2", "abc")],
+     "Data, row 2: Value must be a number"),
+    (lambda: TimeSeries("A", data=[[0, 1]]), [("0", "1"), ("1", "2"), ("x", "3")],
+     "Data, row 3: Time [days] must be a number"),
+    (lambda: TimeSeries("A", data=[[0, 1]]), [("0", "1"), ("1", " ")], "Data, row 2: Value needs a number"),
+    (lambda: TimeSeries("A", data=[[0, 1]]), [("0", "1"), ("1", "nan")],
+     "Row 2 must have a number for its time and for its value"),
+    (lambda: TimeSeries("A", data=[[0, 1]]), [("0", "1"), ("5", "1"), ("4", "1")],
+     "Time values must be strictly increasing (row 3)"),
+    (lambda: Reservoir("A"), [("0", "0"), ("1", "abc"), ("2", "9")], "Bathymetry, row 2: Volume must be a number"),
+    (lambda: Reservoir("A"), [("0", "0"), ("1", "5", "1 000"), ("2", "9")],
+     "Bathymetry, row 2: Area must be a number"),
+    (lambda: Reservoir("A"), [("0", "0"), ("", "5"), ("2", "9")], "Bathymetry, row 2: Elevation needs a number"),
+    (lambda: Reservoir("A"), [("0", "0", "nan"), ("1", "5")], "Bathymetry, row 1: Area must be a number"),
+])
+def test_a_row_that_cannot_be_read_is_named(table_window, make, rows, problem):
+    """By the number that the table shows for it."""
+    dialog = table_window(make())
+    put_in(dialog, *rows)
+    assert why_not(dialog) == problem
+    assert all(grid(dialog).verticalHeaderItem(r) is None for r in range(len(rows)))
+
+
+def test_spaces_around_a_number_and_cells_that_can_be_empty(table_window):
+    rain, lake = TimeSeries("A", data=[[5, 5]]), Reservoir("A")
+    dialog = table_window(rain)
+    put_in(dialog, ("0", "1"), (" 1 ", "2e3"))
+    click_ok(dialog)
+    assert rain.data == [[0.0, 1.0], [1.0, 2000.0]]
+    dialog = table_window(lake)
+    put_in(dialog, ("0", "0", "4"), ("2", "9", " "))
+    click_ok(dialog)
+    assert lake.bathymetry == [[0.0, 0.0, 4.0], [2.0, 9.0]]
+
+
+@pytest.mark.parametrize("gap", [None, float("nan")], ids=["none", "nan"])
+def test_a_curve_with_gaps_opens(table_window, gap):
+    curve = [[0, 0, gap], [1, 5, gap], [2, 9]]
+    lake  = Reservoir("A", bathymetry=copy.deepcopy(curve))
+    dialog = table_window(lake)
+    assert [row[2] for row in cells(dialog)] == ["", "", ""]
+    click_ok(dialog)
+    assert repr(lake.bathymetry) == repr(curve)     # nan is not equal to nan
+
+
+def test_an_edited_curve_with_gaps_is_stored_without_them(table_window):
+    lake = Reservoir("A", bathymetry=[[0, 0, float("nan")], [1, 5]])
+    dialog = table_window(lake)
+    typed(dialog, 1, 1, "6")
+    click_ok(dialog)
+    assert lake.bathymetry == [[0, 0], [1, 6]]
+
+
+def test_a_series_with_a_third_column_opens(table_window):
+    dialog = table_window(TimeSeries("A", data=[[0, 1, "dry"], [1, 2, "wet"]]))
+    assert why_not(dialog) == "" and cells(dialog) == [["0", "1"], ["1", "2"]]
+
+
 # ── CSV files ─────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -764,6 +838,30 @@ def test_a_csv_file_fills_the_table(table_window, import_text, header):
     assert cells(dialog) == [["0", "12.5"], ["1", "7"], ["2", "0.1"]]
     click_ok(dialog)
     assert rain.data == [[0, 12.5], [1, 7], [2, 0.1]]
+
+
+def test_exported_hourly_results_as_data(table_window, qtbot, boxes, tmp_path):
+    """The file has six decimals. Every hour reads its own row again, and not the one before."""
+    def run(series):
+        graph, chart = ModelGraph(), TimeHistoryResult("Chart")
+        for one in (series, chart):
+            editing.add(graph, one)
+        editing.link(graph, series.id, "value", chart.id, "series_1")
+        results = SimulationRunner(graph, SimulationSettings(0.0, 60.0, 0.041667, "elapsed", None)).run()
+        tab = ResultTab(chart, results, graph)
+        qtbot.addWidget(tab)
+        return tab, results.get_series(series.id, "value").tolist()
+
+    first, shown = run(TimeSeries("Rain", data=[[hour / 24, hour] for hour in range(60 * 24)]))
+    assert shown == list(range(60 * 24))
+    first.export_csv(str(tmp_path / "results.csv"))
+
+    rain = SERIES()
+    dialog = table_window(rain)
+    boxes.replies = [tmp_path / "results.csv"]
+    QTest.mouseClick(button(dialog, "Import CSV"), LEFT)
+    click_ok(dialog)
+    assert run(copy.deepcopy(rain))[1] == shown
 
 
 @pytest.mark.parametrize("header", ["", "Elevation,Volume,Area\n"])

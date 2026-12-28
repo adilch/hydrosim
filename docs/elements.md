@@ -61,7 +61,7 @@ The **log** keeps a record of each run: when it began, what it warned about and 
 
 If there is no room for all of a name or a line, it ends with "…". Rest the mouse on the card to read the whole name, the kind of the element, its description, its formulas, its inputs and outputs with their units, and what is wrong with it.
 
-A double click on a card opens the settings of the element or, for a [Time History](#time-history) with results, its chart.
+A double click on a card shows the element in the details panel, with its name ready to type over. For a [Time Series](#time-series) it opens the table, and for a [Time History](#time-history) with results the chart.
 
 **Add an element** in one of three ways:
 
@@ -71,7 +71,7 @@ A double click on a card opens the settings of the element or, for a [Time Histo
 
 If the window is too narrow for all buttons, as it is at first, a group such as *Formulas and logic* becomes one button with a menu. An element in a menu can only be clicked.
 
-The new element is selected. It has a name such as `Reservoir_1`. Double-click its card to give it a name of your own and its numbers.
+The new element is selected. It has a name such as `Reservoir_1`. The name is ready to type over in the details panel, with the numbers of the element below it. If the panel is hidden, double-click the card.
 
 **Link two elements.** A card has one dot on the left for all its inputs and one on the right for all its outputs. An element without inputs, such as a Constant, has none on the left, and a chart has none on the right. Drag from the right dot of one card and let go anywhere on another:
 
@@ -320,7 +320,7 @@ In GoldSim: Lookup Table. There it can have two or three inputs. Here it has one
 - *The month (1 to 12)* or *The day of the year (1 to 366)*: at the date on which the step begins.
 - *Days since the start*: at the time of the step. Day 0 is the start date, or time 0.
 
-Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. With a straight line you also choose what is *Outside the points*: *Hold the end value* or *Continue the line*. With the previous value, the end values hold. *Import* takes the points from a CSV file, as at [Time Series](#time-series).
+Each row of the *Points* has *Read at* and *Value*. *Between the points* there is a *Straight line*, or the *Previous value* holds. With a straight line you also choose what is *Outside the points*: *Hold the end value* or *Continue the line*. With the previous value, the end values hold. *Import CSV* takes the points from a CSV file, as at [Time Series](#time-series).
 
 **What to know.** With *Days since the start* and *Previous value*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates).
 
@@ -451,7 +451,7 @@ In GoldSim: Stochastic. For a Decision or a Random Choice, link it to a [Selecto
 | Gumbel | Mean, Standard deviation | the largest flood of a year |
 | Pearson III | Mean, Standard deviation, Skew | floods, see [log-Pearson III](#floods-by-log-pearson-iii) |
 | Yes or no | Chance of yes | a failure: 1 for yes, 0 for no |
-| Table of values | Values, each with a Weight. *Import* takes them from a CSV file, as at [Time Series](#time-series) | a few measured values |
+| Table of values | Values, each with a Weight. *Import CSV* takes them from a CSV file, as at [Time Series](#time-series) | a few measured values |
 
 The mean and the standard deviation are those of the value itself, also for Log-normal, not those of its logarithm.
 
@@ -911,7 +911,7 @@ In GoldSim: Material Delay and Convolution.
 | Delay | Travel time (days) | all arrives after this time, and a wave keeps its shape |
 | Reservoirs in series | Travel time (days), Number of reservoirs | the water runs through so many equal stores. More of them flatten a wave less |
 | Muskingum | Travel time (days), Weight X | the usual method for a flood wave in a river. The travel time is K |
-| Unit hydrograph | Shares | the parts as you measured them, one row for each step. They are scaled to add up to 1. *Import* takes them from a CSV file, as at [Time Series](#time-series) |
+| Unit hydrograph | Shares | the parts as you measured them, one row for each step. They are scaled to add up to 1. *Import CSV* takes them from a CSV file, as at [Time Series](#time-series) |
 
 The travel time is the mean time that the water takes. *Starting flow* is a flow that has always run before the start, so that the reach is not empty.
 
@@ -1037,7 +1037,7 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 - Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the list of problems says in how many steps, and why it was not possible the first time.
 - In the details panel the formula has a box that grows with it. While you type a name, a list offers those that begin like it. Enter sets the formula. A formula that is not allowed stays in the box in red, with the reason below it.
 - *Insert name* opens a list of all names at the cursor. Type to narrow it, then press Enter or click a name. *Larger* opens the box in a window with more room.
-- *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. If Enter would refuse the formula, such as one with the name of an element that the model does not have, it says why and gives no value. An answer that is shown follows the model, also after an undo. In the window that a double click opens, it is *Test at t=0*.
+- *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. If Enter would refuse the formula, such as one with the name of an element that the model does not have, it says why and gives no value. An answer that is shown follows the model, also after an undo.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
 **Example.** Runoff in ML/day from a catchment of 45 km2. The first 10 mm of a day soak in, and 60% of the rest runs off.
@@ -1157,7 +1157,7 @@ In GoldSim: Extrema.
 
 ### Time History
 
-The chart of a run. Double-click it after a run to open the results window. **Results > Charts** opens it too. To change the settings of the chart after that, choose **Run > Clear results** first.
+The chart of a run. Double-click it after a run to open the results window. **Results > Charts** opens it too. The details panel has the settings of the chart, also after a run.
 
 In GoldSim: Time History result. What Distribution and Final Value results show there is in the view *Statistics* here.
 
@@ -1247,7 +1247,7 @@ These are all of them, for [Expression](#expression) and [Selector](#selector). 
 - Decimals have a point: `2.5`. A comma stands between two values.
 - `round` takes a half to the nearest **even** number: `round(2.5)` is 2 and `round(3.5)` is 4.
 - `t` is explained in [Times and dates](#times-and-dates). There is no word for the month. Use a [Lookup Table](#lookup-table) that is read with the month.
-- An element cannot have one of these words as its name. The window of the element says so.
+- An element cannot have one of these words as its name. The details panel says so.
 
 ### Division by 0
 

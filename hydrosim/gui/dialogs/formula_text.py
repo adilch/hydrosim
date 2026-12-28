@@ -1,5 +1,5 @@
 """
-Formulas in the property dialogs: the colours of their parts, and a line to type one in
+Formulas in the details panel and its windows: the colours of their parts, and a line to type one in
 that offers the names of the other elements.
 """
 from __future__ import annotations

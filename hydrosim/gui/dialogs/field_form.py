@@ -1,28 +1,23 @@
 """
-The form of the values of an element, which draws whatever fields there are, and a dialog
-that puts it in a window, below the name and the description. The details panel has the
-same form.
+The form of the values of an element in the details panel, which draws whatever fields there
+are, and the table of rows that its window is made of.
 """
 from __future__ import annotations
 
-import copy
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 
-from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QRect, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from hydrosim.gui.commands import Command
-from hydrosim.gui.dialogs import (
-    COMMON_UNITS, BaseElementDialog, NumberBox, PanelButton, RedReason, number_text,
-)
+from hydrosim.gui.dialogs import COMMON_UNITS, NumberBox, PanelButton, RedReason, number_text
 from hydrosim.gui.dialogs.formula_box import FormulaBox
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords, formula_tooltip, paint_formula
 from hydrosim.gui.dialogs.growing_box import make_room
@@ -30,7 +25,7 @@ from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.keyboard import ends_typing, is_key_of_field, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG, TEXT_SECONDARY,
+    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
@@ -46,33 +41,27 @@ Store = Callable[[object], None]    # takes the new value of a field
 class FieldForm(QWidget):
     """
     The fields of an element of any kind, one below the other, for any width from 236 pixels.
-    It does not change the element: values() has the present values, problem() says what is
-    wrong with them, `changed` is sent whenever the user changed one, and `committed` when the
-    user has finished one.
+    It does not change the element: value() is the present value of one, and `committed` is sent
+    when the user has finished one, which is then to be set in the model by itself. show_element()
+    shows what the model has after that. Which fields apply follows the element, and not what is
+    typed.
 
     A value stays exactly as it is until the user changes it, also one that its box
     shows rounded or cannot show at all, as a damaged file can hold.
 
     With the model that the element is in, formulas get the names of the other elements
-    offered while they are typed, and are checked for unknown ones and for loops.
-
-    In the details panel each value is set in the model by itself. There show_element() shows
-    what the model has then, which fields apply follows the element and not what is typed, and
-    a table is a line with its number of rows and a button, which asks for a window to change it in,
-    and the formula of an Expression has a FormulaBox.
+    offered while they are typed. The one of an Expression has a FormulaBox. A table is a line with
+    its number of rows and a button, which asks for a window to change it in.
     """
 
-    changed          = pyqtSignal()
     committed        = pyqtSignal(str)  # the key of a value: after Enter, on leaving a box to type in, else at once
     table_requested  = pyqtSignal(str)  # the key of a table: its button was clicked
     larger_requested = pyqtSignal(str)  # the key of a formula: its button "Larger" was clicked
 
-    def __init__(self, element: FieldElement | PlainElement, graph: ModelGraph | None = None,
-                 parent: QWidget | None = None, in_panel: bool = False):
-        super().__init__(parent)
+    def __init__(self, element: FieldElement | PlainElement, graph: ModelGraph | None = None):
+        super().__init__()
         self._element    = element
         self._graph      = graph
-        self._in_panel   = in_panel
         self._words      = FormulaWords(graph, element)
         self._given      = self._values_of(element)     # what the element has
         self._values     = dict(self._given)
@@ -90,14 +79,10 @@ class FieldForm(QWidget):
             # The label of a check box is beside it
             label = "" if field.kind == "yes_no" else field.label
             self._editors[field.key] = editor
-            self._rows[field.key]    = LabelledBox(label, editor, field.help, bold=not in_panel)
+            self._rows[field.key]    = LabelledBox(label, editor, field.help)
             self._texts[field.key]   = _typed_texts(editor)
             layout.addWidget(self._rows[field.key])
         self._show_present_fields()
-
-    def values(self) -> dict:
-        """The value of every field, also of those that do not apply and are hidden."""
-        return dict(self._values)
 
     def value(self, key: str) -> object:
         """The present value of one field."""
@@ -108,11 +93,11 @@ class FieldForm(QWidget):
         return next(key for key, editor in self._editors.items() if editor is box or editor.isAncestorOf(box))
 
     def button_of(self, key: str) -> PanelButton:
-        """The button that opens a table, in the panel."""
+        """The button that opens a table."""
         return self._editors[key].button
 
     def formula_box(self) -> FormulaBox | None:
-        """The box for the formula of an Expression, in the panel."""
+        """The box for the formula of an Expression."""
         return next((editor for editor in self._editors.values() if isinstance(editor, FormulaBox)), None)
 
     def is_new(self, key: str) -> bool:
@@ -166,72 +151,26 @@ class FieldForm(QWidget):
         self._refused.add(key)
         self._rows[key].show_reason(reason)
 
-    def problem(self) -> str:
-        """The first reason why the element cannot be used with these values, or ""."""
-        if self._graph is not None:
-            return editing.parameters_problem(self._graph, self._element.id, self._values)
-        element = self._changed_element()
-        errors = element.validate()
-        return errors[0].message.removeprefix(f"'{element.name}': ") if errors else ""
-
-    def old_problem(self) -> str:
-        """
-        What is wrong with a formula that the user has left alone, or "". It can name what
-        was deleted since. That is no reason to refuse the other values.
-        """
-        if self._graph is None:
-            return ""
-        present = self._element.formulas()
-        for place, formula in self._changed_element().formulas_by_place():
-            problem = formula in present and (
-                editing.formula_problem(self._graph, self._element.id, formula)
-                or editing.unknown_names(self._graph, formula))
-            if problem:
-                return f"{place}: {problem}"
-        return ""
-
-    def outlet_rows(self) -> list[int | None] | None:
-        """
-        For each row of the table of outlets the number of the row of the element that it
-        was, or None for one that the user added, as editing.set_parameters() takes them.
-        None for an element without outlets, and in the panel, where the table is not changed.
-        """
-        outlets = self._editors.get(self._element.OUTLETS)
-        return outlets.old_rows() if isinstance(outlets, TableEditor) else None
-
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _values_of(self, element: FieldElement | PlainElement) -> dict:
         """
-        The values of an element by key. In the panel a table is that of the element itself and no
-        copy, as it is only counted: a long one takes too long to copy at every change of the model.
+        The values of an element by key. A table is that of the element itself and no copy, as it is
+        only counted: a long one takes too long to copy at every change of the model.
         """
-        if not self._in_panel:
-            return element.parameters()
         return {field.key: getattr(element, field.key) if field.kind == "table" else element.parameter(field)
                 for field in element.FIELDS}
 
-    def _changed_element(self) -> FieldElement:
-        element = copy.deepcopy(self._element)
-        element.set_parameters(self._values)
-        return element
-
     def _show_present_fields(self) -> None:
-        """Those that apply, and tables with the headings that they have now."""
-        element = self._element if self._in_panel else self._changed_element()
-        for field in element.present_fields():
-            self._rows[field.key].setVisible(element.applies(field))
-            if field.kind == "table" and not self._in_panel:
-                self._editors[field.key].show_headings(field.columns)
+        """Those that apply to the element as it is."""
+        for field in self._element.FIELDS:
+            self._rows[field.key].setVisible(self._element.applies(field))
 
     def _store(self, field: Field, value: object, is_finished: bool = False) -> None:
         """The user has changed a value, and finished it unless it is typed."""
         if self._is_showing:
             return
         self._values[field.key] = field.stored(value)
-        if not self._in_panel:
-            self._show_present_fields()
-        self.changed.emit()
         if is_finished:
             self.committed.emit(field.key)
 
@@ -239,13 +178,11 @@ class FieldForm(QWidget):
         value = self._values[field.key]
         store = partial(self._store, field)
         if field.kind == "table":
-            if not self._in_panel:
-                return TableEditor(field, value, store, self._words)
             editor = _TableLine(value)
             editor.button.clicked.connect(lambda: self.table_requested.emit(field.key))
             self._show[field.key] = editor.show_value
             return editor
-        if field.box and self._in_panel:
+        if field.box:
             editor = FormulaBox(_text_of(value), self._words, _units_of(self._element))
             editor.changed.connect(lambda: store(editor.text()))
             editor.committed.connect(lambda: self.committed.emit(field.key))
@@ -341,137 +278,6 @@ def _is_same(first: object, second: object) -> bool:
     """Compared as text, or True would pass for 1. But 2.0 is the number 2."""
     are_numbers = all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (first, second))
     return repr(first) == repr(second) or are_numbers and first == second
-
-
-# ── The dialog ────────────────────────────────────────────────────────────────
-
-class FieldDialog(BaseElementDialog):
-    """
-    The form of an element in a window, with its name and description. The window is as
-    high as the fields, also when a choice shows others. It is never lower than the user
-    made it, nor higher than the screen, where the fields scroll if there is no room.
-    """
-
-    def __init__(self, element: FieldElement, graph, parent: QWidget | None = None):
-        self._name        = element.name
-        self._description = element.description
-        # Beside each other, two formulas need more room than two numbers
-        is_wide = any(column.kind == "formula" for field in element.FIELDS for column in field.columns)
-        super().__init__(element, graph, parent, min_width=640 if is_wide else 480)
-        self._name_field.setFocus()
-
-    def _build_body(self) -> QWidget:
-        body = QWidget()
-        body.setObjectName("field_dialog_body")
-        body.setStyleSheet(f"#field_dialog_body {{ background: {PANEL_BG}; }}")
-        layout = _column(body, FORM_FIELD_GAP)
-        layout.setContentsMargins(20, 12, 20, 12)
-
-        self._name_field = _line(self._name, self._on_name)
-        self._desc_field = _line(self._description, self._on_description)
-        self._form = FieldForm(self.element, self.graph)
-        self._form.changed.connect(self._run_validation)
-        self._form.changed.connect(self._follow_fields)
-        layout.addWidget(LabelledBox("Name", self._name_field))
-        layout.addWidget(LabelledBox("Description", self._desc_field))
-        layout.addWidget(self._form)
-        layout.addStretch()
-        return body
-
-    def sizeHint(self) -> QSize:
-        """As high as the fields, also if the screen has no room for that."""
-        width = max(super().sizeHint().width(), self.minimumWidth())
-        return QSize(width, self._height_of_all(width))
-
-    def setVisible(self, visible: bool) -> None:
-        """
-        Open as high as needed, because Qt would give a new window at most two thirds of
-        the screen.
-        """
-        if not visible or self.isVisible():
-            super().setVisible(visible)
-            return
-        hint = self.sizeHint()
-        with self._without_scroll_bar():
-            self.resize(hint.width(), min(hint.height(), self._room()))
-            super().setVisible(True)
-        self._fields_height, self._own_height = hint.height(), self.height()
-        self._least_height = 0      # none that the user chose
-
-    def _follow_fields(self) -> None:
-        """To call after every change. If the fields need another height, so does the window."""
-        if not self.isVisible():
-            return
-        # Now, and not after the window was drawn, the layouts notice which fields there are
-        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
-        needed = self.sizeHint().height()
-        if needed == self._fields_height:
-            return
-        if self.height() != self._own_height:
-            self._least_height = self.height()
-        height = max(self._height_of_all(self.width()), self._least_height)
-        with self._without_scroll_bar():
-            self.resize(self.width(), min(height, self._room()))
-        self._fields_height, self._own_height = needed, self.height()
-
-        screen = self.screen().availableGeometry()
-        below  = self.frameGeometry().bottom() - screen.bottom()
-        if below > 0:
-            self.move(self.x(), max(screen.top(), self.y() - below))
-
-    def _height_of_all(self, width: int) -> int:
-        """The height of a window of this width in which nothing has to scroll."""
-        around_the_body = super().sizeHint().height() - self.findChild(QScrollArea).sizeHint().height()
-        return around_the_body + self._body_widget.heightForWidth(width)
-
-    def _room(self) -> int:
-        """The most height that the screen has for the window. Its frame is known once it is shown."""
-        title = self.style().pixelMetric(QStyle.PixelMetric.PM_TitleBarHeight)
-        frame = self.frameGeometry().height() - self.height()
-        return self.screen().availableGeometry().height() - max(title, frame)
-
-    @contextmanager
-    def _without_scroll_bar(self) -> Iterator[None]:
-        """
-        For the time in which the window gets its size. Else the bar can stay though
-        everything fits, if beside it the texts need one more line.
-        """
-        scroll = self.findChild(QScrollArea)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        yield
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-    def _on_name(self, text: str) -> None:
-        self._name = text.strip()
-        self._run_validation()
-
-    def _on_description(self, text: str) -> None:
-        self._description = text.strip()
-
-    def _validate(self) -> list[str]:
-        problems = [self._validate_name(self._name), self._form.problem()]
-        old_problem = self._form.old_problem()
-        if old_problem:
-            self._shown_errors.append(old_problem)
-        return [problem for problem in problems if problem]
-
-    def apply_changes(self) -> None:
-        # The name first, so that links that are removed are named with the new one. But
-        # formulas before it, because they were checked under the old one, and something that
-        # waits for the new one could make a loop with them. OK changes everything or nothing.
-        steps = [self._apply_name, self._apply_values]
-        if self.element.formulas():
-            steps.reverse()
-        for step in steps:
-            step()
-        editing.describe(self.graph, self.element.id, self._description)
-
-    def _apply_name(self) -> None:
-        self.removed_links += editing.rename(self.graph, self.element.id, self._name)
-
-    def _apply_values(self) -> None:
-        self.removed_links += editing.set_parameters(
-            self.graph, self.element.id, self._form.values(), self._form.outlet_rows())
 
 
 # ── One value ─────────────────────────────────────────────────────────────────
@@ -744,9 +550,6 @@ class TableEditor(QWidget):
     the user sees, and no row is left out without a word.
     """
 
-    # The words on the buttons
-    ADD, REMOVE, IMPORT = "+ Add row", "− Remove row", "Import"
-
     def __init__(self, field: Field, value: object, store: Store, words: FormulaWords):
         super().__init__()
         self._field = field
@@ -766,8 +569,8 @@ class TableEditor(QWidget):
         table.setItemDelegate(delegate)
         table.itemChanged.connect(self._on_cell_changed)
 
-        layout = _column(self, FORM_LABEL_GAP)
-        layout.addWidget(table, alignment=Qt.AlignmentFlag.AlignTop)
+        layout = _column(self, 8)
+        layout.addWidget(table)
         self._remove_button = None
         if not field.row_labels:
             buttons = QHBoxLayout()
@@ -783,10 +586,6 @@ class TableEditor(QWidget):
         """The rows as they stand, which are not to be changed."""
         return self._rows
 
-    def show_headings(self, columns: tuple[Field, ...]) -> None:
-        """Put the labels of these columns above the present ones."""
-        self._table.show_headings(columns)
-
     def old_rows(self) -> list[int | None]:
         """For each row the number that it had at first, or None if it was added."""
         return list(self._old_rows)
@@ -798,11 +597,11 @@ class TableEditor(QWidget):
         return CellDelegate(columns, words, table)
 
     def _make_buttons(self) -> list[QPushButton]:
-        self._remove_button = self._button(self.REMOVE, self._remove_row)
-        buttons = [self._button(self.ADD, self._add_row), self._remove_button]
+        self._remove_button = self._button("Remove row", self._remove_row)
+        buttons = [self._button("Add row", self._add_row), self._remove_button]
         if all(column.kind in ("number", "integer") for column in self._field.columns):
             buttons.append(self._button(
-                self.IMPORT, self._import_csv, "Take the rows from a CSV file, in place of those in the table"))
+                "Import CSV", self._import_csv, "Take the rows from a CSV file, in place of those in the table"))
         return buttons
 
     def _button(self, word: str, on_click: Callable[[], None], tip: str = "") -> QPushButton:
@@ -829,7 +628,7 @@ class TableEditor(QWidget):
                 for c, (column, cell) in enumerate(zip(self._field.columns, row)):
                     kind = _FormulaItem if column.kind == "formula" else QTableWidgetItem
                     self._table.setItem(r, c, kind(_as_text(column, cell)))
-        self._table.fit()
+        self._table.updateGeometry()
         if current >= 0:
             self._table.doItemsLayout()     # or it could not scroll to a row that is new
             self._table.setCurrentCell(current, 0)
@@ -875,9 +674,13 @@ class TableEditor(QWidget):
         self._store(self._rows)
 
     def _import_csv(self) -> None:
-        headings = [column.label for column in self._field.columns]
-        required = [column for column in self._field.columns if not column.optional]     # which come first
-        import_csv(self, f"Import {self._field.label} CSV", headings, len(required), self._replace_rows)
+        columns  = self._field.columns
+        required = [column for column in columns if not column.optional]        # which come first
+        import_csv(self, "Import CSV", [column.label for column in columns], len(required), self._take_rows)
+
+    def _take_rows(self, rows: list[list[float]]) -> None:
+        """The rows of a file."""
+        self._replace_rows(rows)
 
     def _replace_rows(self, rows: list[list[float]]) -> None:
         self._rows     = [self._whole(row) for row in rows]
@@ -887,7 +690,7 @@ class TableEditor(QWidget):
 
 
 class FieldTable(QTableWidget):
-    """As high as its rows and headings. More than FORM_TABLE_ROWS rows scroll, and long headings wrap."""
+    """A table with columns of the same width, whose headings wrap if they are long."""
 
     HEADING = int(Qt.AlignmentFlag.AlignLeft.value | Qt.AlignmentFlag.AlignVCenter.value
                   | Qt.TextFlag.TextWordWrap.value)
@@ -899,36 +702,17 @@ class FieldTable(QTableWidget):
         self.setMinimumWidth(80)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        for c in range(len(columns)):
-            self.setHorizontalHeaderItem(c, QTableWidgetItem())
-            self.horizontalHeaderItem(c).setTextAlignment(self.HEADING)
-        self.show_headings(columns)
+        for c, column in enumerate(columns):
+            heading = QTableWidgetItem(column.label)
+            heading.setToolTip(column.help or column.label)
+            heading.setTextAlignment(self.HEADING)
+            self.setHorizontalHeaderItem(c, heading)
+        self._fit_headings()
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.verticalHeader().setMinimumSectionSize(FORM_TABLE_ROW_H)
         self.verticalHeader().setDefaultSectionSize(FORM_TABLE_ROW_H)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-
-    def show_headings(self, columns: tuple[Field, ...]) -> None:
-        for c, column in enumerate(columns):
-            self.horizontalHeaderItem(c).setText(column.label)
-            self.horizontalHeaderItem(c).setToolTip(column.help or column.label)
-        self._fit_headings()
-        self.updateGeometry()
-
-    def fit(self) -> None:
-        """To call when the number of rows is another one."""
-        self.setMinimumHeight(self._height(FORM_TABLE_ROW_H))
-        self.updateGeometry()
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self._height(self._headings_height(width))
-
-    def sizeHint(self) -> QSize:
-        return QSize(super().sizeHint().width(), self.minimumHeight())
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
 
     def resizeEvent(self, event) -> None:
         self._fit_headings()
@@ -936,10 +720,6 @@ class FieldTable(QTableWidget):
 
     def _fit_headings(self) -> None:
         self.horizontalHeader().setFixedHeight(self._headings_height(self.width()))
-
-    def _height(self, headings: int) -> int:
-        rows = min(max(1, self.rowCount()), FORM_TABLE_ROWS)
-        return headings + FORM_TABLE_ROW_H * rows + 2 * self.frameWidth()
 
     def _headings_height(self, width: int) -> int:
         """In a table of this width, where every column gets the same."""
@@ -1021,14 +801,14 @@ def _column(widget: QWidget, spacing: int) -> QVBoxLayout:
 class LabelledBox(QWidget):
     """A box with its label above, its help below, and between them why its value cannot be set."""
 
-    def __init__(self, label: str, box: QWidget, help_text: str = "", bold: bool = True):
+    def __init__(self, label: str, box: QWidget, help_text: str = ""):
         super().__init__()
         self._box = box
         self._reason = RedReason()
         self._reason.hide()
         layout = _column(self, FORM_LABEL_GAP)
         if label:
-            layout.addWidget(_grey_text(label, bold=bold))
+            layout.addWidget(_grey_text(label))
         layout.addWidget(box)
         layout.addWidget(self._reason)
         if help_text:
@@ -1046,9 +826,9 @@ class LabelledBox(QWidget):
             box.style().polish(box)
 
 
-def _grey_text(text: str, bold: bool = False) -> QLabel:
+def _grey_text(text: str) -> QLabel:
     label = QLabel(text)
     label.setFont(theme.font(12))
-    label.setStyleSheet(f"color: {TEXT_SECONDARY};{' font-weight: 600;' if bold else ''}")
+    label.setStyleSheet(f"color: {TEXT_SECONDARY};")
     label.setWordWrap(True)
     return label

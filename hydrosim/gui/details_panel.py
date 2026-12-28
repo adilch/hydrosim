@@ -19,7 +19,7 @@ from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
 from hydrosim.gui.details_links import ElementLinks
 from hydrosim.gui.dialogs import PanelButton
-from hydrosim.gui.dialogs.field_dialog import FieldForm, LabelledBox
+from hydrosim.gui.dialogs.field_form import FieldForm, LabelledBox
 from hydrosim.gui.dialogs.formula_box import FormulaWindow
 from hydrosim.gui.dialogs.growing_box import GrowingBox
 from hydrosim.gui.dialogs.table_window import TableWindow
@@ -122,12 +122,12 @@ class ElementValues(QWidget):
         self.name_box.setProperty("compact", True)
         self.name_box.setAccessibleName("Name")
         self.name_box.installEventFilter(self)
-        self.name_row = LabelledBox("Name", self.name_box, bold=False)
+        self.name_row = LabelledBox("Name", self.name_box)
         self._show_name(element.name)
         self.description_box = DescriptionBox()
         self.description_box.show_text(element.description)
         self.description_box.described.connect(self._set_description)
-        self.form = FieldForm(element, graph, in_panel=True)
+        self.form = FieldForm(element, graph)
         self.form.committed.connect(self._set_value)
         self.form.table_requested.connect(self.table_requested)
         self.form.larger_requested.connect(self.larger_requested)
@@ -135,7 +135,7 @@ class ElementValues(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.FORM_FIELD_GAP)
-        for part in (self.name_row, LabelledBox("Description", self.description_box, bold=False), self.form):
+        for part in (self.name_row, LabelledBox("Description", self.description_box), self.form):
             layout.addWidget(part)
         self.description_box.textChanged.connect(layout.activate)
 
@@ -486,6 +486,18 @@ class DetailsPanel(LeavesKeyboard):
         for part in passed_over:
             part.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
+    # ── To begin with ─────────────────────────────────────────────────────────
+
+    def edit_name(self) -> None:
+        """
+        Put the keyboard into the name of the element that is shown, with the whole name selected, so
+        that typing takes its place. Nothing is done if no single element is shown.
+        """
+        if self._values:
+            self._scroll.verticalScrollBar().setValue(0)
+            self._values.name_box.setFocus()
+            self._values.name_box.selectAll()
+
     # ── Tables and formulas ───────────────────────────────────────────────────
 
     def open_table(self) -> None:
@@ -568,7 +580,7 @@ class DetailsPanel(LeavesKeyboard):
     def _show_head(self, element: ElementBase) -> None:
         entry = catalogue.entry(type(element).__name__)
         self._tile.setPixmap(entry.pixmap(theme.DETAILS_ICON))
-        self._tile.setStyleSheet(f"background: {theme.DIALOG_ICON_BG[element.category.value]}; "
+        self._tile.setStyleSheet(f"background: {theme.ICON_BG[element.category.value]}; "
                                  f"border-radius: {theme.DETAILS_TILE_R}px;")
         self._element_name.show_text(element.name)
         self._kind.show_text(entry.label)

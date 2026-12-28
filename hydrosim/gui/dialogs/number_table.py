@@ -1,6 +1,5 @@
 """
-The tables of numbers in the property dialogs. No row gets lost silently on its way
-from the cells or from a CSV file into the model.
+A table of numbers from a CSV file. No row of the file gets lost silently on its way.
 """
 from __future__ import annotations
 
@@ -10,29 +9,7 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from PyQt6.QtWidgets import QFileDialog, QMessageBox, QTableWidget, QWidget
-
-
-def read_table(table: QTableWidget, required: int) -> tuple[dict[int, list[float]], str]:
-    """
-    The rows of a table as {row number that the user sees: its numbers}, and what is
-    wrong with the first row that cannot be read, or "". Such rows and empty ones are
-    not among the rows.
-
-    required: that many cells of a row are needed; those after them may be empty, and
-              are then left out of its numbers
-    """
-    rows, problem = {}, ""
-    for r in range(table.rowCount()):
-        items = [table.item(r, c) for c in range(table.columnCount())]
-        cells = [item.text().strip() if item else "" for item in items]
-        if not any(cells):
-            continue
-        try:
-            rows[r + 1] = _numbers(cells, required)
-        except ValueError as exc:
-            problem = problem or f"Row {r + 1}: {exc}"
-    return rows, problem
+from PyQt6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 
 def import_csv(
@@ -130,13 +107,11 @@ def _what_is_needed(headings: Sequence[str], required: int) -> str:
 
 
 def _numbers(cells: list[str], required: int) -> list[float]:
-    """The numbers in a row. Raises ValueError with the reason if one cannot be read."""
-    if not all(cells[:required]):
-        raise ValueError("a number is missing")
-    for text in cells:
-        if text and _number(text) is None:
-            raise ValueError(f"'{text}' is not a number")
-    return [_number(text) for text in cells if text]
+    """The numbers in a row. Raises ValueError if one is missing or cannot be read."""
+    numbers = [_number(text) for text in cells if text]
+    if not all(cells[:required]) or None in numbers:
+        raise ValueError
+    return numbers
 
 
 def _number(text: str) -> float | None:

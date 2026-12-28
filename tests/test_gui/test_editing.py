@@ -1,11 +1,10 @@
 """Edits in the window: what the canvas shows, the model and the saved file agree."""
 import pytest
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import (
-    QApplication, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QTableWidget,
-)
+from PyQt6.QtWidgets import QApplication, QCheckBox, QMessageBox, QPushButton, QTableWidget, QWidget
 
 from hydrosim.model import editing
 from hydrosim.model.base import PortType
@@ -15,8 +14,9 @@ from hydrosim.model.elements import (
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, crowd, drag, draw_link, drop_on, edit, element, in_dialog, item, listed,
-    no_dialog, open_example, place, press, repaint, run_alone, state,
+    LEFT, add_by_click, assert_in_step, click_in, crowd, drag, draw_link, drop_on, edit, edit_table, element, fill,
+    in_dialog, in_panel, item, leave_as_it_is, listed, make_active, no_dialog, open_example, place, press, repaint,
+    run_alone, state,
 )
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -29,6 +29,10 @@ def link_between(window, source, target):
     return next(
         shown for shown in window._scene.connection_items.values()
         if (shown.connection.from_element_id, shown.connection.to_element_id) == ends)
+
+
+def set_cell(dialog, row, column, text):
+    dialog.findChild(QTableWidget).item(row, column).setText(text)
 
 
 def sources(window, name):
@@ -274,14 +278,14 @@ def assert_only_this_one_moves(window, qtbot, moves, name):
 
 
 @pytest.mark.parametrize("button", ["OK", "Cancel"])
-def test_a_card_lets_go_when_its_dialog_opens(window, qtbot, moves, button):
-    """The dialog gets the release of the double-click, the canvas never does."""
+def test_a_card_lets_go_when_its_table_opens(window, qtbot, moves, button):
+    """The window gets the release of the double-click, the canvas never does."""
     open_example(window, HAWKESBURY)
     window._canvas.zoom_to_fit()
 
     def act(dialog):
         assert window._scene.mouseGrabberItem() is None
-        (dialog._ok_btn.click if button == "OK" else dialog.reject)()
+        click_in(dialog, button)
 
     in_dialog(
         lambda: qtbot.mouseDClick(
@@ -289,6 +293,17 @@ def test_a_card_lets_go_when_its_dialog_opens(window, qtbot, moves, button):
         act)
     assert window._scene.mouseGrabberItem() is None
     assert item(window, "PET").isSelected() and not window._modified
+    assert_only_this_one_moves(window, qtbot, moves, "RunoffRate")
+
+
+def test_a_card_lets_go_when_the_panel_gets_the_keyboard(window, qtbot, moves):
+    """Here the release comes to the canvas."""
+    open_example(window, HAWKESBURY)
+    window._canvas.zoom_to_fit()
+    viewport, middle = window._canvas.viewport(), place(window, item(window, "RunoffCoeff"))
+    qtbot.mouseDClick(viewport, LEFT, pos=middle)
+    qtbot.mouseMove(viewport, middle + QPoint(40, 40))
+    assert window._scene.mouseGrabberItem() is None and not window._modified
     assert_only_this_one_moves(window, qtbot, moves, "RunoffRate")
 
 
@@ -325,7 +340,7 @@ def test_a_dialog_ends_any_drag(window, qtbot, moves, dragged):
 def test_new_elements_get_free_names(window, qtbot):
     def add():
         new = add_by_click(window, "Constant")
-        edit(window, new.name, lambda dialog: None)
+        leave_as_it_is(window, new.name)
         assert_in_step(window)
         return new.id
 
@@ -387,11 +402,11 @@ def test_a_link_that_is_refused(window, qtbot, boxes):
     assert_in_step(window)
 
 
-# ── Dialogs ───────────────────────────────────────────────────────────────────
+# ── Names in the panel ───────────────────────────────────────────────────────────────────
 
-def test_rename_in_the_dialog(window):
+def test_a_new_name(window):
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._name_field.setText("RunoffC"))
+    edit(window, "RunoffCoeff", name="RunoffC")
     assert element(window, "RunoffRate").formula == "Daily_Rainfall * RunoffC"
     assert not ModelValidator(window._graph).validate_all()
     assert len(window._graph.connections) == 14
@@ -403,18 +418,14 @@ def test_rename_in_the_dialog(window):
     (HAWKESBURY, "SoilMoisture"), (HAWKESBURY, "SoilMoisture_Plot"),
     (BLUE_MOUNTAINS, "BlueReservoir"),
 ])
-def test_every_dialog_renames(window, example, name):
+def test_every_kind_gets_a_new_name(window, example, name):
     open_example(window, example)
     outputs = list(element(window, name).output_ports)   # a chart has none
     if outputs:
         show(window, Expression("User", f"{name}.{outputs[0]} * 2"))
     links = set(window._graph.connections)
 
-    def change(dialog):
-        dialog._name_field.setText("  NewName ")
-        dialog._desc_field.setText("As measured")
-
-    edit(window, name, change)
+    edit(window, name, name="  NewName ", description="As measured")
     assert element(window, name) is None
     assert element(window, "NewName").description == "As measured"
     if outputs:
@@ -425,19 +436,16 @@ def test_every_dialog_renames(window, example, name):
 
 
 @pytest.mark.parametrize("name", ["Rain", "Store", "Lake", "Weir", "Sum"])
-def test_no_dialog_fills_an_open_input(window, name):
-    """The user removed the links. Neither a new name nor OK alone brings them back."""
+def test_no_edit_fills_an_open_input(window, name):
+    """The user removed the links. Neither a new name nor Enter alone brings them back."""
     show(window, Constant("Rain"), WaterStore("Store"), Reservoir("Lake"), Splitter("Weir", outlets=[["Town", 0.1]]),
          Expression("Sum", "1 + 1"), Expression("User", f"{name} * 2 + {name}"))
     editing.delete(window._graph, [], window._graph.connections)
     window._after_edit()
 
-    def change(dialog):
-        next(box for box in dialog.findChildren(QLineEdit) if box.text() == name).setText("NewName")
-
-    edit(window, name, lambda dialog: None)
+    leave_as_it_is(window, name)
     assert sources(window, "User") == {}
-    edit(window, name, change)
+    edit(window, name, name="NewName")
     assert element(window, "User").formula == "NewName * 2 + NewName"
     assert sources(window, "User") == {}
     assert_in_step(window)
@@ -451,7 +459,7 @@ def test_a_rename_tells_which_formulas_it_left_alone(window, boxes):
         window._graph.add_element(Expression(name, formula))
     window._after_edit()
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Rainfall"))
+    edit(window, "Rain", name="Rainfall")
     assert boxes.shown == [("Formulas left alone", (
         "The formulas of these elements still say \"Rain\":\nBad\nWorse\nLong\n"
         "They cannot be read, or would have more than 10000 characters with the new name. Change them by hand."))]
@@ -459,27 +467,27 @@ def test_a_rename_tells_which_formulas_it_left_alone(window, boxes):
     assert len(long) == 10_000 and element(window, "Long").formula == long
     assert_in_step(window)
     # Without a new name there is nothing to tell, and another spelling is the same name
-    edit(window, "Rainfall", lambda dialog: dialog._desc_field.setText("As measured"))
-    edit(window, "Bad", lambda dialog: dialog._name_field.setText("BAD"))
+    edit(window, "Rainfall", description="As measured")
+    edit(window, "Bad", name="BAD")
     assert len(boxes.shown) == 1
 
 
 def test_removed_links_and_formulas_left_alone_are_told_in_one_box(window, boxes):
-    lake = Reservoir("Lake", bathymetry=[[0.0, 0.0, 0.0], [1.0, 10.0, 5.0]])
-    show(window, lake, Expression("Level", "Lake.level"))
-    window._graph.add_element(Expression("Bad", "Lake +"))
+    """Lake and lake become one input, and it cannot keep both of their links."""
+    show(window, Constant("Lake"), Constant("Snow"), Constant("Hail"), Expression("Total", "Lake + lake"))
+    graph = window._graph
+    editing.delete(graph, [], graph.connections)
+    for source, port in (("Hail", "Lake"), ("Snow", "lake")):
+        editing.link(graph, element(window, source).id, "value", element(window, "Total").id, port)
+    graph.add_element(Expression("Bad", "Lake +"))
     window._after_edit()
     boxes.replies = [QMessageBox.StandardButton.Ok]
-
-    def change(dialog):
-        dialog._name_field.setText("Dam")
-        dialog._clear_all()
-
-    edit(window, "Lake", change)
+    edit(window, "Lake", name="Dam")
     (title, text), = boxes.shown
     assert title == "Links removed"
     assert text.splitlines() == [
-        "These links used inputs or outputs that no longer exist:", "Dam.level → Level", "Undo brings them back.", "",
+        "These links used inputs or outputs that no longer exist:", "Hail.value → Total", "Snow.value → Total",
+        "Undo brings them back.", "",
         "The formulas of these elements still say \"Lake\":", "Bad",
         "They cannot be read, or would have more than 10000 characters with the new name. Change them by hand."]
     assert_in_step(window)
@@ -489,7 +497,7 @@ def test_removed_links_and_formulas_left_alone_are_told_in_one_box(window, boxes
     lambda: Constant("Rain"), lambda: Expression("Rain", "1 + 1"), lambda: TimeSeries("Rain", data=[[0, 1]]),
     lambda: WaterStore("Rain"), lambda: Reservoir("Rain"), lambda: Lag("Rain"), lambda: TimeHistoryResult("Rain"),
 ], ids=["constant", "expression", "time series", "store", "reservoir", "fields", "chart"])
-def test_every_dialog_tells_which_links_a_rename_removed(window, qtbot, boxes, make):
+def test_every_kind_tells_which_links_a_new_name_removed(window, qtbot, boxes, make):
     """Rain and rain become one input, and it cannot keep both of their links."""
     show(window, make(), Constant("Snow"), Constant("Hail"), Expression("Total", "Rain + rain"))
     graph = window._graph
@@ -499,7 +507,7 @@ def test_every_dialog_tells_which_links_a_rename_removed(window, qtbot, boxes, m
     window._after_edit()
     before = state(window)
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    edit(window, "Rain", name="Wet")
     assert boxes.shown == [("Links removed", (
         "These links used inputs or outputs that no longer exist:\nHail.value → Total\nSnow.value → Total\n"
         "Undo brings them back."))]
@@ -515,7 +523,7 @@ def test_a_healthy_formula_is_not_listed_after_a_rename(window, boxes):
     for other in (Constant("rain"), Expression("Good", "rain * 2")):
         window._graph.add_element(other)
     window._after_edit()
-    edit(window, "Rain", lambda dialog: dialog._name_field.setText("Wet"))
+    edit(window, "Rain", name="Wet")
     assert boxes.shown == [] and element(window, "Good").formula == "rain * 2"
     assert_in_step(window)
 
@@ -524,158 +532,116 @@ def test_a_healthy_formula_is_not_listed_after_a_rename(window, boxes):
     ("", "Name is required"), ("2nd", "must start with a letter"),
     ("pet", "already used"), ("max", "its own meaning in formulas"),
 ])
-def test_a_bad_name_disables_ok(window, name, problem):
+def test_a_bad_name_is_refused(window, name, problem):
     open_example(window, HAWKESBURY)
     before = state(window)
-
-    def act(dialog):
-        dialog._units_field.setText("mm")
-        dialog._name_field.setText(name)
-        assert problem in dialog._name_err.text()
-        assert not dialog._ok_btn.isEnabled()
-        dialog._on_ok()   # as if the button were enabled
-        assert dialog.isVisible()
-
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffCoeff")), act)
+    with in_panel(window, "RunoffCoeff") as shown:
+        fill(shown.name_box, name)
+        assert problem in shown.name_row._reason.text() and shown.name_row._reason.isVisible()
+        assert state(window) == before
     assert state(window) == before
 
 
 @pytest.mark.parametrize("example, name, field, units", [
-    (HAWKESBURY, "RunoffCoeff", "_units_field", "%"),
-    (HAWKESBURY, "Daily_Rainfall", "_units_field", "inch"),
-    (HAWKESBURY, "RunoffRate", "_units_field", "inch"),
-    (HAWKESBURY, "SoilMoisture", "_units_field", "ML"),
-    (BLUE_MOUNTAINS, "BlueReservoir", "_vol_units", "GL"),
-    (BLUE_MOUNTAINS, "BlueReservoir", "_flow_units", "cfs"),
+    (HAWKESBURY, "RunoffCoeff", "units", "%"),
+    (HAWKESBURY, "Daily_Rainfall", "units", "inch"),
+    (HAWKESBURY, "RunoffRate", "output_units", "inch"),
+    (HAWKESBURY, "SoilMoisture", "units", "ML"),
+    (BLUE_MOUNTAINS, "BlueReservoir", "volume_units", "GL"),
+    (BLUE_MOUNTAINS, "BlueReservoir", "flow_units", "cfs"),
 ])
 def test_a_card_tells_new_units(window, example, name, field, units):
     """As they do when the file is opened again."""
     open_example(window, example)
-
-    def change(dialog):
-        widget = getattr(dialog, field)
-        (widget.setText if field == "_units_field" else widget.setCurrentText)(units)
-
-    edit(window, name, change)
+    edit(window, name, **{field: units})
     assert f"({units}" in item(window, name).toolTip()
     assert_in_step(window)
 
 
-# ── The reason why OK is grey ─────────────────────────────────────────────────
+# ── The reason why a value is refused ─────────────────────────────────────────
 
-def reason(dialog):
-    """
-    What the bottom bar of a dialog says, all of it, or "" if nothing. Fails if a
-    part of the text cannot be seen, or if not all of it is there and no tooltip has it.
-    """
+def reason(window, key):
+    """What stands in red below a box of the panel, all of it. Fails if a part of it cannot be seen."""
     QApplication.processEvents()
-    bar, ok = dialog._ok_btn.parentWidget(), dialog._ok_btn
-    said = [label for label in bar.findChildren(QLabel) if label.text()]
-    if not said:
+    details = window._details
+    row = details._values.name_row if key == "name" else details._values.form._rows[key]
+    label = row._reason
+    if label.isHidden():
         return ""
-    label, = said
-    needed = label.fontMetrics().boundingRect(label.rect(), 0, label.text())
-    assert label.rect().contains(needed) and label.text().count("\n") <= 1
-    assert label.visibleRegion().boundingRect() == label.rect()
-    assert dialog.rect().contains(bar.geometry()) and label.geometry().right() < ok.x()
-    if label.toolTip():
-        assert label.text().endswith("…")
-        return label.toolTip()
-    return label.text().replace("\n", " ")
+    assert label.height() >= label.heightForWidth(label.width()) and row.rect().contains(label.geometry())
+    assert details._scroll.horizontalScrollBar().maximum() == 0
+    return label.text().replace("\u200b", "")
 
 
-def scrolls_sideways(dialog):
-    return dialog.findChild(QScrollArea).horizontalScrollBar().maximum() > 0
-
-
-def spoil_chart(dialog):
-    dialog._ymin_auto.setChecked(False)
-    dialog._ymax_auto.setChecked(False)
-    dialog._ymin_spin.setValue(dialog._ymax_spin.value())
+@pytest.mark.parametrize("example, name, key, before, wrong, right, problem", [
+    (HAWKESBURY, "RunoffCoeff", "name", {}, "max", "Coefficient",
+     "Name 'max' has its own meaning in formulas and cannot be used"),
+    (HAWKESBURY, "SoilMoisture", "upper_bound", {}, "-1", "500", "Upper bound (-1) must be greater than lower bound (0)"),
+    (HAWKESBURY, "RunoffRate", "formula", {}, "Rain * RunoffCoeff", "PET * RunoffCoeff", "Unknown element(s): Rain"),
+    (HAWKESBURY, "SoilMoisture_Plot", "y_min", {"y_max": 5}, "5", "4", "Y-axis minimum (5) must be less than maximum (5)"),
+], ids=["Constant", "WaterStore", "Expression", "Chart"])
+def test_the_reason_for_a_refused_value_is_in_sight(window, example, name, key, before, wrong, right, problem):
+    open_example(window, example)
+    with in_panel(window, name) as shown:
+        for one, value in [*before.items(), (key, wrong), (key, right)]:
+            box = shown.name_box if one == "name" else shown.form._editors[one]
+            for no_value in box.findChildren(QCheckBox):
+                if no_value.isChecked():
+                    no_value.click()
+            fill(box.findChild(QWidget, "box") or box, str(value))
+            assert reason(window, one) == (problem if value == wrong else "")
 
 
 @pytest.mark.parametrize("example, name, spoil, repair, problem", [
-    (HAWKESBURY, "RunoffCoeff",
-     lambda dialog: dialog._name_field.setText("max"),
-     lambda dialog: dialog._name_field.setText("Coefficient"),
-     "Name 'max' has its own meaning in formulas and cannot be used"),
-    (HAWKESBURY, "PET",
-     lambda dialog: dialog._clear_all(),
-     lambda dialog: dialog._add_empty_row(),
+    (HAWKESBURY, "PET", lambda dialog: click_in(dialog, "Clear all"), lambda dialog: click_in(dialog, "Add row"),
      "Time series must have at least one row"),
-    (HAWKESBURY, "SoilMoisture",
-     lambda dialog: dialog._upper_spin.setValue(-1),
-     lambda dialog: dialog._unbounded_cb.setChecked(True),
-     "Upper bound must be greater than lower bound"),
-    (BLUE_MOUNTAINS, "BlueReservoir",
-     lambda dialog: dialog._table.item(0, 1).setText("1e12"),
-     lambda dialog: dialog._clear_all(),
-     "Volumes must be non-decreasing with elevation"),
-    (HAWKESBURY, "RunoffRate",
-     lambda dialog: dialog._formula_edit.setPlainText("Rain * RunoffCoeff"),
-     lambda dialog: dialog._formula_edit.setPlainText("PET * RunoffCoeff"),
-     "Unknown element(s): Rain"),
-    (HAWKESBURY, "SoilMoisture_Plot",
-     spoil_chart,
-     lambda dialog: dialog._ymax_auto.setChecked(True),
-     "Y-axis minimum must be less than maximum"),
-], ids=["Constant", "TimeSeries", "WaterStore", "Reservoir", "Expression", "Chart"])
+    (BLUE_MOUNTAINS, "BlueReservoir", lambda dialog: set_cell(dialog, 0, 1, "1e12"),
+     lambda dialog: click_in(dialog, "Clear all"), "Volumes must be non-decreasing with elevation"),
+], ids=["TimeSeries", "Reservoir"])
 def test_the_reason_for_a_grey_ok_is_in_sight(window, example, name, spoil, repair, problem):
     open_example(window, example)
 
     def act(dialog):
-        assert reason(dialog) == "" and not scrolls_sideways(dialog)
+        ok = next(one for one in dialog.findChildren(QPushButton) if one.text() == "OK")
+        assert ok.isEnabled() and dialog._reason.text() == ""
         spoil(dialog)
-        assert not dialog._ok_btn.isEnabled()
-        assert reason(dialog) == problem and not scrolls_sideways(dialog)
+        QApplication.processEvents()
+        said = dialog._reason
+        assert not ok.isEnabled() and said.text().replace("\u200b", "") == problem
+        assert said.visibleRegion().boundingRect() == said.rect() and said.geometry().right() < ok.x()
+        assert said.height() >= said.heightForWidth(said.width())
         repair(dialog)
-        assert dialog._ok_btn.isEnabled()
-        assert reason(dialog) == ""
+        assert ok.isEnabled() and dialog._reason.text() == ""
+        dialog.reject()
 
-    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
+    with in_panel(window, name):
+        in_dialog(window._details.open_table, act)
 
 
-def test_a_long_reason_is_in_the_tooltip(window):
+def test_a_long_reason_can_be_read_in_full(window):
     open_example(window, HAWKESBURY)
-
-    def act(dialog):
-        names = [f"Unknown_{n}" for n in range(60)]
-        dialog._formula_edit.setPlainText(" + ".join(names))
-        assert reason(dialog) == f"Unknown element(s): {', '.join(names)}"
-        label = dialog._ok_btn.parentWidget().findChild(QLabel)
-        assert label.toolTip() and "Unknown_1, " in label.text()
-        before = len(label.text())
-        dialog.resize(dialog.width() * 2, dialog.height())
-        assert reason(dialog) == f"Unknown element(s): {', '.join(names)}"
-        assert len(label.text()) > before
-
-        dialog._name_field.setText("")   # the first of two errors
-        assert reason(dialog) == "Name is required" and not label.toolTip()
-
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
+    names = [f"Unknown_{n}" for n in range(60)]
+    with in_panel(window, "RunoffRate") as shown:
+        fill(shown.form._editors["formula"]._text, " + ".join(names))
+        assert reason(window, "formula") == f"Unknown element(s): {', '.join(names)}"
 
 
-def test_long_names_do_not_widen_a_dialog_without_end(window):
+def test_long_names_do_not_widen_the_panel(window):
     long_name = "Rain_" * 60
     show(window, Constant("PET"), Constant(long_name), Expression(long_name + "2", "1"))
-    runoff = element(window, long_name + "2")
-
-    def act(dialog):
-        width = dialog.width()
+    width = window._details.width()
+    with in_panel(window, long_name + "2") as shown:
         for formula in (long_name + "3", f"{long_name}2 * 2"):   # the name last, and first
-            dialog._formula_edit.setPlainText(formula)
-            assert long_name in reason(dialog)
-            assert dialog.width() == width < 3000 and not scrolls_sideways(dialog)
-
-    in_dialog(lambda: window._open_property_dialog(runoff), act)
+            fill(shown.form._editors["formula"]._text, formula)
+            assert long_name in reason(window, "formula")
+            assert window._details.width() == width
 
 
-# ── The formula dialog ────────────────────────────────────────────────────────
+# ── A formula in the panel ────────────────────────────────────────────────────
 
-def test_formula_in_the_dialog(window, boxes):
+def test_a_new_formula(window, boxes):
     path = open_example(window, HAWKESBURY)
-    edit(window, "RunoffRate",
-         lambda dialog: dialog._formula_edit.setPlainText(" Daily_Rainfall * 0.25\n"))
+    edit(window, "RunoffRate", formula="Daily_Rainfall * 0.25")
     assert element(window, "RunoffRate").formula == "Daily_Rainfall * 0.25"
     assert_in_step(window)
 
@@ -687,64 +653,43 @@ def test_formula_in_the_dialog(window, boxes):
 
 def test_formula_links_new_inputs(window):
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffRate",
-         lambda dialog: dialog._formula_edit.setPlainText("PET + SoilMoisture.overflow"))
+    edit(window, "RunoffRate", formula="PET + SoilMoisture.overflow")
     assert sources(window, "RunoffRate") == {
         "PET": "PET.value", "SoilMoisture.overflow": "SoilMoisture.overflow"}
     assert_in_step(window)
 
 
-@pytest.mark.parametrize("formula, name", [
-    ("NetSoilInflow * 2", "RunoffRate"),
-    ("NetSoilInflow * 2", "Runoff"),      # a good new name does not help
-    ("RunoffRate * 2", "RunoffRate"),
-    ("Daily_Rainfall *", "RunoffRate"),
-    ("", "RunoffRate"),
-])
-def test_formula_that_loops(window, formula, name):
-    """Nothing of a refused change reaches the model, the other fields included."""
+@pytest.mark.parametrize("formula", ["NetSoilInflow * 2", "RunoffRate * 2", "Daily_Rainfall *", ""])
+def test_formula_that_loops(window, formula):
+    """Nothing of a refused formula reaches the model, and it does not stop the other values."""
     open_example(window, HAWKESBURY)
     before, runoff = state(window), element(window, "RunoffRate")
     problem = editing.formula_problem(window._graph, runoff.id, formula)
     assert problem
-
-    def act(dialog):
-        dialog._name_field.setText(name)
-        dialog._desc_field.setText("New")
-        dialog._units_field.setText("inch")
-        dialog._formula_edit.setPlainText(formula)
-        assert dialog._formula_err.text() == problem
-        assert not dialog._formula_err.isHidden()
-        assert not dialog._ok_btn.isEnabled()
-        dialog._on_ok()   # as if the button were enabled
-        assert dialog.isVisible()
-
-    in_dialog(lambda: window._open_property_dialog(runoff), act)
+    with in_panel(window, "RunoffRate") as shown:
+        fill(shown.form._editors["formula"]._text, formula)
+        assert reason(window, "formula") == problem and state(window) == before
+        make_active(window)
+        fill(shown.description_box, "New")
+        assert reason(window, "formula") == problem and runoff.description == "New"
+    window._act_undo.trigger()
     assert state(window) == before
     assert_in_step(window)
 
 
-def test_a_formula_cannot_use_its_own_new_name(window):
+def test_a_good_new_name_does_not_help_a_formula_that_loops(window):
     open_example(window, HAWKESBURY)
-    before = state(window)
-
-    def act(dialog):
-        dialog._name_field.setText("Runoff")
-        dialog._formula_edit.setPlainText("Runoff * 2")
-        assert not dialog._ok_btn.isEnabled()
-
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
-    assert state(window) == before
+    old = element(window, "RunoffRate").formula
+    with in_panel(window, "RunoffRate") as shown:
+        fill(shown.name_box, "Runoff")
+        for formula in ("NetSoilInflow * 2", "Runoff * 2"):
+            fill(shown.form._editors["formula"]._text, formula)
+            assert reason(window, "formula") and element(window, "Runoff").formula == old
 
 
 def test_new_name_and_new_formula_together(window):
     open_example(window, HAWKESBURY)
-
-    def change(dialog):
-        dialog._name_field.setText("Runoff")
-        dialog._formula_edit.setPlainText("PET * RunoffCoeff")
-
-    edit(window, "RunoffRate", change)
+    edit(window, "RunoffRate", name="Runoff", formula="PET * RunoffCoeff")
     assert sources(window, "Runoff") == {"PET": "PET.value", "RunoffCoeff": "RunoffCoeff.value"}
     assert element(window, "NetSoilInflow").formula == "Daily_Rainfall - Runoff - ActualET"
     assert not ModelValidator(window._graph).validate_all()
@@ -754,16 +699,11 @@ def test_new_name_and_new_formula_together(window):
 def test_new_name_that_another_formula_waits_for(window):
     """
     C already uses B, which nobody has. The formula is fine as long as A is not
-    called B, so OK must not stop halfway: both changes reach the model.
+    called B, and the new name is not refused after it.
     """
     show(window, Constant("Rain"), Expression("A", "Rain"), Expression("C", "B * 2"))
     a = element(window, "A")
-
-    def change(dialog):
-        dialog._name_field.setText("B")
-        dialog._formula_edit.setPlainText("C + Rain")
-
-    edit(window, "A", change)
+    edit(window, "A", formula="C + Rain", name="B")
     assert (a.name, a.formula) == ("B", "C + Rain")
     assert_in_step(window)
 
@@ -777,17 +717,8 @@ def test_an_unchanged_formula_blocks_nothing(window):
     editing.rename(window._graph, element(window, "C").id, "B")
     window._scene.sync(window._graph)
     a, links = element(window, "A"), set(window._graph.connections)
-    problem = editing.formula_problem(window._graph, a.id, a.formula)
-    assert problem
-
-    def change(dialog):
-        assert dialog._formula_err.text() == problem   # shown, but no obstacle
-        assert reason(dialog) == problem
-        dialog._name_field.setText("Sum")
-        dialog._desc_field.setText("Both")
-        dialog._units_field.setText("mm")
-
-    edit(window, "A", change)
+    assert editing.formula_problem(window._graph, a.id, a.formula)
+    edit(window, "A", name="Sum", description="Both", output_units="mm")
     assert (a.name, a.description, a.output_units) == ("Sum", "Both", "mm")
     assert a.formula == "Rain + B" and element(window, "B").formula == "Sum * 2"
     assert set(window._graph.connections) == links
@@ -798,7 +729,7 @@ def test_a_formula_with_a_deleted_input_keeps_its_text(window, qtbot):
     open_example(window, HAWKESBURY)
     item(window, "PET").setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
-    edit(window, "ActualET", lambda dialog: dialog._desc_field.setText("To do"))
+    edit(window, "ActualET", description="To do")
     assert element(window, "ActualET").formula == "min(PET, Daily_Rainfall * 0.7)"
     assert element(window, "ActualET").description == "To do"
     assert_in_step(window)
@@ -806,11 +737,11 @@ def test_a_formula_with_a_deleted_input_keeps_its_text(window, qtbot):
 
 # ── The reservoir's curve ─────────────────────────────────────────────────────
 
-def test_clearing_the_curve_in_the_dialog(window, boxes):
+def test_clearing_the_curve(window, boxes):
     path = open_example(window, BLUE_MOUNTAINS)
     curve = element(window, "BlueReservoir").bathymetry
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "BlueReservoir", lambda dialog: dialog._clear_all())
+    edit_table(window, "BlueReservoir", lambda dialog: click_in(dialog, "Clear all"))
 
     (title, text), = boxes.shown
     assert title == "Links removed"
@@ -828,10 +759,12 @@ def test_clearing_the_curve_in_the_dialog(window, boxes):
 
     # With the curve back, the formula finds its input again
     def restore(dialog):
-        for row in curve:
-            dialog._add_table_row(*row)
+        for r, row in enumerate(curve):
+            click_in(dialog, "Add row")
+            for c, value in enumerate(row):
+                set_cell(dialog, r, c, str(value))
 
-    edit(window, "BlueReservoir", restore)
+    edit_table(window, "BlueReservoir", restore)
     assert sources(window, "EvapLoss")["BlueReservoir.area"] == "BlueReservoir.area"
     assert len(boxes.shown) == 1
     assert_in_step(window)
@@ -839,7 +772,7 @@ def test_clearing_the_curve_in_the_dialog(window, boxes):
 
 def test_links_that_stay_give_no_message(window, boxes):
     open_example(window, BLUE_MOUNTAINS)
-    edit(window, "BlueReservoir", lambda dialog: dialog._initial_volume_spin.stepUp())
+    edit(window, "BlueReservoir", initial_volume=element(window, "BlueReservoir").initial_volume + 1)
     assert len(window._graph.connections) == 12
     assert boxes.shown == []
     assert_in_step(window)
@@ -858,12 +791,8 @@ def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
     before = state(window)
     assert sources(window, "X") == {"Weir": "Weir.Town"}
 
-    def remove(dialog):
-        dialog.findChild(QTableWidget).setCurrentCell(0, 0)
-        next(b for b in dialog.findChildren(QPushButton) if "Remove row" in b.text()).click()
-
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "Weir", remove)
+    edit_table(window, "Weir", lambda dialog: click_in(dialog, "Remove row"))      # the first is the current one
     press(window, qtbot, Qt.Key.Key_F5)
     ((removed, links),) = boxes.shown
     assert removed == "Links removed" and links.splitlines()[1:-1] == ["Weir.Town → X"]
@@ -887,24 +816,18 @@ def test_a_removed_link_is_an_open_input(window, qtbot, boxes):
     (HAWKESBURY, "SoilMoisture"), (HAWKESBURY, "SoilMoisture_Plot"),
     (BLUE_MOUNTAINS, "BlueReservoir"),
 ])
-def test_element_deleted_while_its_dialog_is_open(window, qtbot, example, name):
+def test_element_deleted_while_its_name_is_typed(window, qtbot, example, name):
     open_example(window, example)
     window._canvas.zoom_to_fit()
-    gone, after = element(window, name).id, []
-
-    def act(dialog):
-        editing.delete(window._graph, [gone])
-        window._scene.sync(window._graph)
-        after.append(state(window))
-        dialog._name_field.setText("Other")
-        dialog._ok_btn.click()
-        assert not dialog.isVisible()
-
-    in_dialog(
-        lambda: qtbot.mouseDClick(
-            window._canvas.viewport(), LEFT, pos=place(window, item(window, name))),
-        act)
-    assert after == [state(window)]
+    item(window, name).setSelected(True)
+    box = window._details._values.name_box
+    fill(box, "Other", leave_with=None)
+    editing.delete(window._graph, [element(window, name).id])
+    window._scene.sync(window._graph)
+    after = state(window)
+    if not sip.isdeleted(box) and box.isVisible():
+        QTest.keyClick(box, Qt.Key.Key_Return)
+    assert state(window) == after
     assert_in_step(window)
 
 

@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QTableWidget
+from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QTableWidget
 
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.canvas.connection_item import TempConnectionItem
@@ -17,9 +17,9 @@ from hydrosim.model.elements import Constant, TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import series_of
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, click_command, crowd, drag, draw_link, edit, element, in_dialog, item,
-    listed, log_text, no_dialog, offers_a_run, open_example, place, press, problems_shown, progress_shown, repaint,
-    run_alone, run_state, state, step_shown, text_field,
+    LEFT, add_by_click, assert_in_step, click_command, click_in, crowd, drag, draw_link, edit, element, fill,
+    has_table, in_dialog, in_panel, item, leave_as_it_is, listed, log_text, no_dialog, offers_a_run, open_example,
+    place, press, problems_shown, progress_shown, repaint, run_alone, run_state, state, step_shown, text_field,
 )
 from tests.test_model.test_examples import EXAMPLES
 
@@ -215,11 +215,10 @@ def test_every_kind_of_edit_can_be_undone(window, qtbot):
         press(window, qtbot, Qt.Key.Key_Delete)
 
     edits = [
-        lambda: edit(window, "RunoffCoeff", lambda d: d._name_field.setText("RunoffC")),
+        lambda: edit(window, "RunoffCoeff", name="RunoffC"),
         lambda: edit(window, "RunoffCoeff" if element(window, "RunoffCoeff") else "RunoffC",
-                     lambda d: d._value_spin.setValue(0.9)),
-        lambda: edit(window, "RunoffRate",
-                     lambda d: d._formula_edit.setPlainText("PET * 2")),
+                     value=0.9),
+        lambda: edit(window, "RunoffRate", formula="PET * 2"),
         lambda: drag(window, qtbot, item(window, "PET"), 30),
         delete_link,
         lambda: change_settings(window, 90),
@@ -247,7 +246,8 @@ def test_a_cleared_curve_comes_back(window, qtbot, boxes):
     open_example(window, BLUE_MOUNTAINS)
     before = state(window)
     boxes.replies = [QMessageBox.StandardButton.Ok]
-    edit(window, "BlueReservoir", lambda dialog: dialog._clear_all())
+    with in_panel(window, "BlueReservoir"):
+        in_dialog(window._details.open_table, lambda dialog: click_in(dialog, "Clear all", "OK"))
     assert "Undo brings them back." in boxes.shown[0][1]
     assert len(window._graph.connections) == 10
 
@@ -264,8 +264,8 @@ def test_a_cleared_curve_comes_back(window, qtbot, boxes):
 @pytest.mark.parametrize("kind", [
     "Constant", "WaterStore", "Reservoir", "Expression", "TimeHistoryResult",
 ])
-def test_ok_without_a_change_is_no_step(window, qtbot, kind):
-    edit(window, add_by_click(window, kind).name, lambda dialog: None)
+def test_enter_without_a_change_is_no_step(window, qtbot, kind):
+    leave_as_it_is(window, add_by_click(window, kind).name)
     assert window._graph.element_count == 1
     undo(window, qtbot)
     assert window._graph.element_count == 0
@@ -273,12 +273,25 @@ def test_ok_without_a_change_is_no_step(window, qtbot, kind):
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
-def test_ok_without_a_change_in_the_examples(window, boxes, path):
+def test_enter_without_a_change_in_the_examples(window, boxes, path):
     open_example(window, path.stem)
     for name in [shown.name for shown in window._graph.elements.values()]:
-        edit(window, name, lambda dialog: None)
+        leave_as_it_is(window, name)
         assert not starred(window), name
     assert not window._act_undo.isEnabled()
+
+
+def texts_of_table(window):
+    """What its cells show in the window of the table of the element that is selected."""
+    texts = []
+
+    def read(dialog):
+        table = dialog.findChild(QTableWidget)
+        texts.extend(table.item(row, column).text()
+                     for row in range(table.rowCount()) for column in range(table.columnCount()))
+
+    in_dialog(window._details.open_table, read)
+    return texts
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
@@ -288,14 +301,10 @@ def test_numbers_look_the_same_after_an_undo(window, qtbot, path):
 
     def forms():
         shown = {}
-        for shown_element in window._graph.elements.values():
-            def read(dialog, name=shown_element.name):
-                shown[name] = [line.text() for line in dialog.findChildren(QLineEdit)], [
-                    table.item(row, column).text()
-                    for table in dialog.findChildren(QTableWidget)
-                    for row in range(table.rowCount())
-                    for column in range(table.columnCount())]
-            in_dialog(lambda: window._open_property_dialog(shown_element), read)
+        for name in [one.name for one in window._graph.elements.values()]:
+            with in_panel(window, name) as values:
+                lines = [line.text() for line in values.findChildren(QLineEdit)]
+                shown[name] = lines, texts_of_table(window) if has_table(values) else []
         return shown, step_shown(window)
 
     before = forms()
@@ -312,12 +321,8 @@ def test_whole_numbers_of_a_series_look_the_same_after_an_undo(window, qtbot):
     window._after_edit()
 
     def shown():
-        cells = []
-        in_dialog(lambda: window._open_property_dialog(element(window, "Rain")),
-                  lambda dialog: cells.extend(
-                      dialog._table.item(row, column).text()
-                      for row in range(2) for column in range(2)))
-        return cells
+        with in_panel(window, "Rain"):
+            return texts_of_table(window)
 
     assert shown() == ["0", "80", "1", "2.5"]
     drag(window, qtbot, item(window, "Rain"), 20)
@@ -468,9 +473,9 @@ def test_text_fields_keep_ctrl_z(window, qtbot):
     press(window, qtbot, Qt.Key.Key_Delete)
     before = state(window)
 
-    def act(dialog):
-        for field, text in ((dialog._name_field, "RunoffRate"),
-                            (dialog._formula_edit, element(window, "RunoffRate").formula)):
+    with in_panel(window, "RunoffRate") as shown:
+        formula = shown.form.formula_box().findChild(QPlainTextEdit)
+        for field, text in ((shown.name_box, "RunoffRate"), (formula, element(window, "RunoffRate").formula)):
             read = getattr(field, "text", None) or field.toPlainText
             field.setFocus()
             assert field.hasFocus()
@@ -481,9 +486,8 @@ def test_text_fields_keep_ctrl_z(window, qtbot):
             assert read() == text
             qtbot.keyClick(field, Qt.Key.Key_Y, CTRL)
             assert read() == text + "X"
+            qtbot.keyClick(field, Qt.Key.Key_Escape)
         assert state(window) == before
-
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
 
     field = text_field(window)
     qtbot.keyClicks(field, "store")
@@ -513,8 +517,8 @@ def test_unsaved_mark(window, qtbot):
     assert not starred(window)
 
     change_settings(window, 100, accept=False)
-    in_dialog(lambda: window._open_property_dialog(element(window, "PET")),
-              lambda dialog: dialog._name_field.setText("Other"))
+    with in_panel(window, "PET") as shown:
+        fill(shown.name_box, "Other", leave_with=Qt.Key.Key_Escape)
     assert not starred(window)
     change_settings(window, 365)   # the same as before
     assert not starred(window)
@@ -622,10 +626,10 @@ def test_results_state(window, qtbot):
     run(window, qtbot)
     assert results(window) == "current"
     drag(window, qtbot, item(window, "PET"), 30)
-    edit(window, "SoilMoisture_Plot", lambda dialog: dialog._title_field.setText("Soil"))
+    edit(window, "SoilMoisture_Plot", title="Soil")
     assert results(window) == "current"
 
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.9))
+    edit(window, "RunoffCoeff", value=0.9)
     assert results(window) == "out of date"
     undo(window, qtbot)
     assert results(window) == "current"
@@ -650,7 +654,7 @@ def assert_pinned(results_store):
 def test_edit_during_a_run(window, qtbot, boxes, held_run):
     open_example(window, HAWKESBURY)
     press(window, qtbot, Qt.Key.Key_F5)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.9))
+    edit(window, "RunoffCoeff", value=0.9)
     item(window, "ShallowGroundwater").setSelected(True)
     press(window, qtbot, Qt.Key.Key_Delete)
     held_run.set()
@@ -667,7 +671,7 @@ def test_edit_during_a_run(window, qtbot, boxes, held_run):
 def test_chart_renamed_during_a_run(window, qtbot, held_run):
     open_example(window, HAWKESBURY)
     press(window, qtbot, Qt.Key.Key_F5)
-    edit(window, "SoilMoisture_Plot", lambda dialog: dialog._title_field.setText("Soil"))
+    edit(window, "SoilMoisture_Plot", title="Soil")
     held_run.set()
     qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
     assert results(window) == "current"
@@ -744,7 +748,7 @@ def test_the_bottom_line_agrees_with_the_results(window, qtbot):
     drag(window, qtbot, item(window, "PET"), 40)   # the results are still those of the model
     assert results(window) == "current" and run_state(window) == complete
 
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     assert results(window) == "out of date" and run_state(window) == "Results out of date"
     window._act_save.trigger()
     assert run_state(window) == "Saved, results out of date"
@@ -762,7 +766,7 @@ def test_the_bottom_line_during_a_run(window, qtbot, held_run):
     assert not window._act_clear.isEnabled()        # there are none yet
     press(window, qtbot, Qt.Key.Key_F5)
     assert run_state(window) == "Running, 0 %" and not window._act_clear.isEnabled()
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     assert run_state(window) == "Running, 0 %"
     window._act_save.trigger()
     assert not starred(window) and run_state(window) == "Running, 0 %"
@@ -882,10 +886,11 @@ def test_chart_added_after_the_run(window, qtbot):
     with no_dialog():
         window._canvas.element_dropped.emit("TimeHistoryResult", QPointF(0, 900))
     window._canvas.zoom_to_fit()
-    titles = []
-    in_dialog(lambda: double_click(window, qtbot, "Result_1"),
-              lambda dialog: titles.append(dialog.windowTitle()))
-    assert titles == ["Time History — Result_1"]
+    window._canvas.setFocus()
+    with no_dialog():
+        double_click(window, qtbot, "Result_1")
+    assert QApplication.focusWidget() is window._details._values.name_box
+    assert window._details._values.name_box.text() == "Result_1"
     assert not item(window, "Result_1")._has_results
 
     double_click(window, qtbot, "SoilMoisture_Plot")
@@ -909,7 +914,7 @@ def test_the_results_window_follows_the_model(window, qtbot):
                 tab._plot.ax1.get_title(loc="left"))
 
     assert titles() == (old_title, old_title)
-    edit(window, "SoilMoisture_Plot", lambda dialog: dialog._title_field.setText("Soil"))
+    edit(window, "SoilMoisture_Plot", title="Soil")
     assert titles() == ("Soil", "Soil")
     undo(window, qtbot)
     assert titles() == (old_title, old_title)
@@ -930,35 +935,36 @@ def test_the_results_window_follows_the_model(window, qtbot):
     assert not window._result_mgr.has(chart)
 
 
-def test_a_run_leaves_the_open_dialog_alone(window, qtbot, held_run):
-    """The results are filled in behind it; the keyboard stays with the dialog."""
+@pytest.mark.parametrize("where", ["name", "window of the formula"])
+def test_a_run_leaves_the_keyboard_where_it_is(window, qtbot, held_run, where):
+    """The results are filled in behind the window."""
     open_example(window, HAWKESBURY)
     press(window, qtbot, Qt.Key.Key_F5)
 
-    def act(dialog):
-        dialog._name_field.setFocus()
-        assert QApplication.focusWidget() is dialog._name_field
+    def finish_the_run(box):
+        box.setFocus()
+        assert QApplication.focusWidget() is box
         held_run.set()
         qtbot.waitUntil(window._act_run.isEnabled, timeout=20_000)
-        assert QApplication.focusWidget() is dialog._name_field
+        assert QApplication.focusWidget() is box
         assert not window._result_mgr._dashboard.isVisible()
 
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffCoeff")), act)
+    with in_panel(window, "RunoffRate") as shown:
+        if where == "name":
+            finish_the_run(shown.name_box)
+        else:
+            in_dialog(lambda: shown.edit_formula("formula"),
+                      lambda dialog: finish_the_run(dialog.findChild(QPlainTextEdit)))
     assert results(window) == "current"
 
 
 # ── From an empty canvas and back ─────────────────────────────────────────────
 
 def test_build_link_run_undo(window, qtbot, boxes):
-    def add(type_name, change):
-        edit(window, add_by_click(window, type_name).name, change)
-
-    def type_into(field, text):
-        field.selectAll()
-        qtbot.keyClicks(field, text)
-
-    add("Constant", lambda dialog: type_into(dialog._name_field, "Rain"))
-    add("TimeHistoryResult", lambda dialog: type_into(dialog._title_field, "Flows"))
+    add_by_click(window, "Constant")
+    qtbot.keyClicks(QApplication.focusWidget(), "Rain")
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    edit(window, add_by_click(window, "TimeHistoryResult").name, title="Flows")
     drag(window, qtbot, item(window, "Result_1"), 60, 260)   # to the right of the constant
     draw_link(window, qtbot, "Rain", "value", "Result_1", "series_1")
     assert len(window._graph.connections) == 1

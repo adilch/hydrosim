@@ -306,15 +306,16 @@ class HydroView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self._still_pans(event):
-            event.accept()
+        """Only the left button has one. For another, or for one that moves the view, it is a press like any other."""
+        if self._still_pans(event) or event.button() != Qt.MouseButton.LeftButton or self._space_held:
+            self.mousePressEvent(event)
             return
         place = event.position().toPoint()
-        if event.button() == Qt.MouseButton.LeftButton and not self._space_held and not self.items(place):
+        if self.items(place):
+            super().mouseDoubleClickEvent(event)
+        else:
             self.empty_double_clicked.emit(self.mapToScene(place))
             event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if self._still_pans(event):

@@ -15,8 +15,6 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QColorDialog
 
 from hydrosim.engine.results import ResultsStore
-from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
-from hydrosim.gui.dialogs.waterstore_dialog import WaterStoreDialog
 from hydrosim.gui.results import hydrograph_widget
 from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.gui.results.statistics_view import number_texts
@@ -28,7 +26,7 @@ from hydrosim.model.elements import (
 )
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.test_gui.conftest import click_command
+from tests.test_gui.conftest import click_command, in_panel, leave_as_it_is
 from tests.test_gui.test_look import cut_off
 from tests.test_gui.test_many_runs import lake_model, set_runs, start
 from tests.test_gui.test_undo import run
@@ -489,7 +487,7 @@ def test_damaged_units_of_a_store(window, qtbot, home, units):
     table = tab._table._model
     assert [table.headerData(column, Qt.Orientation.Horizontal) for column in range(1, table.columnCount())] == names
 
-    for name, dialog_class, level in (("Dam", WaterStoreDialog, "storage"), ("Lake", ReservoirDialog, "volume")):
+    for name, level in (("Dam", "storage"), ("Lake", "volume")):
         store = window._graph.get_element_by_name(name)
         *_, inputs, outputs = window._scene.element_items[store.id].toolTip().split("\n")
         ports = dict(re.fullmatch(r"(\w+)(.*)", port).groups()
@@ -497,12 +495,13 @@ def test_damaged_units_of_a_store(window, qtbot, home, units):
         assert len(ports) == 5
         assert ports.pop(level) == (" (ML)" if right else "")
         assert set(ports.values()) == {" (ML/day)" if right else ""}
-        dialog, before = dialog_class(store, window._graph, window), store.to_dict()
-        qtbot.addWidget(dialog)
-        shown = ([dialog._units_field.text()] if name == "Dam" else
-                 [dialog._vol_units.currentText(), dialog._flow_units.currentText()])
-        assert shown == (["ML", "ML/day"][:len(shown)] if right else ["-"] * len(shown))
-        dialog.apply_changes()
+        before = store.to_dict()
+        with in_panel(window, name) as shown:
+            boxes = shown.form._editors
+            units = ([boxes["units"].text()] if name == "Dam" else
+                     [boxes["volume_units"].currentText(), boxes["flow_units"].currentText()])
+        assert units == (["ML", "ML/day"][:len(units)] if right else ["-"] * len(units))
+        leave_as_it_is(window, name)
         assert store.to_dict() == before
 
 

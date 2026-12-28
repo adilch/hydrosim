@@ -24,7 +24,7 @@ from hydrosim.model.elements.plain_element import PlainElement
 from hydrosim.model.fields import Field, amount_errors, is_finite
 from hydrosim.model.rounding import is_on, without_rounding
 
-# Common unit presets shown in the dialog dropdowns
+# The units that can be chosen
 VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
 FLOW_UNITS   = ["m3/day", "ML/day", "GL/day", "m3/s", "ML/s", "cfs"]
 
@@ -115,7 +115,7 @@ class Reservoir(PlainElement):
 
     def rebuild_output_ports(self) -> None:
         """
-        Called by the dialog after bathymetry data changes to update which
+        To call after bathymetry data changes to update which
         output ports are available. Canvas card must be refreshed after this.
         """
         self._output_ports.pop("level", None)

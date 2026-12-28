@@ -79,10 +79,10 @@ def a_rename(window, qtbot):
 
 
 def a_value(window, qtbot):
-    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(1234.5))
+    edit(window, "Rain", value=1234.5)
     yield
     for start in (150.0, 0.0, 75.0):
-        edit(window, "Lake", lambda dialog: dialog._initial_spin.setValue(start))
+        edit(window, "Lake", initial_storage=start)
         yield
     element(window, "Lake").upper_bound = None      # its bar is empty then
     window._after_edit()
@@ -165,7 +165,7 @@ def an_undo_and_a_redo_of_a_name(window, qtbot):
 
 
 def an_undo_and_a_redo_of_a_value(window, qtbot):
-    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(12.5))
+    edit(window, "Rain", value=12.5)
     yield
     window._act_undo.trigger()
     yield
