@@ -25,6 +25,7 @@ TOOLTIP_BG     = "#1A1A2E"
 # ── Text ───────────────────────────────────────────────────────────────────────
 TEXT_PRIMARY   = "#1A1A2E"
 TEXT_SECONDARY = "#6B7280"
+TEXT_SECONDARY_ACTIVE = "#565E6C"   # the same on SURFACE_ACTIVE, on which that is too pale
 TEXT_TERTIARY  = "#9CA3AF"   # of something that is off
 TEXT_FAINT     = "#C2C7D0"   # an icon of something that is off
 ON_ACCENT      = "#FFFFFF"   # on blue, green or the dark of a tooltip
@@ -171,8 +172,32 @@ POINTER_MESSAGE_GAP = 14    # below and beside the pointer
 # ── The box that adds an element ───────────────────────────────────────────────
 ADD_BOX_W    = 240
 ADD_BOX_H    = 340  # at most, a longer list scrolls
-ADD_BOX_ICON = 18
+ADD_BOX_ICON = 18   # in every PickBox, like the gap
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
+
+# ── The search ─────────────────────────────────────────────────────────────────
+SEARCH_W     = 480
+SEARCH_ROWS  = 10   # at most, a longer list scrolls
+SEARCH_ROW_H = 28
+SEARCH_PAD   = 8    # at both ends of a row, and between its icon, its text and its note
+SEARCH_TOP   = 6    # between the tabs and the box
+
+# ── The page at the start ──────────────────────────────────────────────────────
+START_W            = 968   # of what is on it, at most
+START_NARROW       = 760   # below this width of the page, one column stands below the other
+START_MARGIN       = 28    # around all of it
+START_COLUMN_GAP   = 24
+START_PART_GAP     = 20    # between two parts of a column
+START_ROW_PAD_H    = 10    # between the edge of a row and what is in it
+START_ROW_PAD_V    = 6
+START_ROW_GAP      = 10    # between the icon, the texts and the keys
+START_LEAST        = 48    # the least width of a text that is shortened
+START_ICON         = 20
+START_LOGO         = 44
+START_TITLE_SIZE   = 24    # of the letters
+START_HEADING_SIZE = 14
+START_NAME_SIZE    = 13
+START_LINE_SIZE    = 12    # below a name
 
 # ── The panel at the right of the canvas ───────────────────────────────────────
 DETAILS_W         = 280  # at first
@@ -187,6 +212,9 @@ DETAILS_ICON      = 18
 DETAILS_LINK_H    = 22   # a row with a link, and its button
 DETAILS_LINK_ICON = 14
 DETAILS_LINK_GAP  = 6    # between two parts of the row
+DETAILS_SIGN      = 16   # of an error or a warning
+DETAILS_SIGN_GAP  = 8    # between it and its sentence
+DETAILS_PROBLEM_GAP = 8  # between two problems
 DETAILS_TEXT_ROWS = 4    # of the description of the model, at most. A longer one scrolls
 
 # ── Zoom ───────────────────────────────────────────────────────────────────────

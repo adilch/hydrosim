@@ -80,39 +80,16 @@ def apply_look(app) -> None:
     app.setStyleSheet(theme.stylesheet())
 
 
-def offer_a_model(window) -> None:
-    """
-    To call before the window is shown: offer to restore an autosave. Without one,
-    offer an example at the first start, which is the one without preferences.
-    """
-    if window.check_autosave_recovery() or window._prefs_path().exists():
-        return
-
-    from PyQt6.QtWidgets import QMessageBox
-    from hydrosim.gui import examples
-    reply = QMessageBox.question(
-        window,
-        "Welcome to HydroSim v0.1.0",
-        "Welcome!\n\nWould you like to open a small example model to get started?\n"
-        "You find all examples later in Home > Examples.",
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.Yes,
-    )
-    # An example is no recent file, so opening it would not leave any preferences
-    window._save_prefs(window._load_prefs())
-    if reply == QMessageBox.StandardButton.Yes:
-        window._load_file(examples.EXAMPLES[examples.FIRST])
-
-
 def main() -> None:
     os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "1"
 
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import Qt
+    from hydrosim import __version__
 
     app = QApplication(sys.argv)
     app.setApplicationName("HydroSim")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion(__version__)
     app.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
@@ -123,7 +100,7 @@ def main() -> None:
     from hydrosim.gui.main_window import MainWindow
     window = MainWindow()
     faults.report_to(window.report_fault)
-    offer_a_model(window)
+    window.show_start_page()
     window.show()
     sys.exit(app.exec())
 

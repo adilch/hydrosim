@@ -40,13 +40,19 @@ class Row:
     element_id: str | None = None
 
 
-_SIGNS = {      # colour, and what it means in a word
+SIGNS = {      # colour, and what it means in a word
     "error":       (theme.ERR_DARK, "Error"),
     "warning":     (theme.WARN_DARK, "Warning"),
     "note":        (theme.TEXT_SECONDARY, "Note"),
     "no_problems": (theme.OK_DARK, ""),
 }
-_SIGN_OF = {Level.ERROR: "error", Level.WARNING: "warning", Level.NOTE: "note"}
+SIGN_OF = {Level.ERROR: "error", Level.WARNING: "warning", Level.NOTE: "note"}
+
+
+def rows_of(told: Sequence[Problem]) -> list[Row]:
+    """A row for each of these, in their order."""
+    return [Row(SIGN_OF[problem.level], sentences(problem.text), sentences(problem.advice), problem.element_id)
+            for problem in told]
 
 
 class _Rows(QAbstractListModel):
@@ -68,7 +74,7 @@ class _Rows(QAbstractListModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return " ".join(filter(None, (row.text, row.advice)))
         if role == Qt.ItemDataRole.AccessibleTextRole:
-            word = _SIGNS[row.sign][1] if row.sign else ""
+            word = SIGNS[row.sign][1] if row.sign else ""
             return ": ".join(filter(None, (word, " ".join(filter(None, (row.text, row.advice))))))
         if role == Qt.ItemDataRole.ToolTipRole and row.element_id:
             return "Click, or press Enter, to show this element"
@@ -124,7 +130,7 @@ class _RowPainter(QStyledItemDelegate):
             painter.drawRect(place.adjusted(0, 0, -1, -1))
         x, y = place.left() + (self.LEFT if row.sign else 12), place.top() + self.ABOVE
         if row.sign:
-            painter.drawPixmap(place.left() + 12, y + 1, icons.pixmap(row.sign, 16, _SIGNS[row.sign][0]))
+            painter.drawPixmap(place.left() + 12, y + 1, icons.pixmap(row.sign, 16, SIGNS[row.sign][0]))
         painter.setPen(QColor(theme.TEXT_PRIMARY if row.sign else theme.TEXT_SECONDARY))
         painter.setFont(self._font if row.sign else self._bold)
         painter.drawStaticText(QPointF(x, y), text)
@@ -341,10 +347,6 @@ class ProblemList(LeavesKeyboard):
         The problems of the model, and below them what the last run said about itself, such as why
         it failed. Both in their order.
         """
-        def rows_of(told: Sequence[Problem]) -> list[Row]:
-            return [Row(_SIGN_OF[problem.level], sentences(problem.text), sentences(problem.advice), problem.element_id)
-                    for problem in told]
-
         rows = rows_of(problems)
         if of_the_run:
             rows += [Row("", OF_THE_RUN), *rows_of(of_the_run)]

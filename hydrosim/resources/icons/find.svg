@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A lens over the lines of a list -->
+  <path d="M2.6 4.4h5M2.6 9h3M2.6 13.6h4.4"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12.2 4.2a4.4 4.4 0 1 0 0 8.8a4.4 4.4 0 1 0 0-8.8z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M15.4 11.8l2 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+</svg>

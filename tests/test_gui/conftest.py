@@ -28,7 +28,8 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QToolButton, QWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QToolButton,
+    QWidget,
 )
 
 from hydrosim.__main__ import apply_look
@@ -101,6 +102,7 @@ def boxes(monkeypatch) -> Boxes:
     stand_in = Boxes()
     for name in ("question", "warning", "critical", "information"):
         monkeypatch.setattr(QMessageBox, name, stand_in.message)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: stand_in.message(box.parent(), box.windowTitle(), box.text()))
     for name in ("getSaveFileName", "getOpenFileName"):
         monkeypatch.setattr(QFileDialog, name, stand_in.file)
     return stand_in
@@ -111,10 +113,9 @@ def window(qtbot, home, boxes) -> MainWindow:
     """
     The main window, shown, with an empty model.
 
-    The welcome question of the first start does not come up, though the home
-    folder is new: hydrosim.__main__.offer_a_model() asks it, or offers to restore
-    an autosave, before the window is shown. The fixture makes the window itself. A
-    test that calls offer_a_model() must put the answer in boxes.replies.
+    The start page does not lie over the canvas: hydrosim.__main__.main() calls
+    show_start_page() before the window is shown, and the fixture makes the window
+    itself. A test of the page calls it too.
     """
     main_window = MainWindow()
     main_window.show()
@@ -488,6 +489,19 @@ def click_command(window: MainWindow, command: Command) -> None:
     ribbon.show_tab(name)
     assert button.isVisible() and button.isEnabled(), command.toolTip()
     QTest.mouseClick(button, LEFT)
+
+
+def on_the_page(window: MainWindow, name: str) -> QPushButton:
+    """The button of the start page with this word, or with this name of a file or an example."""
+    return next(button for button in window._start_page.findChildren(QPushButton)
+                if button.accessibleName() == name and button.isVisibleTo(window._start_page))
+
+
+def offered(window: MainWindow) -> str | None:
+    """What the start page says about an autosave, without the places where a long name may be broken."""
+    page = window._start_page
+    said = [label.text().replace("\u200b", "") for label in page.findChildren(QLabel) if label.isVisibleTo(page)]
+    return next((text for text in said if text.startswith("Unsaved changes")), None)
 
 
 def element_button(window: MainWindow, type_name: str) -> ElementButton:

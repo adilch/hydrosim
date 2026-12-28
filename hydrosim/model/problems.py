@@ -10,7 +10,7 @@ from enum import IntEnum
 
 from hydrosim.model.base import WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW, WARN_RUN_ONCE, SimulationSettings
 from hydrosim.model.graph import ModelGraph
-from hydrosim.model.validator import WARN_ISOLATED_ELEMENT, ModelValidator
+from hydrosim.model.validator import WARN_ISOLATED_ELEMENT, LeftOutWarning, ModelValidator, without_name
 
 
 class Level(IntEnum):
@@ -25,6 +25,7 @@ class Problem:
     text:       str                 # what is wrong. Without a full stop at the end, as the advice
     advice:     str = ""            # what to do
     element_id: str | None = None   # where
+    also:       tuple[Problem, ...] = ()    # each fault of an element that is left out, which `text` names together
 
 
 _NOTES = {WARN_ISOLATED_ELEMENT, WARN_MISSING_DESCRIPTION, WARN_NOTHING_TO_SHOW, WARN_RUN_ONCE}
@@ -41,9 +42,17 @@ def problems_of(graph: ModelGraph, settings: SimulationSettings) -> list[Problem
     found = [(Level.ERROR, error) for error in validator.check_steps(settings) + validator.validate_all(settings)]
     found += [(Level.NOTE if warning.code in _NOTES else Level.WARNING, warning)
               for warning in validator.get_warnings(settings)]
-    problems = [Problem(level, it.message, it.suggestion, it.element_id) for level, it in found]
+    problems = [Problem(level, it.message, it.suggestion, it.element_id,
+                        _faults_of(it, graph) if isinstance(it, LeftOutWarning) else ()) for level, it in found]
     place = {element_id: n for n, element_id in enumerate(graph.elements)}
     return sorted(problems, key=lambda p: (-p.level, place.get(p.element_id, len(place))))
+
+
+def _faults_of(warning: LeftOutWarning, graph: ModelGraph) -> tuple[Problem, ...]:
+    """They are warnings, as they stop no run while the element is left out."""
+    name = graph.get_element(warning.element_id).name
+    return tuple(Problem(Level.WARNING, without_name(fault.message, name), fault.suggestion, warning.element_id)
+                 for fault in warning.faults)
 
 
 def counted(problems: Iterable[Problem]) -> int:

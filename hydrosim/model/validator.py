@@ -47,6 +47,12 @@ _MOST_SHOWN = 5
 _ROUNDED = 1e-4
 
 
+@dataclass
+class LeftOutWarning(ValidationWarning):
+    """That an element is not linked. `faults` are the errors that it would give if it was, which its message names."""
+    faults: tuple[ValidationError, ...] = ()
+
+
 @dataclass(frozen=True)
 class _Name:
     """A name in the formulas of an element, which is one of its inputs."""
@@ -367,12 +373,11 @@ class ModelValidator:
                 continue
             message = f"'{el.name}' is not linked and is left out"
             if errors:
-                problems = (error.message.removeprefix(f"'{el.name}': ") for error in errors)
-                message += f". It also needs attention: {'; '.join(problems)}"
+                message += f". It also needs attention: {'; '.join(without_name(e.message, el.name) for e in errors)}"
             advice = [error.suggestion for error in errors if error.suggestion]
             link   = f"Link {_quoted([el.name]) if advice else 'it'}, or delete it if it is not needed"
-            warnings.append(ValidationWarning(
-                WARN_ISOLATED_ELEMENT, el.id, message, sentences(*advice, link).removesuffix(".")))
+            warnings.append(LeftOutWarning(
+                WARN_ISOLATED_ELEMENT, el.id, message, sentences(*advice, link).removesuffix("."), tuple(errors)))
         return warnings
 
     def _warn_nothing_to_show(self) -> list[ValidationWarning]:
@@ -561,6 +566,11 @@ def _last_row_needed(times: list[float], last_step: float) -> float | None:
 
 
 # ── Parts of the texts ────────────────────────────────────────────────────────
+
+def without_name(text: str, name: str) -> str:
+    """What is wrong with an element, for a place that names it already."""
+    return text.removeprefix(f"'{name}': ")
+
 
 def _formula(element: ElementBase) -> str:
     return "The formula" if len(element.formulas()) == 1 else "A formula"

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from itertools import pairwise
 
-from PyQt6.QtCore import QEvent, QLocale, Qt, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, QPoint, Qt, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
@@ -18,17 +18,20 @@ from PyQt6.QtWidgets import (
 from hydrosim.gui import catalogue
 from hydrosim.gui.bottom_line import ShortenedText, time_text
 from hydrosim.gui.details_links import ElementLinks
+from hydrosim.gui.details_problems import PageProblems, rows_by_element
 from hydrosim.gui.dialogs import PanelButton
 from hydrosim.gui.dialogs.field_form import FieldForm, LabelledBox
 from hydrosim.gui.dialogs.formula_box import FormulaWindow
 from hydrosim.gui.dialogs.growing_box import GrowingBox, make_room
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.keyboard import LeavesKeyboard, ends_typing, is_undo_of_window
+from hydrosim.gui.problem_list import Row
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.base import ElementBase, SimulationSettings
 from hydrosim.model.fields import number_text
 from hydrosim.model.graph import ModelGraph
+from hydrosim.model.problems import Problem
 from hydrosim.model.validator import ModelValidator
 
 
@@ -138,6 +141,10 @@ class ElementValues(QWidget):
         for part in (self.name_row, LabelledBox("Description", self.description_box), self.form):
             layout.addWidget(part)
         self.description_box.textChanged.connect(layout.activate)
+
+    @property
+    def element(self) -> ElementBase:
+        return self._element
 
     def is_for(self, element_id: str) -> bool:
         return self._element.id == element_id
@@ -304,6 +311,7 @@ class DetailsPanel(LeavesKeyboard):
         self.setMaximumWidth(theme.DETAILS_W_MAX)
         self._graph: ModelGraph | None = None       # of the model that is shown
         self._is_setting = False                    # what is typed
+        self._problems: dict[str | None, list[Row]] = {}    # as rows_by_element() gives them
 
         self._model_page     = self._build_model_page(run_settings)
         self._element_page   = self._build_element_page()
@@ -339,6 +347,8 @@ class DetailsPanel(LeavesKeyboard):
         self._step     = self._value()
         self._settings = PanelButton(run_settings)
         layout.addWidget(self._name)
+        self._of_the_model = PageProblems()
+        layout.addWidget(self._of_the_model)
         for label, shown in (("Description", self._description), ("Run period", self._period),
                              ("Time step", self._step)):
             layout.addLayout(self._labelled(label, shown))
@@ -362,6 +372,8 @@ class DetailsPanel(LeavesKeyboard):
         head.addWidget(self._tile)
         head.addLayout(texts, stretch=1)
         layout.addLayout(head)
+        self._of_the_element = PageProblems()
+        layout.addWidget(self._of_the_element)
         self._values: ElementValues | None = None       # those of the element that is shown, above its links
         self._links = ElementLinks()
         self._links.element_requested.connect(self.element_requested)
@@ -438,6 +450,7 @@ class DetailsPanel(LeavesKeyboard):
         old = self._show_values(graph, element)
         if element and (self._links.show_element(graph, element) or self._values is not shown_before):
             self._set_tab_order()
+        self._show_own_problems(element)
         if page is self._model_page:
             self._name.show_text(name)
             self._period.setText(period_text(settings))
@@ -452,6 +465,34 @@ class DetailsPanel(LeavesKeyboard):
             old.deleteLater()
         for links in (self._links.coming_in, self._links.going_out):
             make_room(links)        # or the bar is there for a moment, for the rows of the element before
+
+    def show_problems(self, problems: Sequence[Problem]) -> None:
+        """
+        Show those of what is selected, now and after the selection changes. To call with all that
+        count now, after show_model(): an element has the name in them that it has in the panel.
+        After a rename they have the new one with the next check. The box that has the keyboard
+        stays in sight, if it was.
+        """
+        box = self._field_with_keyboard()
+        was_in_sight = box is not None and self._out_of_sight(box) == 0
+        self._problems = rows_by_element(problems, self._graph)
+        self._show_own_problems(self._values.element if self._values else None)
+        if was_in_sight:
+            bar = self._scroll.verticalScrollBar()
+            bar.setValue(bar.value() + self._out_of_sight(box))
+
+    def _out_of_sight(self, box: QWidget) -> int:
+        """How far the page has to scroll until all of a box can be seen, upwards if below 0."""
+        QCoreApplication.sendEvent(self._scroll, QEvent(QEvent.Type.LayoutRequest))    # else the page has its old height
+        view  = self._scroll.viewport()
+        above = box.mapTo(view, QPoint()).y()
+        below = above + box.height() - view.height()
+        return above if above < 0 else max(0, min(above, below))
+
+    def _show_own_problems(self, element: ElementBase | None) -> None:
+        """Those of the element that is shown, and on the page of the model those of no element."""
+        self._of_the_model.show_rows(self._problems.get(None, []))
+        self._of_the_element.show_rows(self._problems.get(element.id, []) if element else [])
 
     def _is_shown(self, page: QWidget, element: ElementBase | None) -> bool:
         """Whether the panel shows this page already, and on it this element."""

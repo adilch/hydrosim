@@ -505,7 +505,8 @@ def test_no_key_in_the_field_is_a_shortcut_of_the_window(window, qtbot):
     assert box._field.text() != "a b"
     for command in window.actions():
         for keys in command.shortcuts():
-            if keys.toString() != "Esc":
+            # The two keys of Find mean nothing in the field: they open the search, as test_search.py proves
+            if keys.toString() not in ("Esc", "Ctrl+K", "Ctrl+F"):
                 key(keys[0].key(), keys[0].keyboardModifiers())
     for one in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace, Qt.Key.Key_Space, Qt.Key.Key_Delete):
         key(one)

@@ -4,7 +4,7 @@ A HydroSim model is made of elements and of links between them. This guide says 
 
 The guide is written for people who know water. You need no programming. If you know GoldSim, each section names the element that does the same there.
 
-- [The window](#the-window): tabs, bottom line, list of problems
+- [The window](#the-window): start page, tabs, search, bottom line, list of problems
 - [Building a model](#building-a-model): cards, adding, linking, selecting, copying, tidying up
 - [The details panel](#the-details-panel): setting values, tables, links of an element
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
@@ -24,15 +24,36 @@ The model lies on the canvas: a card for each element and a line for each link. 
 
 | Tab | What you find there |
 |---|---|
-| **Home** | New, open and save, the examples, undo, redo, delete, copy and paste |
+| **Home** | New, open and save, the examples, undo, redo, delete, copy and paste, find |
 | **Build** | The elements, and *Tidy up* |
 | **Run** | The settings of a run, check, run and stop |
 | **Results** | The charts, and their values as CSV files |
 | **View** | Zoom, the details panel and the log |
 
-*Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
+*Find*, *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
 How to put elements on the canvas and link them is in [Building a model](#building-a-model). How to set their values is in [The details panel](#the-details-panel).
+
+**The start page** comes first when you start HydroSim. It lies over the canvas and the details panel, and offers what you can begin with:
+
+- *New model* starts with an empty model, and *Open a model* asks for a file. They do the same as **Home > New** and **Home > Open**.
+- *Recent* lists up to five models that you had open last, the newest at the top. Below each name stands its folder. Rest the mouse on it to read the whole path.
+- *Examples* are the models that come with HydroSim. Each opens as a new model.
+
+HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you could save them, the top of the page offers the copy that it kept of your changes, which can be up to 5 minutes old. *Restore* opens it, and you save it under a name of your own. *Delete* asks first, and then removes the copy for good. If you do neither, the copy is offered again at the next start. If several copies were kept, the page offers the newest, and after *Delete* the next one.
+
+![The start page with two recent models and unsaved changes](guide_start.png)
+
+The page goes as soon as there is a model to work on, or when you open the list of problems. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
+
+**The search** opens with Ctrl+K or Ctrl+F, or with **Home > Find**. It finds an element by its name, or a command by its word. A box comes up below the tabs. Type a part of a name or a word, and the list below it shows what has it:
+
+- The elements of the model, each with its kind. Choose one to select it and bring it to the middle of the canvas.
+- The commands, each with its tab. A command is also found by what its tooltip says: "timestep" finds *Settings*. One that is off is grey, with the reason beside it, and cannot be chosen.
+- The kinds of elements: "res" finds *Add Reservoir*, which adds one as a click in the **Build** tab does.
+- The examples, and the recent models by the names of their files.
+
+Enter chooses the marked row, and the arrow keys go to another one. A click on a row chooses it too. Escape or a click beside the box closes it.
 
 **The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 
@@ -107,9 +128,11 @@ To move the view, hold the middle button, or the space bar and the left button, 
 
 The panel at the right of the canvas shows what is selected, and you change it there. Click a card, and the panel shows the element: its name, its description and its settings, and below them its links.
 
-![The model "Hawkesbury_Water_Balance_2020" with the Water Store "SoilMoisture" selected](guide_details.png)
+![The model "Hawkesbury water balance" with the Water Store "SoilMoisture" selected](guide_details.png)
 
 If nothing is selected, the panel shows the model: its name, its description, the run period and the time step. *Settings* opens the same window as **Run > Settings**. If you select several cards, or a link, the panel says how many, with the buttons *Copy* and *Delete*.
+
+Below the name of the element stands what is wrong with it, with the signs of an error and a warning as in the list of problems, and below the name of the model what is wrong with no single element. An element without any link has its faults there too, as warnings, because it is left out of a run.
 
 **View > Details** or F4 hides the panel and shows it again. Drag its left edge to make it wider or narrower.
 

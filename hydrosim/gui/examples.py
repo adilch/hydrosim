@@ -1,4 +1,4 @@
-"""The models that come with HydroSim, for Home > Examples and the first start."""
+"""The models that come with HydroSim, for Home > Examples and the start page."""
 from __future__ import annotations
 
 import os
@@ -6,14 +6,25 @@ from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parents[1] / "resources" / "examples"
 
-# In the order of the menu. An opened example has its name until it is saved
+# In the order of the menu and of the page. An opened example has its name until it is saved
 EXAMPLES: dict[str, Path] = {
     "Simple water balance": FOLDER / "simple_water_balance.hydrosim",
+    "Hawkesbury water balance": FOLDER / "Hawkesbury_Water_Balance_2020.hydrosim",
+    "Blue Mountains reservoir": FOLDER / "BlueMountains_Reservoir_2020.hydrosim",
     "Water supply system": FOLDER / "water_supply_system.hydrosim",
 }
 
-# What the first start offers: small enough to be understood at a glance
-FIRST = "Simple water balance"
+# What each example shows, in one sentence without a full stop
+ABOUT: dict[str, str] = {
+    "Simple water balance":
+        "Rain, runoff and one soil store over a year: five elements to start with",
+    "Hawkesbury water balance":
+        "A catchment with a soil store and shallow groundwater, day by day through 2020",
+    "Blue Mountains reservoir":
+        "A reservoir whose level and area follow its volume, with runoff in and evaporation out",
+    "Water supply system":
+        "A dam that supplies a town and a farm, in 100 runs with random rain",
+}
 
 
 def is_among_the_examples(path: Path) -> bool:

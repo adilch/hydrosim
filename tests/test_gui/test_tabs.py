@@ -26,7 +26,7 @@ from tests.test_gui.test_undo import CTRL, HAWKESBURY, results, run, undo
 
 # The words of each tab, in groups. Those of Build are the elements, which are no commands, and one command
 TABS = {
-    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste"],
+    "Home": [["New", "Open", "Recent", "Examples", "Save", "Save as"], ["Undo", "Redo", "Delete", "Copy", "Paste", "Find"],
              ["About", "Exit"]],
     "Build": [["Constant", "Time Series", "Lookup Table", "Schedule", "Random Value", "Rain Generator"],
               ["Water Store", "Reservoir", "Running Total", "Pool"],
@@ -42,6 +42,7 @@ KEYS = {
     "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
     "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "F4": "Details", "Ctrl+L": "Log",
+    "Ctrl+K": "Find", "Ctrl+F": "Find",
 }
 
 # Why commands are off
@@ -139,7 +140,7 @@ def test_the_tabs_and_their_words(real_font, window):
         assert shown == groups
     top = [button.text() for button in window._ribbon.findChildren(QToolButton)
            if button.isVisible() and button.mapTo(window._ribbon, QPoint()).y() < 32]
-    assert top == ["Save", "Undo", "Redo", "Run"]
+    assert top == ["Find", "Save", "Undo", "Redo", "Run"]
 
 
 def test_every_command_belongs_to_the_window(window):
@@ -445,7 +446,7 @@ def test_save_is_always_on(window, qtbot, boxes, home):
     """Without a change too: it writes the file again, and says so."""
     path = home / "mine.hydrosim"
     assert window._act_save.isEnabled()
-    window._on_open_example(examples.FIRST)
+    window._on_open_example(next(iter(examples.EXAMPLES)))
     assert not window._modified and window._act_save.isEnabled()
     boxes.replies = [path]
     click_command(window, window._act_save)
@@ -631,9 +632,9 @@ def test_nonsense_about_the_row_in_the_preferences(look, window, home, next_wind
     assert next_window()._ribbon.row_shown
 
 
-def test_nothing_is_written_before_the_first_question(home, next_window):
-    """A first start is known by the missing file."""
-    next_window()
+def test_a_start_writes_nothing(home, next_window):
+    """Nor does the start page."""
+    next_window().show_start_page()
     assert not (home / ".hydrosim").exists()
 
 

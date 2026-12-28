@@ -790,6 +790,42 @@ def test_what_is_wrong_with_a_formula_that_is_not_linked(formula, reason, advice
         (NOTE, "'Y' is not linked and is left out", "Link it, or delete it if it is not needed")]
 
 
+def test_the_faults_of_an_element_that_is_left_out_are_also_given_one_by_one():
+    graph = model(RandomValue("Random_1", distribution="triangular", high=0.3))
+    of    = graph.get_element_by_name("Random_1")
+    (note,) = [p for p in problems_of(graph, run_settings(10)) if "left out" in p.text]
+    assert (note.level, note.text, note.advice) == (
+        NOTE, "'Random_1' is not linked and is left out. It also needs attention: Most likely must be from Low to High",
+        "Link it, or delete it if it is not needed")
+    assert note.also == (Problem(WARNING, "Most likely must be from Low to High", "", of.id),)
+
+
+def test_each_fault_that_is_also_given_is_the_error_of_the_linked_element():
+    """In the same words, without the name before them, and with the same advice."""
+    def expression():
+        return Expression("X", "Gone + Damm * X")
+
+    alone = model(expression(), WaterStore("Dam"))
+    (note,) = [p for p in problems_of(alone, run_settings(10)) if p.text.startswith("'X' is not linked")]
+    linked  = [(text.removeprefix("'X': "), advice) for text, advice, _ in found(charted(expression(), WaterStore("Dam")))]
+    assert [(p.text, p.advice) for p in note.also] == linked and len(linked) == 3
+    assert all((p.level, p.element_id, p.also) == (WARNING, note.element_id, ()) for p in note.also)
+    assert note.text.endswith("It also needs attention: " + "; ".join(p.text for p in note.also))
+    assert counted(problems_of(alone, run_settings(10))) == 0
+
+
+def test_a_problem_has_nothing_else_by_itself():
+    assert Problem(ERROR, "Something").also == ()
+    graph = charted(Expression("Losses", "Rain"))
+    assert [p.also for p in problems_of(graph, run_settings(0)) if p.level == ERROR] == [(), ()]
+
+
+def test_an_element_that_is_left_out_without_a_fault_has_none():
+    graph = model(Constant("Spare", 2.0))
+    (note,) = [p for p in problems_of(graph, run_settings(10)) if "left out" in p.text]
+    assert note.also == ()
+
+
 # ── All together ──────────────────────────────────────────────────────────────
 
 def test_the_order_of_the_problems():

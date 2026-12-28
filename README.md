@@ -4,7 +4,7 @@
 
 Build a water balance model by putting elements on a canvas and linking them, run it step by step through time, and look at the results as charts, tables and statistics.
 
-![The HydroSim window with the model "Hawkesbury_Water_Balance_2020" after a run](docs/screenshot.png)
+![The HydroSim window with the model "Hawkesbury water balance" after a run](docs/screenshot.png)
 
 **[Guide to the elements](docs/elements.md)** — what each element does, with small examples to follow by hand
 
@@ -17,6 +17,7 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 - **Copy and paste** — of elements with the links between them, also into another model
 - **Tidy up** — puts all elements into columns in the direction of the links
 - **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
+- **Search** — Ctrl+K or Ctrl+F finds an element by its name and a command by its word, and also the kinds of elements, the examples and the recent models
 - **[20 elements](#elements)** — inputs, stores, flows, formulas and logic, and charts
 - **Many runs** — random values and made-up rain, with the median and the range of up to 1,000 runs
 - **Simulation engine** — fixed time steps; the order of calculation follows from the links
@@ -51,19 +52,22 @@ python -m hydrosim
 hydrosim
 ```
 
-At the first start, HydroSim offers to open a small example. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
+HydroSim starts with a page that offers a new model, the models that you had open last and the examples. If it ended before you could save, the page also offers the copy that it kept of your changes, which can be up to 5 minutes old. The page goes as soon as you have a model to work on. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
-A more detailed example is also included:
-```
-Hawkesbury_Water_Balance_2020.hydrosim   — dual-store daily water balance, 365 days
-```
-Open it with **Home > Open**, then press F5 to run it.
+| Example | What it shows |
+|---|---|
+| Simple water balance | Rain, runoff and one soil store over a year: five elements to start with |
+| Hawkesbury water balance | A catchment with a soil store and shallow groundwater, day by day through 2020 |
+| Blue Mountains reservoir | A reservoir whose level and area follow its volume, with runoff in and evaporation out |
+| Water supply system | A dam that supplies a town and a farm, in 100 runs with random rain |
+
+Press F5 to run one.
 
 ---
 
 ## Quick Start
 
-1. Choose **Home > New**, or an example in **Home > Examples**
+1. Choose *New model* or an example on the page at the start. Later, they are at **Home > New** and in **Home > Examples**
 2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. The details panel has the name and the settings of the new element. Type a value and press Enter to set it. A click on a card shows its element there
 3. Drag from the dot on the right of a card (outputs) and let go anywhere on another card. If more than one link is possible, a menu asks which one you mean. **Build > Tidy up** puts the elements into columns
 4. Look at the number of problems in the bottom line. A click on it opens the list
@@ -87,6 +91,7 @@ The guide explains [the window](docs/elements.md#the-window) and [the details pa
 | `Del` or `Backspace` | **Home > Delete** |
 | `Ctrl+C` | **Home > Copy** |
 | `Ctrl+V` | **Home > Paste** |
+| `Ctrl+K` or `Ctrl+F` | **Home > Find** |
 | `Ctrl+Q` | **Home > Exit** |
 | `Ctrl+T` | **Run > Settings** |
 | `F5` | **Run > Run** |
@@ -146,6 +151,7 @@ For those who know the earlier window with menus:
 | The short code under the name on a card | Gone |
 | The button Results | **Results > Charts** |
 | The menus of the results window | They are still there. **Results > Export chart** and **Results > Export all** do the same as two of their entries |
+| The questions at the start, about an example or unsaved changes | The page at the start. *Restore* brings the unsaved changes back |
 | Warnings in the log | The list of problems: click the number of problems in the bottom line, or **Run > Check** |
 | The yellow line about old results | *Results out of date* in the bottom line |
 
@@ -240,8 +246,7 @@ hydrosim/
 │   └── resources/      # SVG icons, example models
 ├── docs/elements.md    # Guide to the elements
 ├── tests/              # pytest test suite
-├── pyproject.toml
-└── Hawkesbury_Water_Balance_2020.hydrosim   # example model
+└── pyproject.toml
 ```
 
 ---
