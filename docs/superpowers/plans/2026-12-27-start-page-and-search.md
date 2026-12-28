@@ -26,7 +26,7 @@
 - `hydrosim/gui/main_window.py` has 1,629 lines today and does not grow: what a task adds there, it or an earlier task takes out. No new file in `hydrosim/` is longer than 400 lines.
 - Tests never touch the real `~/.hydrosim`, nor the clipboard or desktop of the person who runs them.
 - A test that measures a time takes the best of five and measures with Python's garbage collector off (`gc.collect()`, `gc.disable()`, and `gc.enable()` in `finally` if it was on): what the collector costs depends on the tests that ran before, and such a test failed that way on Python 3.12 at the end of stage 4.
-- `sampleWaterBalance.pdf` in the project folder belongs to the user and stays out of every commit. So do `make_example.py`, `make_reservoir_example.py` and `test_isolated.py` there: they are left as they are.
+- `sampleWaterBalance.pdf` in the project folder belongs to the user and stays out of every commit.
 - Commit messages end with a `Co-Authored-By:` line that names the model that wrote the commit.
 
 ## Review Focus
