@@ -3,7 +3,7 @@ import time
 
 import pytest
 from PyQt6.QtCore import QMimeData, QPoint, Qt
-from PyQt6.QtGui import QGuiApplication, QTextCursor
+from PyQt6.QtGui import QGuiApplication, QImage, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QWidget
 
@@ -171,6 +171,89 @@ def test_the_formula_of_an_expression_is_a_box(small):  # noqa: F811
     assert heights["short"] >= 2 * line and heights["short"] < heights["three"] < heights["long"]
     assert 6 * line <= heights["long"] <= 7 * line + 6
     assert [one.text() for one in formula.findChildren(PanelButton)] == ["Insert name", "Test", "Larger"]
+
+
+def lines_in(text_box) -> list[tuple[float, float]]:
+    """Where each line that can be seen, also in part, begins and ends in what the box shows."""
+    places, block = [], text_box.firstVisibleBlock()
+    while block.isValid():
+        top = text_box.blockBoundingGeometry(block).translated(text_box.contentOffset()).top()
+        for n in range(block.layout().lineCount()):
+            line = block.layout().lineAt(n).rect()
+            places.append((top + line.top(), top + line.bottom()))
+        block = block.next()
+    return [(top, end) for top, end in places if end > 0 and top < text_box.viewport().height()]
+
+
+def inked_rows(text_box) -> list[bool]:
+    """For each row of what the box shows, whether anything is drawn there on its ground."""
+    picture = text_box.viewport().grab().toImage()
+    assert picture.height() == text_box.viewport().height()
+    ground = picture.pixel(picture.width() - 1, 0)
+    return [any(picture.pixel(x, y) != ground for x in range(picture.width())) for y in range(picture.height())]
+
+
+def check_whole_lines(text_box) -> None:
+    """At the top, in the middle and at the end: each line is drawn whole or not at all, also if it is selected."""
+    bar, height = text_box.verticalScrollBar(), text_box.viewport().height()
+    assert bar.maximum() > 0
+    for at in sorted({0, 1, bar.maximum() // 2, bar.maximum()}):
+        for is_selected in (False, True):
+            if is_selected:
+                text_box.selectAll()
+            else:
+                put_cursor(text_box, 0)
+            bar.setValue(at)
+            places, inked = lines_in(text_box), inked_rows(text_box)
+            whole = [(top, end) for top, end in places if top >= 0 and end <= height]
+            assert len(whole) >= min(rows_seen(text_box), height // text_box.fontMetrics().lineSpacing() - 1)
+            for top, end in whole:
+                assert any(inked[round(top):round(end)]), (at, top)
+            assert not any(inked[round(whole[-1][1]):]), (at, places[-1], height, inked)
+
+
+@pytest.mark.parametrize("width", [260, 280, 420])
+@pytest.mark.parametrize("key, most", [("description", 4), ("formula", 6)])
+def test_a_long_text_shows_whole_lines_only(real_font, window, key, most, width):  # noqa: F811
+    window.resize(1440, 860)
+    text_box = runoff(window)
+    if key == "description":
+        text_box = values(window).description_box
+    drag_edge(window, width)
+    assert window._details.width() == width
+    for count in (5, 8, 30):
+        for text in ("\n".join(["Ågh"] * count), "Ågh jq " * 12 * count):       # with line breaks, and wrapped
+            text_box.setPlainText(text)
+            for _ in range(5):
+                QApplication.processEvents()        # it gets its height
+            assert rows_seen(text_box) >= count
+            if rows_seen(text_box) > most:
+                check_whole_lines(text_box)
+
+
+def test_a_long_text_shows_whole_lines_only_in_the_larger_window(real_font, formula_window):
+    dialog   = formula_window(Expression("A"))
+    text_box = dialog.findChild(QPlainTextEdit)
+    text_box.setPlainText("Ågh jq " * 400)
+    for more in range(0, 20, 3):        # at any height
+        dialog.resize(dialog.width(), theme.FORMULA_WINDOW[1] + more)
+        QApplication.processEvents()
+        check_whole_lines(text_box)
+
+
+def test_lines_are_whole_on_the_screen_after_scrolling(real_font, window):
+    """If Qt only moved what is drawn already, there would be a gap where a line was left out before."""
+    text_box = runoff(window)
+    text_box.setPlainText("Ågh jq " * 200)
+    for _ in range(5):
+        QApplication.processEvents()
+    for at in (1, 2, 5, 4, 3, 0):
+        text_box.verticalScrollBar().setValue(at)
+        QApplication.processEvents()
+        view, corner = text_box.viewport(), text_box.viewport().mapTo(window, QPoint())
+        on_screen = window.screen().grabWindow(window.winId(), corner.x(), corner.y(), view.width(), view.height())
+        assert on_screen.toImage().convertToFormat(QImage.Format.Format_RGB32) == (
+            view.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)), at
 
 
 def test_the_colours_follow_the_names_of_the_model(window):

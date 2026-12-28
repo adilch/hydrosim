@@ -4,7 +4,7 @@ from __future__ import annotations
 from math import ceil
 
 from PyQt6.QtCore import QEvent, QSize, Qt
-from PyQt6.QtGui import QFontMetricsF, QTextBlock, QTextLayout, QTextOption
+from PyQt6.QtGui import QFontMetricsF, QPaintEvent, QTextBlock, QTextLayout, QTextOption
 from PyQt6.QtWidgets import QPlainTextEdit, QSizePolicy, QWidget
 
 from hydrosim.gui.keyboard import is_undo_of_window
@@ -24,7 +24,7 @@ class GrowingBox(QPlainTextEdit):
     """
     As high as its text, but not less than so many rows and not more, where it scrolls. Without
     `rows` it takes the height that there is. It wraps its text, and the Tab key leaves it. Ctrl+Z is
-    about what is typed, as long as there is any.
+    about what is typed, as long as there is any. Where it scrolls, it shows whole lines only.
     """
 
     def __init__(self, rows: tuple[int, int] | None):
@@ -46,6 +46,26 @@ class GrowingBox(QPlainTextEdit):
         super().resizeEvent(event)
         if self._rows:
             self._fit()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """The margins scroll with the text, so the next line would show in the room of the lower one."""
+        seen = event.rect()
+        seen.setBottom(min(seen.bottom(), self._end_of_whole_lines() - 1))
+        super().paintEvent(QPaintEvent(seen))
+
+    def _end_of_whole_lines(self) -> int:
+        """Where the last line that is seen whole ends, or the lower edge if no other line follows it."""
+        edge, end = self.viewport().height(), 0.0
+        block     = self.firstVisibleBlock()
+        while block.isValid():
+            top, layout = self.blockBoundingGeometry(block).translated(self.contentOffset()).top(), block.layout()
+            for n in range(layout.lineCount()):
+                following = top + layout.lineAt(n).rect().bottom()
+                if following > edge and end > 0:
+                    return ceil(end)
+                end = following
+            block = block.next()
+        return edge
 
     def _fit(self) -> None:
         # Qt would keep a bar that is there only because it makes the lines shorter itself
