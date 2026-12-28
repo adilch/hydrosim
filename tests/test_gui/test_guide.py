@@ -319,6 +319,11 @@ def test_the_guide_explains_the_start_page(window):
     assert not page.isVisible() and "or when you open the list of problems" in text
     usage = words(section("Usage", README))
     assert "HydroSim starts with a page" in usage and "At the first start" not in usage
+    minutes = window._autosave_timer.interval() // 60_000
+    for told in (text, usage):
+        assert "the copy that it kept of your changes" in told and f"can be up to {minutes} minutes old" in told
+        assert "last changes" not in told
+    assert "If several copies were kept, the page offers the newest, and after *Delete* the next one." in text
     assert not words_of_a_programmer(text.partition("**The start page**")[2].partition("**The bottom line**")[0].replace(
         "guide_start.png", "").replace("HydroSim", ""))
 
@@ -329,7 +334,7 @@ def test_the_guide_explains_the_search(window):
     """What it finds, in the words of the box, and its keys, there and in the README."""
     text = words(section("The window").partition("**The search**")[2].partition("**The bottom line**")[0])
     assert "**Home > Find**" in text and "Ctrl+K or Ctrl+F" in text
-    assert window._act_find.tip in text
+    assert "or with **Home > Find**. It finds " + window._act_find.tip.removeprefix("Find ") + "." in text
     window._act_find.trigger()
     box = window._search_box
     box._field.setText("res")

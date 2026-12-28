@@ -52,7 +52,7 @@ python -m hydrosim
 hydrosim
 ```
 
-HydroSim starts with a page that offers a new model, the models that you had open last and the examples. If it ended before your last changes were saved, the page offers those too. It goes as soon as you have a model to work on. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
+HydroSim starts with a page that offers a new model, the models that you had open last and the examples. If it ended before you could save, the page also offers the copy that it kept of your changes, which can be up to 5 minutes old. The page goes as soon as you have a model to work on. All examples are in **Home > Examples**. Each opens as a new model, so save it under a name of your own to keep your changes.
 
 | Example | What it shows |
 |---|---|

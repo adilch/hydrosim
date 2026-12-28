@@ -470,7 +470,8 @@ class DetailsPanel(LeavesKeyboard):
         """
         Show those of what is selected, now and after the selection changes. To call with all that
         count now, after show_model(): an element has the name in them that it has in the panel.
-        The box that has the keyboard stays in sight, if it was.
+        After a rename they have the new one with the next check. The box that has the keyboard
+        stays in sight, if it was.
         """
         box = self._field_with_keyboard()
         was_in_sight = box is not None and self._out_of_sight(box) == 0

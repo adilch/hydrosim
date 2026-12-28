@@ -40,13 +40,13 @@ How to put elements on the canvas and link them is in [Building a model](#buildi
 - *Recent* lists up to five models that you had open last, the newest at the top. Below each name stands its folder. Rest the mouse on it to read the whole path.
 - *Examples* are the models that come with HydroSim. Each opens as a new model.
 
-HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you could save them, they are offered at the top of the page: *Restore* opens the model with them, and you save it under a name of your own. *Delete* asks first, and then removes the copy for good. If you do neither, the copy is offered again at the next start.
+HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you could save them, the top of the page offers the copy that it kept of your changes, which can be up to 5 minutes old. *Restore* opens it, and you save it under a name of your own. *Delete* asks first, and then removes the copy for good. If you do neither, the copy is offered again at the next start. If several copies were kept, the page offers the newest, and after *Delete* the next one.
 
 ![The start page with two recent models and unsaved changes](guide_start.png)
 
 The page goes as soon as there is a model to work on, or when you open the list of problems. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
 
-**The search** opens with Ctrl+K or Ctrl+F, or with **Home > Find**: Find an element by its name, or a command by its word. A box comes up below the tabs. Type a part of a name or a word, and the list below it shows what has it:
+**The search** opens with Ctrl+K or Ctrl+F, or with **Home > Find**. It finds an element by its name, or a command by its word. A box comes up below the tabs. Type a part of a name or a word, and the list below it shows what has it:
 
 - The elements of the model, each with its kind. Choose one to select it and bring it to the middle of the canvas.
 - The commands, each with its tab. A command is also found by what its tooltip says: "timestep" finds *Settings*. One that is off is grey, with the reason beside it, and cannot be chosen.
