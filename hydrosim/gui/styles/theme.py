@@ -171,7 +171,7 @@ POINTER_MESSAGE_GAP = 14    # below and beside the pointer
 # ── The box that adds an element ───────────────────────────────────────────────
 ADD_BOX_W    = 240
 ADD_BOX_H    = 340  # at most, a longer list scrolls
-ADD_BOX_ICON = 18
+ADD_BOX_ICON = 18   # in every PickBox, like the gap
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
 
 # ── The page at the start ──────────────────────────────────────────────────────

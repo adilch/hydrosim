@@ -853,14 +853,14 @@ PageRow:hover, PageRow:pressed {    /* no darker, or the grey letters are too pa
 }
 PageButton:focus, PageButton:pressed { border-color: @SEL_BLUE@; }
 
-/* ── The box that adds an element ────────────────────────────────────────── */
-AddBox {
+/* ── A box to pick something, such as the one that adds an element ────────────────────────────────────────────────── */
+PickBox {
     background: @PANEL_BG@;
     border: 1px solid @BORDER_STRONG@;
     border-radius: 6px;
 }
-AddBox QListWidget { border: none; }
-AddBox QLabel { color: @TEXT_SECONDARY@; padding: 4px 8px; }
+PickBox QListWidget { border: none; }
+PickBox QLabel { color: @TEXT_SECONDARY@; padding: 4px 8px; }
 
 /* ── Results window ──────────────────────────────────────────────────────── */
 OldResultsNote {
