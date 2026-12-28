@@ -1166,8 +1166,9 @@ class MainWindow(QMainWindow):
             self._told_of_prefs = True
             self._warn("Preferences Not Saved", (
                 f"HydroSim could not save its preferences in {p}: {exc.strerror or exc}\n\n"
-                "At the next start it will not know which files you opened last, nor whether you have "
-                "hidden the buttons of the tabs. Your models are not affected."), also_dialog=tell)
+                "At the next start it will not know which files you opened last, whether you have hidden "
+                "the buttons of the tabs, nor how wide the details panel was and whether you have hidden "
+                "it. Your models are not affected."), also_dialog=tell)
 
     def _on_row_toggled(self, shown: bool) -> None:
         """User hid the buttons of the tabs, or shows them again. It holds for the next start too."""

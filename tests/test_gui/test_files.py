@@ -325,8 +325,9 @@ def test_saved_although_the_recent_list_is_not(window, home, boxes, locked, monk
     assert behind == [("HydroSim — mine", "Saved")] and window._log_dock.isHidden()
     assert boxes.shown[1:] == [("Preferences Not Saved", (
         f"HydroSim could not save its preferences in {locked}: {refused.value.strerror}\n\n"
-        "At the next start it will not know which files you opened last, nor whether you have hidden "
-        "the buttons of the tabs. Your models are not affected."))]
+        "At the next start it will not know which files you opened last, whether you have hidden the "
+        "buttons of the tabs, nor how wide the details panel was and whether you have hidden it. "
+        "Your models are not affected."))]
 
 
 def test_loaded_although_the_recent_list_is_not(window, home, boxes, locked, monkeypatch):
