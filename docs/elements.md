@@ -6,6 +6,7 @@ The guide is written for people who know water. You need no programming. If you 
 
 - [The window](#the-window): tabs, bottom line, list of problems
 - [Building a model](#building-a-model): cards, adding, linking, selecting, copying, tidying up
+- [The details panel](#the-details-panel): setting values, tables, links of an element
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
 - [Inputs](#inputs): [Constant](#constant), [Time Series](#time-series), [Lookup Table](#lookup-table), [Schedule](#schedule), [Random Value](#random-value), [Rain Generator](#rain-generator)
 - [Stores](#stores): [Water Store](#water-store), [Reservoir](#reservoir), [Running Total](#running-total), [Pool](#pool)
@@ -27,11 +28,11 @@ The model lies on the canvas: a card for each element and a line for each link. 
 | **Build** | The elements, and *Tidy up* |
 | **Run** | The settings of a run, check, run and stop |
 | **Results** | The charts, and their values as CSV files |
-| **View** | Zoom, and the log |
+| **View** | Zoom, the details panel and the log |
 
 *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
-How to put elements on the canvas and link them is in [Building a model](#building-a-model).
+How to put elements on the canvas and link them is in [Building a model](#building-a-model). How to set their values is in [The details panel](#the-details-panel).
 
 **The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 
@@ -51,7 +52,7 @@ The list stays open while you work. Its cross or a second click on the number cl
 
 ![A model with an error, a warning and a note in the list of problems](guide_problems.png)
 
-Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error, and the card of `Runoff` has a red mark. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML. So the card of `Dam` has an amber mark.
+Here a letter is missing in the formula of `Runoff`: it says `Cachment`. That is the error, and the card of `Runoff` has a red mark. It is also why `Catchment` has no link, which is the note. The warning is another mistake: the runoff is in m3/day, and the dam counts in ML. So the card of `Dam` has an amber mark. `Runoff` is selected, so you can correct its formula in the details panel at the right.
 
 The **log** keeps a record of each run: when it began, what it warned about and how it ended. It is closed until you open it with **View > Log**, or switch on **Run > Debug**, which writes the values of all elements to it at intervals during a run.
 
@@ -61,7 +62,7 @@ The **log** keeps a record of each run: when it began, what it warned about and 
 
 If there is no room for all of a name or a line, it ends with "…". Rest the mouse on the card to read the whole name, the kind of the element, its description, its formulas, its inputs and outputs with their units, and what is wrong with it.
 
-A double click on a card shows the element in the details panel, with its name ready to type over. For a [Time Series](#time-series) it opens the table, and for a [Time History](#time-history) with results the chart.
+A double click on a card shows the element in the details panel, with its name ready to type over. If the panel is hidden, it is shown again. For a [Time Series](#time-series) it opens the table, and for a [Time History](#time-history) with results the chart.
 
 **Add an element** in one of three ways:
 
@@ -71,7 +72,7 @@ A double click on a card shows the element in the details panel, with its name r
 
 If the window is too narrow for all buttons, as it is at first, a group such as *Formulas and logic* becomes one button with a menu. An element in a menu can only be clicked.
 
-The new element is selected. It has a name such as `Reservoir_1`. The name is ready to type over in the details panel, with the numbers of the element below it. If the panel is hidden, double-click the card.
+The new element is selected. It has a name such as `Reservoir_1`. The name is ready to type over in the details panel, with the numbers of the element below it. If the panel is hidden, press F4 to show it.
 
 **Link two elements.** A card has one dot on the left for all its inputs and one on the right for all its outputs. An element without inputs, such as a Constant, has none on the left, and a chart has none on the right. Drag from the right dot of one card and let go anywhere on another:
 
@@ -101,6 +102,35 @@ To move the view, hold the middle button, or the space bar and the left button, 
 **Tidy up.** **Build > Tidy up** puts all elements into columns, so that the links lead from left to right: sources on the left, charts in the last column, and elements without links at the bottom of the first. In a [loop](#loops), at least one link still leads back to the left. Some links can still pass behind a card. After that, the model is fitted to the window as when you open it. A file in which all elements lie at the same place is tidied when you open it.
 
 **Undo.** Ctrl+Z takes back the last change of the model, then the one before it. This holds for deleted elements, for changed settings and for *Tidy up* too.
+
+## The details panel
+
+The panel at the right of the canvas shows what is selected, and you change it there. Click a card, and the panel shows the element: its name, its description and its settings, and below them its links.
+
+![The model "Hawkesbury_Water_Balance_2020" with the Water Store "SoilMoisture" selected](guide_details.png)
+
+If nothing is selected, the panel shows the model: its name, its description, the run period and the time step. *Settings* opens the same window as **Run > Settings**. If you select several cards, or a link, the panel says how many, with the buttons *Copy* and *Delete*.
+
+**View > Details** or F4 hides the panel and shows it again. Drag its left edge to make it wider or narrower.
+
+**Set a value.** Click in a box and type. Press Enter or go on to another box, and the model has the value. There is no *OK* for this. A choice from a list counts at once, and so does a tick. Some limits can be left out: tick *No limit* beside the box. To set a limit again, take the tick away and type the number.
+
+Each change is one step for Ctrl+Z.
+
+**A value that is not allowed** is marked **red**, and the reason stands below it. The model keeps the value that it had. Correct the value, or press Escape. If you select another element, the red value is dropped.
+
+**Escape** in a box puts back the value that the model has, and the keyboard goes back to the canvas. It does not stop a run then. If a list is open at the box, Escape closes only the list.
+
+**Tables** open in a window of their own. The panel says how many rows a table has, and *Edit table* opens it. For a Time Series, a double click on the card does the same.
+
+- *Add row*, *Remove row* and *Clear all* change the rows. *Import CSV* takes them from a file, as at [Time Series](#time-series). It is there if all columns are numbers. The table *Months* of a Rain Generator always has its 12 rows and none of these buttons.
+- Enter goes to the cell below, and Tab to the next cell.
+- Press *OK*, or Ctrl+Enter from anywhere in the window, and the model has the whole table. That is one step for Ctrl+Z. As long as something in the table is not allowed, *OK* is off and the reason stands in the window in red.
+- *Cancel* or Escape closes the window and leaves the table as it was. While you type in a cell, Escape only takes back what you typed there.
+
+**Formulas** have a box that helps with the names. It can be opened in a larger window. See [Expression](#expression).
+
+**Links.** *Coming in* lists the links that lead to the element, and *Going out* those that lead away from it. On the left stands the input or output of this element, on the right the other element. Click the name of the other element to select it and show it on the canvas. The button beside it removes the link. A formula keeps its text then, so correct it too if it used the link.
 
 ## The basics
 
@@ -247,7 +277,7 @@ In GoldSim: Time Series.
 
 **Rule.** The table has a time in days and a value in each row. The times must go up from row to row. *Interpolation* says what holds between two rows: with *Step* the last value holds until the next row, with *Linear* a straight line joins the rows. Before the first row the first value holds, and after the last row the last value. A warning in the list of problems says if the data end too early for the run. With *Linear*, the rows have to reach the start of the last step. With *Step*, the last row holds as long as the longest distance between the last five rows: daily data are complete with the row of the last day, and monthly data with the row of the last month.
 
-**What to know.** *Interpolation* says what holds between two rows. With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table of *Data* is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. The box *Data Type* is stored with the model, but changes nothing in the calculation. *Units* is a label.
+**What to know.** *Interpolation* says what holds between two rows. With *Step*, four decimals are enough for whole and half hours. Give all other parts of a day with six, or some values come [one step late](#times-and-dates). The table of *Data* is read once, at the start of each step. If your steps are longer than the distance between the rows, the rows in between are not used, and nothing is added up. *Units* is a label.
 
 **A CSV file.** *Import CSV* takes the rows from a file, in place of those in the table. The file has the columns of the table in the same order, here the time and the value:
 
@@ -398,7 +428,7 @@ In GoldSim: Timed Event. A Discrete Change, such as 50 ML at once, is here a rat
 | out | `on` | - | 1 if any part of the step is covered, else 0 |
 | out | `count` | - | how many times it has begun so far |
 
-**Rule.** The *Value* holds from the *First day* on, for as many days as in *Lasts (days)*. If *Repeats* is ticked, it begins again *Every (days)*, counted from start to start. *How many times* sets an end to this. Left empty, it goes on to the end of the run. At all other times the *Value at other times* holds.
+**Rule.** The *Value* holds from the *First day* on, for as many days as in *Lasts (days)*. If *Repeats* is ticked, it begins again *Every (days)*, counted from start to start. *How many times* sets an end to this. With *No limit* it goes on to the end of the run. At all other times the *Value at other times* holds.
 
 If only a part of a step is covered, the step gets each of the two values for its part of the time. So the volume does not depend on the length of the step.
 
@@ -414,7 +444,7 @@ If only a part of a step is covered, the step gets each of the two values for it
 | Lasts (days) | 1.5 |
 | Repeats | Yes |
 | Every (days) | 4 |
-| How many times | |
+| How many times | No limit |
 
 | Day | `value` | `on` | `count` |
 |---|---|---|---|
@@ -453,9 +483,11 @@ In GoldSim: Stochastic. For a Decision or a Random Choice, link it to a [Selecto
 | Yes or no | Chance of yes | a failure: 1 for yes, 0 for no |
 | Table of values | Values, each with a Weight. *Import CSV* takes them from a CSV file, as at [Time Series](#time-series) | a few measured values |
 
+If you choose *Table of values* in a new Random Value, the table *Values* is empty at first. Until it has a row, the model cannot run with this element: once the element is linked, the list of problems has an error for it, and its card a red mark. *Edit table* opens the table.
+
 The mean and the standard deviation are those of the value itself, also for Log-normal, not those of its logarithm.
 
-*Lowest allowed* and *Highest allowed* cut the distribution. Only what lies between them is drawn, and nothing piles up at the limits. The mean and the standard deviation are the ones before the cut.
+*Lowest allowed* and *Highest allowed* cut the distribution. Only what lies between them is drawn, and nothing piles up at the limits. With *No limit*, as at first, that side is not cut. The mean and the standard deviation are the ones before the cut.
 
 **What to know.**
 
@@ -668,7 +700,7 @@ In GoldSim: Pool.
 
 1. What can be used is all that is above the *Lower limit*, and the inflow of the step.
 2. Priority 1 is served first, then 2, and so on. Users of the same priority share as in an [Allocator](#allocator): *Sharing* is *Equal amounts* or *In proportion to demand*.
-3. What is then above the *Upper limit* flows over. Leave the limit empty for a store without one.
+3. What is then above the *Upper limit* flows over. With *No limit* nothing does.
 
 The run begins with the *Initial storage*. What goes in is always what comes out or stays.
 
@@ -913,6 +945,8 @@ In GoldSim: Material Delay and Convolution.
 | Muskingum | Travel time (days), Weight X | the usual method for a flood wave in a river. The travel time is K |
 | Unit hydrograph | Shares | the parts as you measured them, one row for each step. They are scaled to add up to 1. *Import CSV* takes them from a CSV file, as at [Time Series](#time-series) |
 
+If you choose *Unit hydrograph* in a new Routing, the table *Shares* is empty at first. Until it has a row, the model cannot run with this element: once the element is linked, the list of problems has an error for it, and its card a red mark. *Edit table* opens the table.
+
 The travel time is the mean time that the water takes. *Starting flow* is a flow that has always run before the start, so that the reach is not empty.
 
 **What to know.**
@@ -1035,8 +1069,8 @@ In GoldSim: Expression. And, Or, Not and the Logic Tree are [words in a formula]
 
 - If anything in a formula is divided by 0, the whole formula gives 0 in that step. After the run the list of problems says in how many steps. See [Division by 0](#division-by-0) for what to do.
 - Any other calculation that is not possible, such as the root of a negative number, gives 0 in that step too. After the run the list of problems says in how many steps, and why it was not possible the first time.
-- In the details panel the formula has a box that grows with it. While you type a name, a list offers those that begin like it. Enter sets the formula. A formula that is not allowed stays in the box in red, with the reason below it.
-- *Insert name* opens a list of all names at the cursor. Type to narrow it, then press Enter or click a name. *Larger* opens the box in a window with more room.
+- In the details panel the formula has a box that grows with it. While you type a name, a list offers those that begin like it. Enter sets the formula, and so does leaving the box. A formula that is not allowed stays in the box in red, with the reason below it.
+- *Insert name* opens a list of all names at the cursor. Type to narrow it, then press Enter or click a name. *Larger* opens the box in a window with more room, with what you have typed so far. Enter, Ctrl+Enter or *OK* sets the formula there. *Cancel* closes the window and sets nothing.
 - *Test* puts in 0 for every element, at the time 0. It shows if the formula can be read, not what the model gives, and it sets nothing. If Enter would refuse the formula, such as one with the name of an element that the model does not have, it says why and gives no value. An answer that is shown follows the model, also after an undo.
 - The formula cannot read what an element gave in earlier steps. For that, link a [Lag](#lag).
 
@@ -1378,7 +1412,7 @@ Open it with **Home > Examples > Water supply system**, and press F5. It is a ma
 
 ![The example after a run](guide_canvas.png)
 
-Rain falls on a catchment, and the runoff reaches a small dam through a creek. A spring helps a little. The dam serves a town first, then the river, then a farm. When the dam gets low, the farm is cut first, and then a borehole starts. The run goes over one year from 1 July, 100 times, each time with other rain. The description of each element says why its numbers are as they are: double-click a card to read it.
+Rain falls on a catchment, and the runoff reaches a small dam through a creek. A spring helps a little. The dam serves a town first, then the river, then a farm. When the dam gets low, the farm is cut first, and then a borehole starts. The run goes over one year from 1 July, 100 times, each time with other rain. The description of each element says why its numbers are as they are: click a card to read it in the details panel.
 
 After the run the bottom line has *No problems*. A click on it opens the list, which has a note:
 

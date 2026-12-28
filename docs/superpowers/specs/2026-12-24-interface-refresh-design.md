@@ -1,6 +1,6 @@
 # HydroSim interface refresh: design
 
-Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24, stage 2 on 2026-12-25, stage 3 on 2026-12-27. Where stage 2 or stage 3 was built otherwise than planned, the text below says what was built.
+Status: approved by the user on 2026-12-24. Stage 1 was built on 2026-12-24, stage 2 on 2026-12-25, stages 3 and 4 on 2026-12-27. Where stage 2, stage 3 or stage 4 was built otherwise than planned, the text below says what was built.
 
 ![The Hawkesbury model in the proposed layout](2026-12-24-interface-refresh.png)
 

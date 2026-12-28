@@ -13,6 +13,7 @@ Build a water balance model by putting elements on a canvas and linking them, ru
 ## Features
 
 - **Canvas** — add elements with a click, by dragging or with a double click on the canvas; drag from one card to another to link them; arrows show where each value goes
+- **Details panel** — shows the values and the links of the selected element beside the canvas; type a value and press Enter, and the model has it
 - **Copy and paste** — of elements with the links between them, also into another model
 - **Tidy up** — puts all elements into columns in the direction of the links
 - **Five tabs** — Home, Build, Run, Results and View hold all elements and commands
@@ -63,13 +64,13 @@ Open it with **Home > Open**, then press F5 to run it.
 ## Quick Start
 
 1. Choose **Home > New**, or an example in **Home > Examples**
-2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. The details panel has the name and the settings of the new element. A double click on a card leads there too
+2. Click an element in the **Build** tab, or drag it onto the canvas. If the window is too narrow for all buttons, some groups are one button with a menu: click the element there. Or double-click the empty canvas and type a part of its name. The details panel has the name and the settings of the new element. Type a value and press Enter to set it. A click on a card shows its element there
 3. Drag from the dot on the right of a card (outputs) and let go anywhere on another card. If more than one link is possible, a menu asks which one you mean. **Build > Tidy up** puts the elements into columns
 4. Look at the number of problems in the bottom line. A click on it opens the list
 5. Press F5, or the green *Run* button at the top right
 6. Double-click a [Time History](docs/elements.md#time-history) to see its chart. Only outputs that are linked to one are kept
 
-The guide explains [the window](docs/elements.md#the-window) and has [a walk through an example](docs/elements.md#a-walk-through-water-supply-system).
+The guide explains [the window](docs/elements.md#the-window) and [the details panel](docs/elements.md#the-details-panel), and has [a walk through an example](docs/elements.md#a-walk-through-water-supply-system).
 
 ---
 
@@ -89,7 +90,7 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+Q` | **Home > Exit** |
 | `Ctrl+T` | **Run > Settings** |
 | `F5` | **Run > Run** |
-| `Escape` | **Run > Stop** |
+| `Escape` | **Run > Stop**. In a box of the details panel it puts back the old value |
 | `Ctrl+D` | **Run > Debug** |
 | `Ctrl+Shift+F` | **View > Fit** |
 | `Ctrl+=` | **View > Zoom in** |
@@ -97,6 +98,8 @@ The guide explains [the window](docs/elements.md#the-window) and has [a walk thr
 | `Ctrl+0` | **View > 100 %** |
 | `F4` | **View > Details** |
 | `Ctrl+L` | **View > Log** |
+
+In a box of the details panel, Escape puts back the value that the model has. A run goes on then. In the window of a table or a formula, Ctrl+Enter is *OK*.
 
 After you opened the list of problems or clicked in it, Escape closes the list and a run goes on. Del then deletes the element of a row, but only once you have clicked the row or pressed Enter on it.
 
@@ -127,7 +130,16 @@ For those who know the earlier window with menus:
 | Help > About HydroSim | **Home > About** |
 | The list of elements on the left | The **Build** tab. The search field is gone |
 | The number of elements in the bottom line | Gone |
-| The settings that opened with a new element | The details panel, which shows the element that is selected |
+| The settings that opened with a new element, or with a double click on a card | The details panel, which shows the element that is selected. **View > Details** hides it and shows it |
+| OK and Cancel in the settings of an element | Gone. Enter sets a value in the details panel, and so does going on to another box. Escape puts back the old one |
+| The table in the settings of a Time Series or a Reservoir, with Import CSV | *Edit table* in the details panel opens the table in a window, with *Import CSV*. A double click on a Time Series opens it too |
+| Preview Curves in the settings of a Reservoir | *Preview* in the window of the table |
+| Unbounded in the settings of a store | *No limit* beside the box |
+| Auto in the settings of a Time History | *Automatic* beside the box |
+| Available Elements in the settings of an Expression | *Insert name*, or the list that opens while you type |
+| Test at t=0 | *Test* |
+| Connected Series in the settings of a Time History | *Coming in* in the details panel |
+| Data Type in the settings of a Time Series | Gone. It changed nothing in the calculation |
 | The names of the inputs and outputs on a card, each with a dot | One dot on each side for all of them. Rest the mouse on the card to read the names. If a new link can be meant in several ways, a menu lists them |
 | A link drawn from dot to dot | Drag from the right dot of a card and let go anywhere on the other card |
 | The formula on the card of an Expression | Rest the mouse on the card. The card has the units, or the formula if there are none |
@@ -156,7 +168,7 @@ Some models give different results than with earlier versions. If you compare wi
 Three layers. The model and the engine have **zero PyQt6 dependencies**:
 
 ```
-GUI (PyQt6)          — canvas, tabs, bottom line, dialogs, results window
+GUI (PyQt6)          — canvas, tabs, details panel, bottom line, results window
    │
 Model (pure Python)  — elements, graph, validator, serialiser
    │
@@ -224,7 +236,7 @@ hydrosim/
 ├── hydrosim/
 │   ├── model/          # Pure Python — elements, graph, validator, serialiser
 │   ├── engine/         # Pure Python — runner, solver, parser, results
-│   ├── gui/            # PyQt6 — canvas, tabs, bottom line, dialogs, results window
+│   ├── gui/            # PyQt6 — canvas, tabs, details panel, bottom line, results window
 │   └── resources/      # SVG icons, example models
 ├── docs/elements.md    # Guide to the elements
 ├── tests/              # pytest test suite
