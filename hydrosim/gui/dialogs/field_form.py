@@ -25,7 +25,7 @@ from hydrosim.gui.dialogs.number_table import import_csv
 from hydrosim.gui.keyboard import ends_typing, is_key_of_field, is_undo_of_window
 from hydrosim.gui.styles import theme
 from hydrosim.gui.styles.theme import (
-    FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, TEXT_SECONDARY,
+    BOX_W_MIN, FORM_FIELD_GAP, FORM_LABEL_GAP, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, TEXT_SECONDARY,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements.field_element import FieldElement
@@ -215,7 +215,7 @@ class FieldForm(QWidget):
             return box
         self._show[field.key] = box.show_value
         box.setProperty("compact", True)
-        box.setMinimumWidth(80)      # not that of the longest number or choice
+        box.setMinimumWidth(BOX_W_MIN)      # not that of the longest number or choice
         box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if not field.optional:
             return box
@@ -721,7 +721,7 @@ class FieldTable(QTableWidget):
     def __init__(self, columns: tuple[Field, ...]):
         super().__init__(0, len(columns))
         self.setProperty("compact", True)
-        self.setMinimumWidth(80)
+        self.setMinimumWidth(BOX_W_MIN)
         self.setAlternatingRowColors(True)
         self.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         for c, column in enumerate(columns):

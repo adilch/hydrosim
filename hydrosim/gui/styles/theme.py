@@ -202,6 +202,9 @@ FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
 FORMULA_ROWS     = (2, 6)       # of the box of a formula, at least and at most. A longer one scrolls
 FORMULA_WINDOW   = (640, 360)   # the window with the same box
+BOX_W_MIN        = 80   # of a number, a choice or a table, however long what it shows is
+TABLE_WINDOW_W      = 480   # the window of a table, at first
+TABLE_WINDOW_W_WIDE = 640   # if it has formulas
 
 
 def font(pixels: int, bold: bool = False, mono: bool = False) -> QFont:

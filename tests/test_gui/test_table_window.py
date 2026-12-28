@@ -8,6 +8,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QTableWidget
 
 from hydrosim.engine.runner import SimulationRunner
+from hydrosim.gui.dialogs import NumberBox, field_form
+from hydrosim.gui.dialogs import table_window as table_window_module
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.results.hydrograph_widget import ResultTab
 from hydrosim.gui.styles import theme
@@ -699,6 +701,19 @@ def test_the_window_shows_twelve_rows_and_all_columns(real_font, table_window, k
     dialog.resize(dialog.minimumSizeHint())
     QApplication.processEvents()
     assert table.horizontalScrollBar().maximum() == 0
+
+
+def test_the_widths_come_from_the_theme(qtbot, table_window, monkeypatch):
+    assert (theme.TABLE_WINDOW_W, theme.TABLE_WINDOW_W_WIDE, theme.BOX_W_MIN) == (480, 640, 80)
+    monkeypatch.setattr(table_window_module, "TABLE_WINDOW_W", 501)
+    monkeypatch.setattr(table_window_module, "TABLE_WINDOW_W_WIDE", 702)
+    monkeypatch.setattr(field_form, "BOX_W_MIN", 93)
+    numbers, formulas = table_window(TimeSeries("Rain", data=[[0, 1]])), table_window(Selector("Pick", cases=[["1", "2"]]))
+    assert (numbers.width(), formulas.width(), grid(numbers).minimumWidth()) == (501, 702, 93)
+    form = field_form.FieldForm(WaterStore("Lake"))
+    qtbot.addWidget(form)
+    boxes = form.findChildren(NumberBox)
+    assert boxes and {one.minimumWidth() for one in boxes} == {93}
 
 
 def test_twelve_months_fit_below_headings_of_several_lines(look, table_window):

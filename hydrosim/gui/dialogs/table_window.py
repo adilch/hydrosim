@@ -17,6 +17,7 @@ from hydrosim.gui.dialogs.field_form import CellDelegate, FieldTable, TableEdito
 from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
 from hydrosim.gui.styles.theme import (
     BORDER_SUBTLE, CAT_INPUT, CAT_STOCK, CHART_FRAME, FORM_TABLE_ROW_H, FORM_TABLE_ROWS, PANEL_BG,
+    TABLE_WINDOW_W, TABLE_WINDOW_W_WIDE,
 )
 from hydrosim.model import editing
 from hydrosim.model.elements import Reservoir, TimeSeries
@@ -97,7 +98,7 @@ class TableWindow(QDialog):
 
         # Beside each other, two formulas need more room than two numbers
         is_wide = any(column.kind == "formula" for column in self._field.columns)
-        self.resize(640 if is_wide else 480, self.sizeHint().height())
+        self.resize(TABLE_WINDOW_W_WIDE if is_wide else TABLE_WINDOW_W, self.sizeHint().height())
         self._is_fitted = False
         self._editor.take_keyboard()
         self._check()
