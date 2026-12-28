@@ -703,7 +703,10 @@ def example_files(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("content", [
     "[1]", "null", "5", "", "{", '{"recent_files": 5}', '{"recent_files": "abc"}', '{"recent_files": null}',
-    '{"recent_files": {"a": 1}}', '{"recent_files": [5, null, "old.hydrosim", ["x"]]}'])
+    '{"recent_files": {"a": 1}}', '{"recent_files": [5, null, "old.hydrosim", ["x"]]}',
+    '{"recent_files": ["", ".", "/", "old.hydrosim"]}',
+    pytest.param('{"recent_files": ["C:", "C:/", "old.hydrosim"]}',
+                 marks=pytest.mark.skipif(os.name != "nt", reason="only Windows has drives"))])
 def test_damaged_preferences(next_start, home, example_files, content):
     """The program starts, and has what can still be read."""
     preferences = home / ".hydrosim" / "preferences.json"
@@ -714,7 +717,11 @@ def test_damaged_preferences(next_start, home, example_files, content):
     entries = [action.text() for action in window._recent_menu.actions()]
     assert entries == readable and window._act_recent.isEnabled() == bool(readable)
     on_page = [button.accessibleName() for button in window._start_page.findChildren(QPushButton)]
-    assert [name for name in on_page if name.endswith(".hydrosim")] == readable
+    assert [name for name in on_page if name.endswith(".hydrosim")] == readable and all(on_page)
+    window._act_find.trigger()
+    rows = window._search_box._list
+    found = [rows.item(n).data(Qt.ItemDataRole.UserRole) for n in range(rows.count())]
+    assert [row.text for row in found if row.kind == "recent"] == readable
     window._add_recent_file(home / "new.hydrosim")
     assert recent_files(window) == [str(home / "new.hydrosim"), *readable]
 

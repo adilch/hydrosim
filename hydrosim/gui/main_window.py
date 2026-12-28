@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QDockWidget, QFileDialog, QGridLayout, QMainWindow, QMenu, QMessageBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from hydrosim import __version__
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
 from hydrosim.gui import autosaves, catalogue, examples, search
@@ -1113,9 +1114,11 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _recent_files(prefs: dict) -> list[str]:
-        """Only what can be one: somebody may have changed the file."""
+        """Only what can be one, with the name of a file: somebody may have changed the preferences."""
         recent = prefs.get("recent_files")
-        return [path for path in recent if isinstance(path, str)] if isinstance(recent, list) else []
+        if not isinstance(recent, list):
+            return []
+        return [path for path in recent if isinstance(path, str) and Path(path).name]
 
     def _rebuild_recent_menu(self) -> None:
         self._recent_menu.clear()
@@ -1434,7 +1437,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             "About HydroSim",
-            "<b>HydroSim v0.1.0</b><br><br>"
+            f"<b>HydroSim v{__version__}</b><br><br>"
             "Open-source hydrological simulation platform.<br><br>"
             "Built with PyQt6 · Python · NumPy · NetworkX",
         )

@@ -37,11 +37,16 @@ class PageButton(QPushButton):
 
 
 class PageRow(PageButton):
-    """A button as wide as its column: an icon, a name with a line below it, and the keys that do the same."""
+    """
+    A button as wide as its column: an icon, a name with a line below it, and the keys that do the
+    same. A screen reader says the name, and then `about` or else the tooltip.
+    """
 
-    def __init__(self, name: str, below: QWidget | None = None, tip: str = "", command: Command | None = None):
+    def __init__(self, name: str, below: QWidget | None = None, tip: str = "", command: Command | None = None,
+                 about: str = ""):
         super().__init__(name)
         self.setToolTip(tip)
+        self.setAccessibleDescription(about or tip)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         texts = QVBoxLayout()
         texts.setSpacing(0)
@@ -206,7 +211,8 @@ class StartPage(QWidget):
     def _build_right(self) -> QVBoxLayout:
         self._examples = [
             self._listened_to(
-                PageRow(name, _text(examples.ABOUT[name], theme.START_LINE_SIZE, quiet=True, wraps=True)),
+                PageRow(name, _text(examples.ABOUT[name], theme.START_LINE_SIZE, quiet=True, wraps=True),
+                        about=examples.ABOUT[name]),
                 lambda name=name: self.example_requested.emit(name))
             for name in examples.EXAMPLES]
         column = self._column("Examples", *self._examples)

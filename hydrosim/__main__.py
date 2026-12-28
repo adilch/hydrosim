@@ -85,10 +85,11 @@ def main() -> None:
 
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import Qt
+    from hydrosim import __version__
 
     app = QApplication(sys.argv)
     app.setApplicationName("HydroSim")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion(__version__)
     app.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )

@@ -1,6 +1,8 @@
 """The page with which HydroSim starts: what it offers, what a click does, and when it goes."""
 import json
 import os
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -151,6 +153,50 @@ def test_the_icons_and_the_keys_are_those_of_the_commands(window):
         assert [picture.toImage() for picture in shown] == [
             command.icon().pixmap(size, size).toImage()]
     assert page.isVisible()
+
+
+def test_a_screen_reader_says_more_than_the_name(window, home):
+    """Two files of one name can be told apart by ear, and an example says what it shows."""
+    paths = [home / "North" / "Dam.hydrosim", home / "South" / "Dam.hydrosim"]
+    remember(home, *paths)
+    rows = buttons(open_page(window))
+    assert [row.accessibleDescription() for row in rows if row.accessibleName() == "Dam.hydrosim"] == [
+        str(path) for path in paths]
+    for name, sentence in examples.ABOUT.items():
+        assert on_the_page(window, name).accessibleDescription() == sentence
+    for name, command in (("New model", window._act_new), ("Open a model", window._act_open)):
+        assert on_the_page(window, name).accessibleDescription() == command.toolTip()
+
+
+def test_the_version_stands_in_one_place(home):
+    """The app, the page and Home > About, all started with another version than this one."""
+    code = """
+import hydrosim
+hydrosim.__version__ = "9.8.7"
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox
+from hydrosim import __main__ as app
+
+def look():
+    window = next(w for w in QApplication.topLevelWidgets() if hasattr(w, "_start_page"))
+    print("app", QApplication.applicationVersion())
+    print("page", *[label.text() for label in window._start_page.findChildren(QLabel)
+                    if label.text().startswith("Version")])
+    window._act_about.trigger()
+    QApplication.exit()
+
+QMessageBox.about = lambda parent, title, text: print("about", text.partition("<br>")[0])
+start = QApplication.exec
+def exec_(*_):
+    QTimer.singleShot(0, look)
+    return start()
+QApplication.exec = exec_
+app.main()
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[2],
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert done.stdout.splitlines() == ["app 9.8.7", "page Version 9.8.7", "about <b>HydroSim v9.8.7</b>"]
 
 
 def test_without_recent_files_it_says_where_they_will_be(window, home):
