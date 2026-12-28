@@ -1,6 +1,6 @@
 """
 Descriptions of the values that an element is set up with. The newer elements list
-theirs once; checking, saving and the dialog all work from that list.
+theirs once; checking, saving and the details panel all work from that list.
 Zero PyQt6 dependencies.
 """
 from __future__ import annotations
@@ -23,6 +23,10 @@ _KINDS = {   # kind: what a value of it is called in a message
     "table":   "a table",
 }
 
+# Types whose values are their own copies. A long table has nothing else, and is soon gone through
+_OWN_COPIES = frozenset({float, int, str, bool, type(None)})
+_NUMBERS    = frozenset({float, int})
+
 
 @dataclass(frozen=True)
 class Field:
@@ -39,6 +43,9 @@ class Field:
     row_labels: tuple[str, ...] = ()               # table with fixed rows, such as the months
     when: tuple[str, tuple] | None = None          # applies only when that field has one of these values
     help: str = ""
+    empty: str = "No limit"         # what None is called in a form
+    box: bool = False               # formula: a form has a box of several lines for it, with buttons that help
+    counts_on: bool = False         # column of numbers: a new row has the number of the last row + 1
 
     def stored(self, value: object) -> object:
         """
@@ -48,8 +55,17 @@ class Field:
         if self.kind == "integer" and isinstance(value, float) and value.is_integer():
             return int(value)
         if self.kind == "table" and isinstance(value, (list, tuple)):
-            return [self._stored_row(row) for row in value]
+            has_integers = any(column.kind == "integer" for column in self.columns)
+            return [self._stored_row(row, has_integers) for row in value]
         return copy.deepcopy(value)
+
+    def new_row(self, rows: list[list]) -> list:
+        """A row to add below these rows of the table: the defaults, or the next number in a column that counts on."""
+        row = [column.stored(column.default) for column in self.columns]
+        for c, column in enumerate(self.columns):
+            if column.counts_on and rows and isinstance(rows[-1][c], (int, float)) and is_finite(rows[-1][c]):
+                row[c] = rows[-1][c] + 1
+        return row
 
     def row_name(self, n: int) -> str:
         """The row of a table with the number n, counted from 0: "Cases, row 1"."""
@@ -117,9 +133,11 @@ class Field:
             allowed = f"from {number_text(self.low)} to {number_text(self.high)}"
         return f"{self.label} must be {allowed}"
 
-    def _stored_row(self, row: object) -> object:
+    def _stored_row(self, row: object, has_integers: bool) -> object:
         if not isinstance(row, (list, tuple)) or len(row) != len(self.columns):
             return copy.deepcopy(row)
+        if not has_integers and _OWN_COPIES.issuperset(map(type, row)):
+            return list(row)
         return [column.stored(cell) for column, cell in zip(self.columns, row)]
 
     def _table_problem(self, table: object, check: Callable[["Field", object], str]) -> str:
@@ -128,7 +146,11 @@ class Field:
             return self._must_be()
         if self.row_labels and len(table) != len(self.row_labels):
             return f"{self.label} must have {len(self.row_labels)} rows"
+        any_number = all(c.kind == "number" and c.low is None and c.high is None for c in self.columns)
         for n, row in enumerate(table):
+            if (any_number and isinstance(row, list) and len(row) == len(self.columns)
+                    and _NUMBERS.issuperset(map(type, row)) and all(map(is_finite, row))):
+                continue        # it takes the most time to look at each cell by itself
             place = self.row_name(n)
             if not isinstance(row, (list, tuple)) or len(row) != len(self.columns):
                 count = len(self.columns)
@@ -140,6 +162,17 @@ class Field:
                 if problem:
                     return f"{place}: {problem}"
         return ""
+
+
+def is_same(first: object, second: object) -> bool:
+    """Whether two values are written the same. Compared as text, or True would pass for 1."""
+    if first is second:
+        return True
+    if isinstance(first, list) and isinstance(second, list):
+        # The first row that differs tells it. To write out all of a long table takes much longer
+        if len(first) != len(second) or any(a != b and repr(a) != repr(b) for a, b in zip(first, second)):
+            return False
+    return repr(first) == repr(second)
 
 
 def number_text(value: object) -> str:

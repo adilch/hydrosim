@@ -1,7 +1,7 @@
 """The box that adds an element at a place of the canvas: a field to type in, and the elements under it."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
@@ -32,14 +32,16 @@ def matching(text: str) -> list[catalogue.Entry]:
 
 class AddBox(LeavesKeyboard):
     """
-    Lies over the window until an element is `chosen`, or until the user presses Escape, clicks or
-    turns the wheel elsewhere, or takes the keyboard away. The field has the keyboard all the time.
+    Lies over a part of the window, such as the canvas, until an element is `chosen`, or until the
+    user presses Escape, clicks or turns the wheel elsewhere, or takes the keyboard away. The field
+    has the keyboard all the time.
     """
 
     chosen = pyqtSignal(str)        # the type of the element, as the catalogue names it
 
-    def __init__(self, parent: QWidget):
+    def __init__(self, parent: QWidget, over: QWidget):
         super().__init__(parent)
+        self._over = over
         self._place = QPoint()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)     # else a click on its edge is one outside
@@ -73,8 +75,8 @@ class AddBox(LeavesKeyboard):
 
     def open_at(self, place: QPoint) -> None:
         """
-        Open with the upper left corner at this place of the parent or, near its edges, as close as
-        there is room for the box at its full height.
+        Open with the upper left corner at this place of the parent or, near the edges of the part
+        that it lies over, as close as there is room for the box at its full height.
         """
         self._place = place
         self.show()         # first, as the rows have their height only then
@@ -96,13 +98,13 @@ class AddBox(LeavesKeyboard):
 
     def _fit(self) -> None:
         """As high as the rows need. The corner is where the full height has room, so it stays while the user types."""
-        room  = self.parentWidget().size()
-        most  = QSize(ADD_BOX_W, ADD_BOX_H).boundedTo(room)
+        room  = QRect(self._over.mapTo(self.parentWidget(), QPoint()), self._over.size())
+        most  = QSize(ADD_BOX_W, ADD_BOX_H).boundedTo(room.size())
         rows  = sum(self._list.sizeHintForRow(n) for n in range(self._list.count()))
         below = rows + 2 * self._list.frameWidth() if rows else self._nothing.sizeHint().height()
         needed = self._field.sizeHint().height() + below + 3 * ADD_BOX_GAP
-        self.setGeometry(max(0, min(self._place.x(), room.width() - most.width())),
-                         max(0, min(self._place.y(), room.height() - most.height())),
+        self.setGeometry(max(room.left(), min(self._place.x(), room.right() + 1 - most.width())),
+                         max(room.top(), min(self._place.y(), room.bottom() + 1 - most.height())),
                          most.width(), min(needed, most.height()))
 
     def _show_matching(self, text: str) -> None:
@@ -148,7 +150,7 @@ class AddBox(LeavesKeyboard):
                 return True
             if kind == QEvent.Type.FocusOut:
                 self.close_box()
-        elif watched is self.parentWidget() and kind == QEvent.Type.Resize:
+        elif watched is self._over and kind == QEvent.Type.Resize:
             self._fit()
         if (kind in _CLOSING and isinstance(watched, QWidget)
                 and watched is not self and not self.isAncestorOf(watched)):

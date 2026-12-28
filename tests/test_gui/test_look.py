@@ -14,23 +14,22 @@ import pytest
 from PyQt6.QtCore import QDir, QRect, QSize
 from PyQt6.QtGui import QColor, QFontDatabase, QFontInfo, QIcon, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QLabel,
-    QLineEdit, QMenuBar, QPushButton, QTabBar, QTableView, QTableWidget, QTextEdit, QToolButton, QWidget,
+    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDateEdit, QFileDialog, QLabel,
+    QLineEdit, QMenuBar, QPlainTextEdit, QPushButton, QTabBar, QTableView, QTableWidget, QTextEdit, QToolButton, QWidget,
 )
 
 import hydrosim
 from hydrosim.__main__ import apply_look
-from hydrosim.gui import catalogue, icons
-from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
-from hydrosim.gui.dialogs.field_dialog import FieldDialog
-from hydrosim.gui.dialogs.reservoir_dialog import ReservoirDialog
+from hydrosim.gui import icons
+from hydrosim.gui.details_panel import ElementValues
+from hydrosim.gui.dialogs.formula_box import FormulaWindow
+from hydrosim.gui.dialogs.formula_text import FormulaLine, FormulaWords
 from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
-from hydrosim.gui.dialogs.timeseries_dialog import TimeSeriesDialog
-from hydrosim.gui.dialogs.formula_text import FormulaLine
+from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.results.hydrograph_widget import ResultsDashboard
 from hydrosim.gui.styles import theme
 from hydrosim.model.base import SimulationSettings
-from hydrosim.model.elements import ELEMENT_TYPES, Expression, LookupTable, Reservoir, TimeSeries
+from hydrosim.model.elements import ELEMENT_TYPES, LookupTable, Reservoir, TimeSeries
 from hydrosim.model.graph import ModelGraph
 from tests.test_gui.conftest import click_command, edit, element, element_button, item, open_example, repaint
 from tests.test_gui.test_undo import HAWKESBURY, results, run
@@ -229,14 +228,10 @@ def test_no_text_is_smaller_than_11_pixels(look, window, qtbot, monkeypatch):
         assert texts is not None and min(texts.name_font.pixelSize(), texts.line_font.pixelSize()) >= 11
 
     click_command(window, window._act_results)
-    graph, new = ModelGraph(), LookupTable("A")
-    graph.add_element(new)
-    store = next(e for e in window._graph.elements.values() if type(e).__name__ == "WaterStore")
-    old_dialog = shown(qtbot, catalogue.entry("WaterStore").dialog(store, window._graph))
-    painted.clear()
-    old_dialog._bar.grab()      # it has numbers of its own
-    assert painted and min(painted) >= 11
-    for parent in (window, old_dialog, shown(qtbot, FieldDialog(new, graph)), window._result_mgr._dashboard):
+    item(window, "RunoffRate").setSelected(True)
+    assert window._details._values.isVisible()
+    windows = [shown(qtbot, table_window(LookupTable)), shown(qtbot, formula_window(window, "RunoffRate"))]
+    for parent in (window, *windows, window._result_mgr._dashboard):
         sizes = font_sizes(parent)
         assert min(sizes) >= 11, sizes[min(sizes)]
 
@@ -267,15 +262,15 @@ def test_the_text_is_segoe_ui(windows_fonts, window, qtbot):
     open_example(window, HAWKESBURY)
     run(window, qtbot)
     click_command(window, window._act_results)
-    formula = element(window, "RunoffRate")
-    dialog = shown(qtbot, ExpressionDialog(formula, window._graph))
-    for parent in (window, dialog, window._result_mgr._dashboard):
-        others = {QFontInfo(widget.font()).family(): widget for widget in parent.findChildren(WITH_TEXT)
-                  if widget is not dialog._formula_edit}
+    item(window, "RunoffRate").setSelected(True)
+    larger = shown(qtbot, formula_window(window, "RunoffRate"))
+    for parent in (window, larger, shown(qtbot, table_window(LookupTable)), window._result_mgr._dashboard):
+        others = {QFontInfo(widget.font()).family(): widget for widget in parent.findChildren(WITH_TEXT)}
         assert others.keys() == {"Segoe UI"}, others
-    line = FormulaLine(dialog._words)
+    line = FormulaLine(FormulaWords(window._graph, element(window, "RunoffRate")))
     qtbot.addWidget(line)
-    for box in (dialog._formula_edit, line):
+    in_panel = window._details._values.form.formula_box()
+    for box in (in_panel.findChild(QPlainTextEdit), larger.findChild(QPlainTextEdit), line):
         box.ensurePolished()
         assert QFontInfo(box.font()).family() in ("Cascadia Mono", "Consolas")
 
@@ -293,13 +288,13 @@ def test_formulas_are_violet(window, qtbot):
     link = next(shown for shown in window._scene.connection_items.values()
                 if shown.connection.from_element_id == card.element.id)
     on_button = colours(element_button(window, "Expression").icon().pixmap(40, 40))
-    dialog = shown(qtbot, ExpressionDialog(card.element, window._graph))
-    in_dialog = colours(dialog.grab(QRect(0, 0, 64, 64)))
-
-    assert violet in on_card and violet in on_button and violet in in_dialog
     assert link.pen().color().name() == violet
-    assert theme.DIALOG_ICON_BG["expression"].lower() == "#efeaf8" and "#efeaf8" in in_dialog
-    for shown_colours in (on_card, on_button, in_dialog):
+    card.setSelected(True)
+    in_panel = colours(window._details.grab(QRect(0, 0, 64, 64)))
+
+    assert violet in on_card and violet in on_button and violet in in_panel
+    assert theme.ICON_BG["expression"].lower() == "#efeaf8" and "#efeaf8" in in_panel
+    for shown_colours in (on_card, on_button, in_panel):
         assert OLD_TEAL not in shown_colours
     assert QColor(theme.SYNTAX_FN).name() == OLD_TEAL       # a function in a formula keeps its colour
 
@@ -322,33 +317,50 @@ def cut_off(parent: QWidget, *texts: str) -> dict[str, tuple]:
             if widget.size().expandedTo(widget.sizeHint()) != widget.size()}
 
 
-def shown(qtbot, dialog: QDialog) -> QDialog:
-    qtbot.addWidget(dialog)
-    dialog.show()
-    return dialog
+def shown(qtbot, widget: QWidget) -> QWidget:
+    qtbot.addWidget(widget)
+    widget.show()
+    return widget
+
+
+def table_window(kind) -> TableWindow:
+    """The window for the table of a new element."""
+    graph, of = ModelGraph(), kind("A")
+    graph.add_element(of)
+    return TableWindow(of, next(field for field in of.FIELDS if field.kind == "table"), graph)
+
+
+def formula_window(window, name: str) -> FormulaWindow:
+    return FormulaWindow(element(window, name), window._graph, None, typed=element(window, name).formula)
 
 
 def test_run_in_the_bottom_line_can_be_read(look, window, qtbot):
     open_example(window, HAWKESBURY)
     run(window, qtbot)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     assert results(window) == "out of date"
     button = window._bottom_line._run
     assert button.isVisible() and button.size().expandedTo(button.sizeHint()) == button.size()
     assert window._bottom_line.rect().contains(button.geometry())
 
 
-@pytest.mark.parametrize("dialog, made, texts", [
-    (ReservoirDialog, Reservoir, ["+ Add Row", "− Delete", "Import CSV", "Clear All"]),
-    (TimeSeriesDialog, TimeSeries,
-     ["+ Add Row", "− Delete Row", "Import CSV…", "Clear All"]),
-    (ExpressionDialog, Expression, ["Test at t=0"]),
-    (FieldDialog, LookupTable, ["+ Add row", "− Remove row", "Import"]),
+@pytest.mark.parametrize("made, texts", [
+    (Reservoir, ["Add row", "Remove row", "Clear all", "Import CSV", "Preview"]),
+    (TimeSeries, ["Add row", "Remove row", "Clear all", "Import CSV"]),
+    (LookupTable, ["Add row", "Remove row", "Clear all", "Import CSV"]),
 ])
-def test_buttons_in_the_dialogs_can_be_read(look, qtbot, dialog, made, texts):
-    graph, of = ModelGraph(), made("A")
-    graph.add_element(of)
-    assert not cut_off(shown(qtbot, dialog(of, graph)), *texts)
+def test_buttons_in_the_window_of_a_table_can_be_read(look, qtbot, made, texts):
+    assert not cut_off(shown(qtbot, table_window(made)), *texts)
+
+
+def test_buttons_of_a_formula_can_be_read(look, window, qtbot):
+    open_example(window, HAWKESBURY)
+    item(window, "RunoffRate").setSelected(True)
+    larger = shown(qtbot, formula_window(window, "RunoffRate"))
+    for parent, texts in ((window._details._values, ["Test", "Larger"]), (larger, ["Test"])):
+        buttons = {one.text(): one for one in parent.findChildren(QToolButton) if one.isVisible()}
+        for text in texts:
+            assert buttons[text].size().expandedTo(buttons[text].sizeHint()) == buttons[text].size(), text
 
 
 def is_drawn_on(widget: QWidget, *place: int) -> bool:
@@ -387,7 +399,7 @@ def test_boxes_show_what_they_are(look, qtbot, tmp_path, monkeypatch, name):
     else:
         graph, of = ModelGraph(), ELEMENT_TYPES[name]("A")
         graph.add_element(of)
-        dialog = catalogue.entry(name).dialog(of, graph)
+        dialog = ElementValues(graph, of)
     assert not without_a_sign(shown(qtbot, dialog))
 
 
@@ -435,7 +447,7 @@ def test_a_tab_shows_the_and_sign_of_a_title(window, qtbot, boxes, tmp_path, mon
     run(window, qtbot)
     assert tab_text(window, chart.name) == chart.title.replace("&", "&&")
 
-    edit(window, chart.name, lambda dialog: dialog._title_field.setText("Rain & flow"))
+    edit(window, chart.name, title="Rain & flow")
     assert tab_text(window, chart.name) == "Rain && flow"
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))

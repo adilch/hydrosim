@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A window with the values in a column at its right -->
+  <path d="M11.4 3.4h6.2v13.2h-6.2z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.4 3.4h15.2v13.2H2.4zM11.4 3.4v13.2"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M13.3 6.1h2.6v1.7h-2.6zM13.3 9.4h2.6v1.7h-2.6z" fill="currentColor"/>
+</svg>

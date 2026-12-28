@@ -454,6 +454,15 @@ class ElementBase(ABC):
                     ports[further] = replace(port, name=further, required=False)
         self._input_ports = ports
 
+    def _rebuild_ports(self) -> None:
+        """Make the ports anew, for values that changed. As many inputs that grow are there as before."""
+        count = len(self.growing_inputs())
+        self._input_ports.clear()
+        self._output_ports.clear()
+        self._define_ports()
+        if count:
+            self.set_input_count(count)
+
     def _possible_growing_inputs(self) -> list[str]:
         prefix, most = self.GROWING_INPUT or ("", 0)
         return [f"{prefix}{n}" for n in range(1, most + 1)]

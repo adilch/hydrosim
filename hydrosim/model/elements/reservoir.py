@@ -14,22 +14,22 @@ from __future__ import annotations
 from typing import Optional
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_INVALID_PARAMETER,
     RunInfo,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import amount_errors, is_finite
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, amount_errors, is_finite
 from hydrosim.model.rounding import is_on, without_rounding
 
-# Common unit presets shown in the dialog dropdowns
+# The units that can be chosen
 VOLUME_UNITS = ["m3", "ML", "GL", "Mm3", "acre-ft", "ft3"]
 FLOW_UNITS   = ["m3/day", "ML/day", "GL/day", "m3/s", "ML/s", "cfs"]
 
 
-class Reservoir(ElementBase):
+class Reservoir(PlainElement):
     """
     Bounded reservoir with optional bathymetry-based level and area computation.
 
@@ -40,13 +40,26 @@ class Reservoir(ElementBase):
     Port availability:
         'level'  — present only when bathymetry has ≥2 valid [elevation, volume] rows
         'area'   — present only when bathymetry has ≥2 valid [elevation, area] rows
-    Call rebuild_output_ports() after changing self.bathymetry.
 
     Other elements read volume, level and area at their start-of-step values;
     overflow and deficit are flows that reach them in the same step.
     """
 
     LEVEL_PORTS = frozenset({"volume", "level", "area"})
+
+    FIELDS = (
+        Field("volume_units", "Volume units", "choice", "m3",
+              options=tuple((units, units) for units in VOLUME_UNITS)),
+        Field("flow_units", "Flow units", "choice", "m3/day",
+              options=tuple((units, units) for units in FLOW_UNITS)),
+        Field("initial_volume", "Initial volume", "number", 0.0, low=0),
+        Field("min_volume", "Minimum volume", "number", 0.0, low=0),
+        Field("max_volume", "Maximum volume", "number", None, low=0, optional=True),
+        Field("bathymetry", "Bathymetry", "table", (), columns=(
+            Field("elevation", "Elevation", "number", 0.0),
+            Field("volume", "Volume", "number", 0.0),
+            Field("area", "Area", "number", None, optional=True))),
+    )
 
     def __init__(
         self,
@@ -86,7 +99,7 @@ class Reservoir(ElementBase):
         return True
 
     def _define_ports(self) -> None:
-        """Build all ports. Called once during __init__."""
+        """Build all ports, those of the curve only if it has the rows for them."""
         rate_units = self.flow_units
         self._add_input_port("inflow",  rate_units, "Inflow rate",  required=False)
         self._add_input_port("outflow", rate_units, "Outflow rate", required=False)
@@ -99,27 +112,25 @@ class Reservoir(ElementBase):
         if self._has_ea_data():
             self._add_output_port("area",  "m2", "Water surface area (E-A curve)")
 
-    def rebuild_output_ports(self) -> None:
-        """
-        Called by the dialog after bathymetry data changes to update which
-        output ports are available. Canvas card must be refreshed after this.
-        """
-        self._output_ports.pop("level", None)
-        self._output_ports.pop("area",  None)
-        if self._has_ev_data():
-            self._add_output_port("level", "m",  "Water surface elevation (E-V curve)")
-        if self._has_ea_data():
-            self._add_output_port("area",  "m2", "Water surface area (E-A curve)")
+    def _forget_run(self) -> None:
         self._prepared  = False
         self._ev_interp = None
         self._ea_interp = None
 
     # ── Data helpers ──────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _rows(table: object) -> list[list]:
+        """The rows of the table, which can be anything while it is being changed."""
+        return [row for row in (table if isinstance(table, (list, tuple)) else []) if isinstance(row, (list, tuple))]
+
     def _valid_ev_rows(self) -> list[tuple[float, float]]:
+        return self._ev_rows(self.bathymetry)
+
+    def _ev_rows(self, table: object) -> list[tuple[float, float]]:
         """Return [(elevation, volume)] from non-empty rows, sorted by elevation."""
         rows = []
-        for r in self.bathymetry:
+        for r in self._rows(table):
             if len(r) >= 2 and r[0] is not None and r[1] is not None:
                 try:
                     rows.append((float(r[0]), float(r[1])))
@@ -130,7 +141,7 @@ class Reservoir(ElementBase):
     def _valid_ea_rows(self) -> list[tuple[float, float]]:
         """Return [(elevation, area)] from rows that have a non-None area value."""
         rows = []
-        for r in self.bathymetry:
+        for r in self._rows(self.bathymetry):
             if len(r) >= 3 and r[0] is not None and r[2] is not None:
                 try:
                     rows.append((float(r[0]), float(r[2])))
@@ -269,14 +280,21 @@ class Reservoir(ElementBase):
         else:
             errors = [wrong("Initial volume must be a number")]
 
+        return errors + [wrong(problem) for problem in self._curve_problems(self.bathymetry)]
+
+    def table_problem(self, key: str, rows: list) -> str:
+        return next(iter(self._curve_problems(rows)), "")
+
+    def _curve_problems(self, table: object) -> list[str]:
         # The rows are sorted by elevation, so only two that have the same one can be wrong
-        rows  = self._valid_ev_rows()
-        pairs = list(zip(rows, rows[1:]))
+        rows     = self._ev_rows(table)
+        pairs    = list(zip(rows, rows[1:]))
+        problems = []
         if any(elevation <= before for (before, _), (elevation, _) in pairs):
-            errors.append(wrong("Elevations must be strictly increasing"))
+            problems.append("Elevations must be strictly increasing")
         if any(volume < before for (_, before), (_, volume) in pairs):
-            errors.append(wrong("Volumes must be non-decreasing with elevation"))
-        return errors
+            problems.append("Volumes must be non-decreasing with elevation")
+        return problems
 
     # ── Serialisation ─────────────────────────────────────────────────────────
 

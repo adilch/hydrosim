@@ -11,6 +11,7 @@ from hydrosim.model import editing, snapshot
 from hydrosim.model.base import PortType
 from hydrosim.model.elements import Constant, Expression, LookupTable, TimeHistoryResult
 from hydrosim.model.graph import ModelGraph
+from tests.helpers import set_formula
 from tests.test_gui.conftest import crowd, in_dialog, item, open_example
 
 HAWKESBURY = "Hawkesbury_Water_Balance_2020"
@@ -80,7 +81,7 @@ def test_sync_adds_what_is_new(window):
 def test_links_follow_after_ports_change(window):
     open_example(window, HAWKESBURY)
     runoff = item(window, "RunoffRate")
-    editing.set_formula(window._graph, runoff.element.id, "RunoffCoeff * PET")
+    set_formula(window._graph, runoff.element.id, "RunoffCoeff * PET")
     window._scene.sync(window._graph)
 
     links = window._scene.connection_items.values()
@@ -221,7 +222,7 @@ def test_an_input_and_an_output_of_the_same_name(window):
     assert not dot(window, "Double", PortType.OUTPUT)._connected
 
     double = window._graph.get_element_by_name("Double")
-    editing.set_formula(window._graph, double.id, "2")
+    set_formula(window._graph, double.id, "2")
     window._scene.sync(window._graph)
     assert not dot(window, "Double", PortType.INPUT)._connected
     assert dots(window) == 3        # a formula can name something at any time, so it keeps the left one
@@ -350,21 +351,16 @@ def test_a_box_without_a_reply_fails_the_test(window, boxes):
 
 
 def test_in_dialog_works_on_the_dialog_that_opens(window):
-    show_chart(window, n_links=0)
-    rain = window._graph.get_element_by_name("Rain")
-
     def change_value(dialog):
-        dialog._value_spin.setValue(7.0)
+        dialog._end_spin.setValue(7.0)
         dialog._ok_btn.click()
 
-    in_dialog(lambda: window._open_property_dialog(rain), change_value)
-    assert rain.value == 7.0
+    in_dialog(window._act_sim_settings.trigger, change_value)
+    assert window._sim_settings.end_time == 7.0
 
 
 def test_in_dialog_passes_errors_on(window):
-    show_chart(window, n_links=0)
-    rain = window._graph.get_element_by_name("Rain")
     with pytest.raises(ZeroDivisionError):
-        in_dialog(lambda: window._open_property_dialog(rain), lambda dialog: 1 / 0)
+        in_dialog(window._act_sim_settings.trigger, lambda dialog: 1 / 0)
     with pytest.raises(pytest.fail.Exception, match="No dialog was opened"):
         in_dialog(lambda: None, lambda dialog: None)

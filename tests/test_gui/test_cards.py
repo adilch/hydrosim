@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QStyleOpt
 from hydrosim.gui import catalogue
 from hydrosim.gui.canvas.connection_item import TempConnectionItem
 from hydrosim.gui.canvas.element_item import ElementItem, card_size, second_line, shortened
-from hydrosim.gui.dialogs.expression_dialog import ExpressionDialog
 from hydrosim.gui.styles import theme
 from hydrosim.model import editing
 from hydrosim.model.base import PortType
@@ -23,7 +22,7 @@ from hydrosim.model.elements import (
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, choose_link, contrast, drag, draw_link, drop_on, edit, element, in_dialog, item,
+    LEFT, assert_in_step, choose_link, contrast, drag, draw_link, drop_on, edit, element, item, no_dialog,
     open_example, place, press, state,
 )
 from tests.test_gui.test_undo import HAWKESBURY, run, undo
@@ -182,7 +181,7 @@ def test_a_longer_second_line_widens_the_card(window, real_font):
     for source, output, target, name in (("Rain", "value", "Lake", "inflow"), ("Lake", "storage", "Chart", "series_1")):
         window._link(element(window, source).id, output, element(window, target).id, name)
     assert card_size(element(window, "Lake")).width() == 120
-    edit(window, "Lake", lambda dialog: dialog._initial_spin.setValue(1_500_000))
+    edit(window, "Lake", initial_storage=1_500_000)
     assert item(window, "Lake")._card_rect().width() > 120
     assert drawn_texts(item(window, "Lake")) == ["Lake", "1,500,000 mm"]
     assert_in_step(window)
@@ -335,7 +334,7 @@ def test_no_number_is_cut_on_a_card(real_font):
 def test_the_tile_has_the_tint_of_its_kind(qapp):
     for kind, made in ELEMENT_TYPES.items():
         card = ElementItem(made("New"))
-        assert places_of(drawn(card, 1), theme.DIALOG_ICON_BG[card.element.category.value], 1).width() >= 22, kind
+        assert places_of(drawn(card, 1), theme.ICON_BG[card.element.category.value], 1).width() >= 22, kind
 
 
 def test_the_border_of_a_selected_card_is_blue(qapp):
@@ -433,7 +432,7 @@ def test_the_tooltip_of_a_link(window):
         return {link.toolTip() for link in window._scene.connection_items.values()}
 
     assert "SoilMoisture.overflow → ShallowGroundwater.inflow" in tips()
-    edit(window, "SoilMoisture", lambda dialog: dialog._name_field.setText("Soil"))
+    edit(window, "SoilMoisture", name="Soil")
     assert "Soil.overflow → ShallowGroundwater.inflow" in tips()
     assert not any("SoilMoisture." in tip for tip in tips())
 
@@ -476,7 +475,7 @@ def test_links_end_at_the_dots(window, qtbot):
     assert_in_step(window)
     drag(window, qtbot, item(window, "SoilMoisture"), 40)
     assert_in_step(window)
-    edit(window, "SoilMoisture", lambda dialog: dialog._name_field.setText("S"))       # a narrower card
+    edit(window, "SoilMoisture", name="S")       # a narrower card
     assert_in_step(window)
     undo(window, qtbot)
     undo(window, qtbot)
@@ -713,46 +712,35 @@ def test_the_dots_keep_their_colours_during_a_drag(window, qtbot):
 
 # ── A drop on a formula ───────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("formula, ok, after", [("", True, "Rain"), ("2 *", True, "2 * Rain"), ("", False, "Rain")])
-def test_a_drop_on_a_formula_that_does_not_use_the_element(window, qtbot, formula, ok, after):
+@pytest.mark.parametrize("formula, after", [("", "Rain"), ("2 *", "2 * Rain")])
+def test_a_drop_on_a_formula_that_does_not_use_the_element(window, qtbot, formula, after):
+    """An empty one is linked at once, and another one with Enter. See test_formula_box.py for the box."""
     show(window, Constant("Rain"), Expression("Loss", formula))
-    before, texts = state(window), []
-
-    def act(dialog):
-        assert isinstance(dialog, ExpressionDialog)
-        texts.append(dialog._formula_edit.toPlainText())
-        assert dialog._ok_btn.isEnabled()
-        (dialog._ok_btn.click if ok else dialog.reject)()
-
-    in_dialog(lambda: drop_on(window, qtbot, "Rain", "Loss"), act)
-    assert texts == [after]
-    if ok:
-        assert element(window, "Loss").formula == after
-        (link,) = window._graph.connections.values()
-        assert (link.from_port_name, link.to_port_name) == ("value", "Rain")
-    assert (state(window) == before) == (not ok)
+    before = state(window)
+    with no_dialog():
+        drop_on(window, qtbot, "Rain", "Loss")
+    assert (state(window) == before) == bool(formula)
+    if formula:
+        text_box = window.focusWidget()
+        assert text_box.toPlainText() == after
+        QTest.keyClick(text_box, Qt.Key.Key_Return)
+    assert element(window, "Loss").formula == after
+    (link,) = window._graph.connections.values()
+    assert (link.from_port_name, link.to_port_name) == ("value", "Rain")
     assert_in_step(window)
     assert mouse_is_free(window, qtbot, "Loss")
-    if ok:
-        undo(window, qtbot)
-        assert state(window) == before
+    undo(window, qtbot)
+    assert state(window) == before
 
 
 def test_the_menu_for_a_formula(window, qtbot):
     show(window, WaterStore("Lake"), Expression("Loss", "3 +"))
-    texts = []
-
-    def act(dialog):
-        texts.append(dialog._formula_edit.toPlainText())
-        dialog._ok_btn.click()
-
-    def drop():
-        with choose_link("overflow → formula") as labels:
-            drop_on(window, qtbot, "Lake", "Loss")
-        texts.extend(labels)
-
-    in_dialog(drop, act)
-    assert texts == ["3 + Lake.overflow", "storage → formula", "overflow → formula", "deficit → formula"]
+    with choose_link("overflow → formula") as labels:
+        drop_on(window, qtbot, "Lake", "Loss")
+    assert labels == ["storage → formula", "overflow → formula", "deficit → formula"]
+    text_box = window.focusWidget()
+    assert text_box.toPlainText() == "3 + Lake.overflow"
+    QTest.keyClick(text_box, Qt.Key.Key_Return)
     assert [link.from_port_name for link in window._graph.connections.values()] == ["overflow"]
 
 
@@ -769,7 +757,7 @@ def test_a_formula_that_uses_the_element_is_linked_at_once(window, qtbot):
 # ── Every kind on every kind ──────────────────────────────────────────────────
 
 def test_a_drop_of_every_kind_on_every_kind(window, qtbot):
-    """It gives a link, a menu, a dialog or a reason."""
+    """It gives a link, a menu or a reason."""
     for n, (kind, made) in enumerate(ELEMENT_TYPES.items()):
         editing.add(window._graph, made(f"The_{kind}", position=(220.0 * (n % 5), 90.0 * (n // 5))))
     window._after_edit()
@@ -782,7 +770,7 @@ def test_a_drop_of_every_kind_on_every_kind(window, qtbot):
             opened.append("menu")
             QTest.keyClick(shown, Qt.Key.Key_Escape)
         elif isinstance(shown, QDialog):
-            opened.append("dialog")
+            opened.append("dialog")     # none has to
             shown.reject()
 
     timer = QTimer()
@@ -807,7 +795,7 @@ def test_a_drop_of_every_kind_on_every_kind(window, qtbot):
             window._pointer_message.vanish()
             outcomes[source, target] = given
     timer.stop()
-    assert {one for given in outcomes.values() for one in given} == {"menu", "dialog", "reason", "link"}
+    assert {one for given in outcomes.values() for one in given} == {"menu", "reason", "link"}
     assert_in_step(window)
 
 

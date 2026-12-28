@@ -19,10 +19,10 @@ from hydrosim.engine.results import ResultsStore
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.gui.results.hydrograph_widget import ResultsDashboard, _SeriesRow
 from hydrosim.model import editing
-from hydrosim.model.elements import TimeHistoryResult
+from hydrosim.model.elements import TimeHistoryResult, TimeSeries
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    click_command, element, in_dialog, listed, offers_a_run, progress_shown, run_state,
+    click_command, click_in, element, in_dialog, item, listed, offers_a_run, progress_shown, run_state,
 )
 from tests.test_gui.test_many_runs import OK, lake_model, log, many, set_runs, shown_series, start
 from tests.test_gui.test_undo import results, starred
@@ -63,6 +63,7 @@ def second_run(window, qtbot, held_run, monkeypatch, tmp_path):
     set_runs(window, 5, steps=40)
     chart = TimeHistoryResult("Use_chart", element_id="Use_chart")
     editing.add(window._graph, chart)
+    editing.add(window._graph, TimeSeries("Gauge", data=[[0, 1], [1, 2]]))      # it has a table, and no links
     editing.link(window._graph, element(window, "Use").id, "value", chart.id, "series_1")
     window._after_edit()
     window._act_run.trigger()
@@ -662,7 +663,7 @@ def test_the_main_window_is_closed_meanwhile(window, qtbot, second_run, way, end
 
 # ── The dialogs of the main window ────────────────────────────────────────────
 
-@pytest.mark.parametrize("dialog_of", ["element", "settings", "file"])
+@pytest.mark.parametrize("dialog_of", ["table", "settings", "file"])
 def test_a_run_does_not_wait_for_the_main_window(window, qtbot, second_run, tmp_path, dialog_of):
     """Its dialogs work with the model, which a run leaves alone, and their OK still counts."""
     old, path = window._results_store, tmp_path / "saved.hydrosim"
@@ -671,9 +672,8 @@ def test_a_run_does_not_wait_for_the_main_window(window, qtbot, second_run, tmp_
         second_run()
         assert_shown(window, qtbot, old)
         assert dialog.isVisible()
-        if dialog_of == "element":
-            dialog._name_field.setText("Demand")
-            dialog._ok_btn.click()
+        if dialog_of == "table":
+            click_in(dialog, "Add row", "OK")
         elif dialog_of == "settings":
             dialog._end_spin.setValue(50)
             dialog.accept()
@@ -681,11 +681,12 @@ def test_a_run_does_not_wait_for_the_main_window(window, qtbot, second_run, tmp_
             dialog.findChildren(QLineEdit)[0].setText(str(path))
             press_button(dialog, QDialogButtonBox.StandardButton.Save)
 
-    in_dialog({"element": lambda: window._open_property_dialog(element(window, "Use")),
+    item(window, "Gauge").setSelected(True)
+    in_dialog({"table": window._details.open_table,
                "settings": window._act_sim_settings.trigger,
                "file": window._on_save_as}[dialog_of], act)
-    if dialog_of == "element":
-        assert "Demand" in {part.name for part in window._graph.elements.values()}
+    if dialog_of == "table":
+        assert len(element(window, "Gauge").data) == 3
     elif dialog_of == "settings":
         assert window._sim_settings.n_steps == 50 and results(window) == "out of date"
     else:

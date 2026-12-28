@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- A name tag that goes in at a text cursor -->
+  <path d="M10.4 6.2h7v7.6h-7L7.6 10z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.4 3.2h3.4M2.4 16.8h3.4M4.1 3.2v13.6M10.8 6.2h6.4v7.6h-6.4L7.8 10z"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

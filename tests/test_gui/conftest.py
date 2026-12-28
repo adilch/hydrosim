@@ -28,13 +28,14 @@ from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QPalette, QWindow
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QLineEdit, QMenu, QMessageBox, QToolButton, QWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QToolButton, QWidget,
 )
 
 from hydrosim.__main__ import apply_look
 from hydrosim.gui.canvas.element_item import ElementItem, card_size
 from hydrosim.gui.canvas.port_item import PortItem
 from hydrosim.gui.commands import Command
+from hydrosim.gui.details_panel import ElementValues
 from hydrosim.gui.element_button import ElementButton
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.gui.simulation_thread import SimulationThread
@@ -172,6 +173,7 @@ def _close_without_question(window: MainWindow) -> None:
     because its autosave timer would otherwise go on after the test, with the real
     home folder back.
     """
+    window._details.apply_pending()     # or closing would do it, and ask about that change
     window._saved_state = window._history.current
     window.close()
     window.deleteLater()
@@ -240,14 +242,99 @@ WITHOUT_A_CHANGE = {
 }
 
 
-def edit(window: MainWindow, name: str, change: Callable[[QDialog], None]) -> None:
-    """Open the dialog of an element, call change(dialog) and click OK."""
-    def act(dialog):
-        change(dialog)
-        assert dialog._ok_btn.isEnabled(), dialog._errors
-        dialog._ok_btn.click()
+def fill(widget: QWidget, text: str, leave_with: Qt.Key | None = Qt.Key.Key_Return) -> None:
+    """Type in place of what is there."""
+    widget.setFocus()
+    assert widget.hasFocus()
+    widget.selectAll()
+    QTest.keyClick(widget, Qt.Key.Key_Delete)
+    QTest.keyClicks(widget, text)
+    if leave_with is not None:
+        QTest.keyClick(widget, leave_with)
 
-    in_dialog(lambda: window._open_property_dialog(element(window, name)), act)
+
+@contextmanager
+def in_panel(window: MainWindow, name: str) -> Iterator[ElementValues]:
+    """
+    For the time of this block the element is selected alone, and the details panel has its values. After
+    it the same is selected as before, and the canvas has the keyboard.
+    """
+    scene    = window._scene
+    selected = scene.selectedItems()
+    make_active(window)
+    scene.clearSelection()
+    item(window, name).setSelected(True)
+    yield window._details._values
+    scene.clearSelection()
+    for one in selected:
+        one.setSelected(True)
+    make_active(window)
+    window._canvas.setFocus()
+
+
+def make_active(window: QWidget) -> None:
+    """
+    To call after a list or another window was open. Windows gives the keyboard back by itself, the
+    offscreen platform leaves it there.
+    """
+    window.activateWindow()
+    QTest.qWaitForWindowActive(window)
+
+
+def edit(window: MainWindow, name_now: str, /, **values: object) -> None:
+    """
+    Type these values of an element into the details panel, each with Enter: name="Rain", value=2. A
+    choice is given with its label. Fails if one is not allowed.
+    """
+    with in_panel(window, name_now) as shown:
+        for key, value in values.items():
+            row = shown.name_row if key == "name" else shown.form._rows.get(key)
+            box = {"name": shown.name_box, "description": shown.description_box}.get(key) or shown.form._editors[key]
+            box = box.findChild(QWidget, "box") or box
+            if isinstance(box, QComboBox):
+                assert box.findText(value) >= 0, value
+                box.setCurrentIndex(box.findText(value))
+            else:
+                fill(box, str(value))
+            assert row is None or row._reason.isHidden(), row._reason.text()
+
+
+def edit_table(window: MainWindow, name: str, change: Callable[[QDialog], None]) -> None:
+    """Open the table of an element by the details panel, call change(its window), and click OK."""
+    def act(dialog: QDialog) -> None:
+        change(dialog)
+        make_active(dialog)    # a closed list of names that is still active stops Qt when its window goes
+        click_in(dialog, "OK")
+
+    with in_panel(window, name):
+        in_dialog(window._details.open_table, act)
+
+
+def leave_as_it_is(window: MainWindow, name: str) -> None:
+    """Press Enter in every box of the details panel for an element, and OK in the window of its table."""
+    with in_panel(window, name) as shown:
+        boxes = [shown.name_box, shown.description_box, *shown.form._typed_in]
+        if shown.form.formula_box():
+            boxes.append(shown.form.formula_box())
+        for box in boxes:
+            if box.isVisible() and box.isEnabled():
+                box.setFocus()
+                QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+        if has_table(shown):
+            in_dialog(window._details.open_table, lambda dialog: click_in(dialog, "OK"))
+
+
+def has_table(shown: ElementValues) -> bool:
+    element = shown._element
+    return any(field.kind == "table" and element.applies(field) for field in element.present_fields())
+
+
+def click_in(dialog: QDialog, *words: str) -> None:
+    """Click the buttons of a window that have these words, one after the other. Fails if one is off."""
+    for word in words:
+        button = next(one for one in dialog.findChildren(QPushButton) if one.text() == word)
+        assert button.isEnabled(), word
+        QTest.mouseClick(button, LEFT)
 
 
 def drag(window: MainWindow, qtbot, card: ElementItem, *steps: int) -> None:

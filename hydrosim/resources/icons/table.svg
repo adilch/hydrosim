@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Rows of numbers in two columns below their headings -->
+  <path d="M2.8 3.4h14.4v4H2.8z" fill="currentColor" fill-opacity="0.28"/>
+  <path d="M2.8 3.4h14.4v13.2H2.8zM2.8 7.4h14.4M2.8 12h14.4M8.6 7.4v9.2"
+    stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

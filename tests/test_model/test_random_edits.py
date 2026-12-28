@@ -3,8 +3,10 @@ Random edits of a model. After every one the model must save, reopen unchanged
 and hold only links to ports that exist, and every edit must be undoable.
 """
 import ast
+import copy
 import json
 import random
+import re
 from collections import Counter
 from dataclasses import replace
 
@@ -159,6 +161,23 @@ def cases_of(texts):
     return {"cases": [list(row) for row in zip(texts[:-1:2], texts[1::2])], "otherwise": texts[-1]}
 
 
+def set_formulas_anyway(graph, reader, values):
+    """
+    Set the formulas of an element. New ones that name nothing are refused, but a file can have
+    them, and what they name can be deleted. So they are set then as if nobody had looked at that.
+    """
+    present = reader.formulas()
+    try:
+        return editing.set_parameters(graph, reader.id, values)
+    except editing.EditError as refused:
+        assert reader.formulas() == present
+        if not re.search(r"Unknown element\(s\): |' has no output", str(refused)):
+            raise
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(editing, "unknown_names", lambda graph, formula: "")
+        return editing.set_parameters(graph, reader.id, values)
+
+
 def set_formulas(graph, reader, texts):
     """
     Give an Expression the sum of these terms, or a Selector one term in each formula. An
@@ -171,9 +190,10 @@ def set_formulas(graph, reader, texts):
     for name in reader.input_ports:
         before.setdefault(name.lower(), {})[name] = links.get(name)
     if isinstance(reader, Expression):
-        editing.set_formula(graph, reader.id, " + ".join(texts))
+        values = {"formula": " + ".join(texts)}
     else:
-        assert editing.set_parameters(graph, reader.id, cases_of(texts)) == []
+        values = cases_of(texts)
+    assert set_formulas_anyway(graph, reader, values) == []
 
     reads = {c.to_port_name: (c.from_element_id, c.from_port_name) for c in graph.get_connections_to(reader.id)}
     for name in reader.input_ports:
@@ -383,27 +403,60 @@ def random_outlets(rng, graph, element):
                   links, formulas, removed)
 
 
+def is_refused(element, values, is_good):
+    """
+    Whether these values are to be refused. `is_good` says if the element can work with them. If not,
+    a choice is taken all the same with what it brings. A value beside it is refused if it is wrong
+    in itself, or if the element says something of it that it does not say with the choice alone.
+    And no choice brings a value of the wrong kind into use: the model could not be opened then.
+    """
+    def says(changes):
+        changed = copy.deepcopy(element)
+        changed.set_parameters(changes)
+        return {error.message for error in changed.validate()}, changed
+
+    choices = {field.key: values[field.key] for field in element.FIELDS
+               if field.kind == "choice" and field.key in values}
+    wrong, changed = says(values)
+    assert is_good == (not wrong), (values, wrong)
+    if any(field.wrong_kind(changed.parameter(field)) for field in changed.present_fields() if changed.applies(field)):
+        return True
+    if choices.keys() == values.keys():
+        return False
+    given = element.parameters()
+    return bool(wrong - says({})[0] - says(choices)[0]) or any(
+        field.problem(changed.parameter(field)) for field in changed.present_fields()
+        if changed.applies(field) and repr(changed.parameter(field)) != repr(given[field.key]))
+
+
+def set_values(graph, element, values, is_good):
+    """Set them, or raise EditError if that is right. Returns the links that were removed."""
+    refused = is_refused(element, values, is_good)
+    try:
+        removed = editing.set_parameters(graph, element.id, values)
+    except editing.EditError:
+        assert refused, values
+        raise
+    assert not refused, values
+    return removed
+
+
 def change_method(rng, graph, river):
-    """Refused if the new method cannot work with the table. No method changes a link."""
+    """No method changes a link."""
     links, formulas = all_links(graph), what_formulas_read(graph)
     values = {"method": rng.choice(["delay", "reservoirs", "muskingum", "unit_hydrograph"])}
     if rng.random() < 0.7:
         values["shares"] = rng.choice(GOOD_SHARES + BAD_SHARES)
     applies = values["method"] == "unit_hydrograph"
     is_good = values.get("shares", river.shares) in GOOD_SHARES
-    try:
-        assert editing.set_parameters(graph, river.id, values) == []
-        assert is_good or not applies
-    except editing.EditError:
-        assert applies and not is_good
-        raise
+    assert set_values(graph, river, values, is_good or not applies) == []
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
 def change_reading(rng, graph, table):
     """
     Only a linked value needs the input: its link goes with it and is named, and no other
-    one does. Refused if the table has no points, or some that are none of a year.
+    one does.
     """
     links = all_links(graph)
     values = {"read_with": rng.choice(["input", "input", "month", "day_of_year", "elapsed"])}
@@ -414,12 +467,7 @@ def change_reading(rng, graph, table):
     is_good = bool(points) and (last is None or all(1 <= at <= last for at, _ in points))
     lost    = {} if values["read_with"] == "input" else {
         link: ends for link, ends in links.items() if ends[2] == table.id}
-    try:
-        removed = editing.set_parameters(graph, table.id, values)
-        assert is_good
-    except editing.EditError:
-        assert not is_good
-        raise
+    removed = set_values(graph, table, values, is_good)
     assert removed == [f"{graph.get_element(source).name}.{output} → {table.name}"
                        for source, output, *_ in lost.values()]
     assert all_links(graph) == {link: ends for link, ends in links.items() if link not in lost}
@@ -427,21 +475,17 @@ def change_reading(rng, graph, table):
 
 
 def change_levels(rng, graph, switch):
-    """Refused if it would turn off before it turns on. No level changes a link."""
+    """No level changes a link."""
     links, formulas = all_links(graph), what_formulas_read(graph)
     values = {"turns_on": rng.choice(["above", "below"]), "on_at": rng.randint(0, 5), "off_at": rng.randint(0, 5)}
     difference = values["on_at"] - values["off_at"]
     is_good = difference >= 0 if values["turns_on"] == "above" else difference <= 0
-    try:
-        assert editing.set_parameters(graph, switch.id, values) == [] and is_good
-    except editing.EditError:
-        assert not is_good
-        raise
+    assert set_values(graph, switch, values, is_good) == []
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
 def change_distribution(rng, graph, chance):
-    """Refused if the values that the new distribution takes make none. No distribution changes a link."""
+    """No distribution changes a link."""
     links, formulas = all_links(graph), what_formulas_read(graph)
     values = {"distribution": rng.choice(DISTRIBUTIONS), "drawn": rng.choice(["once", "step"])}
     if rng.random() < 0.7:
@@ -469,12 +513,7 @@ def change_distribution(rng, graph, chance):
             is_good &= (high is None or high > end) if now["skew"] > 0 else (low is None or low < end)
         elif kind == "gumbel" and high is not None:     # it hardly ever goes further down than this
             is_good &= high > now["mean"] - 3
-    try:
-        assert editing.set_parameters(graph, chance.id, values) == []
-        assert is_good, values
-    except editing.EditError:
-        assert not is_good, values
-        raise
+    assert set_values(graph, chance, values, is_good) == []
     assert all_links(graph) == links and what_formulas_read(graph) == formulas
 
 
@@ -670,9 +709,8 @@ def random_edit(rng, graph, kept):
     else:   # clear a reservoir's curve, or give it one
         reservoir = pick_element(rng, graph, Reservoir)
         if reservoir is not None:
-            reservoir.bathymetry = [] if reservoir.bathymetry else [list(r) for r in CURVE]
-            reservoir.rebuild_output_ports()
-            editing.refresh_links(graph, reservoir.id)
+            curve = [] if reservoir.bathymetry else [list(row) for row in CURVE]
+            editing.set_parameters(graph, reservoir.id, {"bathymetry": curve})
 
 
 def check(graph, settings):
@@ -816,7 +854,7 @@ def test_random_edits_reach_the_newest_elements(monkeypatch):
 
 
 def test_random_changes_of_a_distribution():
-    """Each of them is reached, with values that it takes and with others that it refuses."""
+    """Each of them is reached, with values that fit, some that do not fit yet, and others that are refused."""
     rng, graph, seen = random.Random(1), model_with_outlets(), Counter()
     chance = graph.get_element_by_name("Chance")
     for _ in range(600):
@@ -826,10 +864,11 @@ def test_random_changes_of_a_distribution():
             seen["refused"] += 1
             continue
         seen[chance.distribution] += 1
+        seen["not yet"] += bool(chance.validate())
         if chance.distribution == "pearson3":
             seen["skew", chance.skew] += 1
         check(graph, SimulationSettings(0.0, 10.0, 1.0, "elapsed", None))
-    assert min(seen[name] for name in ("refused", *DISTRIBUTIONS)) > 5
+    assert min(seen[name] for name in ("refused", "not yet", *DISTRIBUTIONS)) > 5
     assert min(seen["skew", skew] for skew in (-1, 0, 1)) > 5
 
 

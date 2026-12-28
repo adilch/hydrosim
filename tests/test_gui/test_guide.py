@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PyQt6.QtGui import QImage, QKeySequence
-from PyQt6.QtWidgets import QCheckBox, QLabel
+from PyQt6.QtWidgets import QCheckBox, QLabel, QPushButton
 
 from hydrosim.engine.parser import _RESERVED, SAFE_AST_NODES, SAFE_FUNCTIONS, ExpressionParser
 from hydrosim.engine.results import ResultsStore
@@ -22,42 +22,41 @@ from hydrosim.engine.runner import SimulationRunner
 from hydrosim.engine.statistics import summarise
 from hydrosim.gui.canvas.element_item import _fullness, second_line
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
+from hydrosim.gui.dialogs.field_form import FieldForm
+from hydrosim.gui.dialogs.formula_box import FormulaBox
+from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.dialogs.number_table import _read_csv
+from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.examples import EXAMPLES
 from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RandomValue, Reservoir, Routing, Schedule,
-    Sum, Switch, TimeHistoryResult, TimeSeries, WaterStore,
+    Selector, Sum, Switch, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import sentences
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
-from tests.helpers import run_element, run_graph, run_settings
+from tests.helpers import run_element, run_graph, run_settings, set_formula, words_of_a_programmer
 from tests.test_gui.conftest import add_by_click, open_example, press
 
 ROOT   = Path(__file__).resolve().parents[2]
 GUIDE  = ROOT / "docs" / "elements.md"
 README = ROOT / "README.md"
 
-# The labels in the dialogs of the first elements, which have no list of fields, and what each
-# sets. None: no example of the guide has it
+# The labels that the first elements have in the details panel
 LABELS = {
-    "Constant":   {"Value": "value", "Units": "units"},
-    "TimeSeries": {"Units": "units", "Data Type": None, "Interpolation": "interpolation"},
-    "WaterStore": {"Initial Storage": "initial_storage", "Lower Bound": "lower_bound",
-                   "Upper Bound": "upper_bound", "Unbounded": None, "Units": "units"},
-    "Reservoir":  {"Initial": "initial_volume", "Minimum": "min_volume", "Maximum": "max_volume",
-                   "Unbounded": None, "Volume units": "volume_units", "Flow units": "flow_units"},
-    "Expression": {"Formula": "formula", "Output Units": "output_units"},
-    "TimeHistoryResult": dict.fromkeys((
-        "Chart Title", "Y-axis Label", "Y-axis Units", "Show grid lines", "Y-axis Range", "Minimum",
-        "Maximum", "Auto")),
+    "Constant":   ["Value", "Units"],
+    "TimeSeries": ["Units", "Interpolation", "Data"],
+    "WaterStore": ["Units", "Initial storage", "Lower bound", "Upper bound", "No limit"],
+    "Reservoir":  ["Volume units", "Flow units", "Initial volume", "Minimum volume", "Maximum volume", "No limit",
+                   "Bathymetry"],
+    "Expression": ["Formula", "Output units"],
+    "TimeHistoryResult": ["Chart title", "Y-axis label", "Y-axis units", "Show grid lines", "Y-axis minimum",
+                          "Y-axis maximum", "Automatic"],
 }
-TABLES = {("Time (days)", "Value"): "data", ("Elevation (m)", "Volume", "Area (m²)"): "bathymetry",
-          ("Statistic", "Value"): "statistics"}     # which is no value of a chart, but what it shows
 
 # Two reservoirs in series: where the water of a step goes, and what is in each after a step.
 # See test_two_reservoirs_in_series_with_a_pencil
@@ -116,7 +115,7 @@ def table(heading, *header):
 
 def is_named(word, text):
     """
-    If a label stands in a text as in the dialog: in italics, or in a cell of a table. A part of
+    If a label stands in a text as in the details panel: in italics, or in a cell of a table. A part of
     another word does not count, such as the "low" in "below".
     """
     word  = re.escape(word)
@@ -219,7 +218,8 @@ def test_a_path_that_leads_nowhere_is_found(after_a_run):
 def test_the_shortcuts_are_those_of_the_commands(window, qtbot):
     rows  = only([rows[1:] for rows in tables(section("Shortcuts", README)) if rows[0] == ["Keys", "Button"]],
                  "README, a table of shortcuts")
-    given = {PATH.fullmatch(button)[1]: codes(keys) for keys, button in rows}
+    # Escape has a second meaning, which stands behind the button
+    given = {PATH.match(button)[1]: codes(keys) for keys, button in rows}
     assert len(given) == len(rows)
 
     def deletes(key):
@@ -301,10 +301,148 @@ def test_the_text_does_not_tell_of_the_large_cards(path):
     assert not found
 
 
+# ── The details panel ─────────────────────────────────────────────────────────
+
+PANEL = "The details panel"
+
+
+@pytest.mark.parametrize("said", [
+    "**View > Details** or F4 hides the panel and shows it again.",
+    "Press Enter or leave the box, and the model has the value.",
+    "A click on the canvas or on another card leaves the box too.",
+    "There is no *OK* for this.",
+    "A choice from a list counts at once, and so does a tick.",
+    "is marked **red**, and the reason stands below it. The model keeps the value that it had.",
+    "**Escape** in a box puts back the value that the model has",
+    "It does not stop a run then.",
+    "*Coming in* lists the links that lead to the element, and *Going out* those that lead away from it.",
+])
+def test_the_guide_says_how_values_are_set(said):
+    """What the panel does then is checked in test_details_values.py, _typing.py and _links.py."""
+    assert said in words(section(PANEL))
+
+
+def test_the_readme_says_that_leaving_a_box_sets_its_value():
+    assert "Enter sets a value in the details panel, and so does leaving the box." in section("Where Things Are Now", README)
+
+
+def test_the_readme_says_what_escape_and_ctrl_enter_do():
+    text = words(section("Shortcuts", README))
+    assert "In a box of the details panel, Escape puts back the value that the model has. A run goes on then." in text
+    assert "In the window of a table or a formula, Ctrl+Enter is *OK*." in text
+
+
+def test_the_window_of_a_table_is_explained(qtbot):
+    """All its buttons, and the key of OK, which its tooltip names."""
+    graph, lake = ModelGraph(), Reservoir("Lake")
+    editing.add(graph, lake)
+    table  = only([field for field in Reservoir.FIELDS if field.kind == "table"], "a table of the Reservoir")
+    opened = TableWindow(lake, table, graph)
+    qtbot.addWidget(opened)
+    buttons = {button.text(): button for button in opened.findChildren(QPushButton)}
+    assert {"Add row", "Import CSV", "OK"} <= set(buttons)
+    text = words(section(PANEL))
+    # Only a Reservoir has a preview
+    missing = [word for word in buttons if not is_named(word, section("Reservoir") if word == "Preview" else text)]
+    assert not missing and is_named("Edit table", text)
+    assert "OK (Ctrl+Enter)" in buttons["OK"].toolTip()
+    assert "Press *OK*, or Ctrl+Enter from anywhere in the window" in text
+
+
+def test_the_buttons_of_a_formula_are_explained(qtbot):
+    form = FieldForm(Expression("Shown"), ModelGraph())
+    qtbot.addWidget(form)
+    found = [button.text() for button in form.findChild(FormulaBox).buttons]
+    assert "Larger" in found and not [word for word in found if not is_named(word, section("Expression"))]
+    assert "Enter, Ctrl+Enter or *OK* sets the formula there" in section("Expression")
+
+
+def test_only_the_formula_of_an_expression_has_these_buttons(qtbot):
+    """A Selector has formulas too, with a list of names while they are typed and nothing more."""
+    form = FieldForm(Selector("Shown"), ModelGraph())
+    qtbot.addWidget(form)
+    assert form.findChild(FormulaBox) is None and form.findChild(FormulaLine)
+    general = only(re.findall(r"^\*\*[^*]*[Ff]ormula.*", section(PANEL), re.MULTILINE), "a paragraph about formulas")
+    assert general.startswith("**The formula of an Expression** has a box")
+    about = [part for part in re.split(r"(?<=\.) ", general) if "Selector" in part]
+    assert about == ["In a [Selector](#selector), a list offers the names while you type."]
+    own = section("Selector")
+    assert "While you type a name in *If*, *Then* or *Otherwise*, a list offers those that begin like it." in own
+    for text in (*about, own):
+        assert not [word for word in ("larger window", "Larger", "Insert name", "Test") if word in text]
+
+
+@pytest.mark.parametrize("cls, key, option", [
+    (RandomValue, "distribution", "table"), (Routing, "method", "unit_hydrograph")])
+def test_a_choice_that_brings_an_empty_table(cls, key, option):
+    """That it is taken is checked in test_details_open.py, test_a_table_behind_a_choice_can_be_reached."""
+    graph, element = ModelGraph(), cls("New")
+    editing.add(graph, element)
+    editing.set_parameters(graph, element.id, {key: option})
+    problem = only([error.message for error in element.validate()], "a problem of the new element")
+    table   = only([field.label for field in element.present_fields()
+                    if field.kind == "table" and element.applies(field)], "a table of the element")
+    assert problem == f"'New': {table} must have at least one row"
+    choice = dict(next(field for field in cls.FIELDS if field.key == key).options)[option]
+    text = section(entry(cls.__name__).label)
+    assert f"If you choose *{choice}* in a new {entry(cls.__name__).label}, the table *{table}* is empty at first." in text
+    assert "Until it has a row, the model cannot run with this element" in text
+
+
+# What the element dialogs did, before the details panel took their place
+NO_DIALOG = [
+    r"\bdialogs?\b", r"\bdouble[- ]click[^.|]*\bopens?\b[^.|]*\b(settings|properties)\b", r"\bData Type\b",
+    r"double-click (a|the|its) card to (read|change|give|set)",
+]
+# The windows that do have an OK
+WITH_OK = re.compile(r"\b(table|formula|window)\b|\*\*Run > Settings\*\*|There is no \*OK\*")
+
+
+def tells_of_dialogs(text):
+    """The parts of a text that say that an element has a dialog, or an OK of its own."""
+    found = [match[0] for pattern in NO_DIALOG for match in re.finditer(pattern, words(text), re.IGNORECASE)]
+    parts = [part for line in text.splitlines() for part in re.split(r"(?<=[.:]) |\|", line)]
+    return found + [part for part in parts if re.search(r"\bOK\b", part) and not WITH_OK.search(part)]
+
+
+@pytest.mark.parametrize("path", [GUIDE, README], ids=lambda path: path.name)
+def test_no_element_is_said_to_have_a_dialog(path):
+    text = path.read_text(encoding="utf-8")
+    if path is README:      # what was there before stands in the first column of this table
+        before = section("Where Things Are Now", path)
+        ((_, *rows),) = tables(before)
+        text = text.replace(before, "\n".join(now for _, now in rows))
+    assert not tells_of_dialogs(text)
+
+
+def test_a_text_about_a_dialog_is_found():
+    for text in ("A double click on a card opens the settings of the element.", "The dialog of a Pool.",
+                 "Double-click a card to read it.", "Complete the formula. Then press *OK*, and the link is there.",
+                 "Type the value and press OK.", "The box *Data Type* changes nothing."):
+        assert tells_of_dialogs(text), text
+    for text in ("There is no *OK* for this.", "Press *OK* in the window of the table.",
+                 "For a Time Series, a double click opens the table.", "Set it in **Run > Settings** and press *OK*."):
+        assert not tells_of_dialogs(text), text
+
+
+def test_the_readme_says_where_the_settings_of_the_elements_went():
+    rows = dict(only([rows[1:] for rows in tables(section("Where Things Are Now", README))], "README, what was where"))
+    now  = [text for before, text in rows.items() if "settings of" in before]
+    assert len(now) >= 3 and any("details panel" in text for text in now)
+    for word in ("Edit table", "Import CSV", "Preview", "No limit", "Automatic", "Insert name", "Test", "Coming in"):
+        assert any(f"*{word}*" in text for text in rows.values()), word
+
+
+def test_the_new_texts_have_no_words_of_a_programmer():
+    # What is marked as code is a name of the model, and so is what stands in quotes
+    found = words_of_a_programmer(re.sub(r"`[^`]*`|\]\([^)]*\)", "", section(PANEL)))
+    assert not found
+
+
 # ── The pictures ──────────────────────────────────────────────────────────────
 
 # Of the whole window, 1440 x 860, with two pixels for one
-@pytest.mark.parametrize("name", ["screenshot", "guide_canvas", "guide_problems"])
+@pytest.mark.parametrize("name", ["screenshot", "guide_canvas", "guide_problems", "guide_details"])
 def test_the_size_of_the_pictures_of_the_window(name):
     picture = QImage(str(ROOT / "docs" / f"{name}.png"))
     assert (picture.width(), picture.height()) == (2880, 1720)
@@ -315,6 +453,14 @@ def test_the_first_picture_is_the_model_that_its_caption_names():
     caption  = only(captions, "README, the picture of the window")
     names = re.findall(r'"([^"]+)"', caption)
     assert names == ["Hawkesbury_Water_Balance_2020"] and (ROOT / f"{names[0]}.hydrosim").is_file()
+
+
+def test_the_picture_of_the_panel_is_what_its_caption_says():
+    captions = re.findall(r"!\[([^\]]+)\]\(guide_details\.png\)", section(PANEL))
+    caption  = only(captions, f"'{PANEL}', the picture of the panel")
+    model, name = re.fullmatch(r'The model "([^"]+)" with the Water Store "([^"]+)" selected', caption).groups()
+    graph, _, _ = ModelSerialiser.load(ROOT / f"{model}.hydrosim")
+    assert isinstance(graph.get_element_by_name(name), WaterStore)
 
 
 # ── The elements ──────────────────────────────────────────────────────────────
@@ -342,14 +488,12 @@ def examples(type_name):
 
 def table_setting(type_name, header):
     """The setting that a table with this header holds, or None if it is one of steps."""
-    if issubclass(ELEMENT_TYPES[type_name], FieldElement):
-        for field in ELEMENT_TYPES[type_name].FIELDS:
-            labels = {tuple(column.label for column in shown.columns)
-                      for shown in shown_as(type_name, field.key)}
-            if field.kind == "table" and tuple(header) in labels:
-                return field.label
-        return None
-    return TABLES.get(tuple(header))
+    for field in ELEMENT_TYPES[type_name].FIELDS:
+        labels = {tuple(column.label for column in shown.columns) for shown in shown_as(type_name, field.key)}
+        if field.kind == "table" and tuple(header) in labels:
+            return field.label
+    # That of a chart is no value of it, but what it shows
+    return "statistics" if header == ["Statistic", "Value"] else None
 
 
 def shown_as(type_name, key):
@@ -367,29 +511,18 @@ def build(type_name, values):
     cls = ELEMENT_TYPES[type_name]
     if type_name == "TimeHistoryResult":
         return cls(type_name)
-    if not issubclass(cls, FieldElement):
-        keys = LABELS[type_name] | {key: key for key in TABLES.values()}
-        return cls(type_name, **{keys[label]: older_value(value) for label, value in values.items()})
     fields = {field.label: field for field in cls.FIELDS}
-    return cls(type_name, **{fields[label].key: field_value(fields[label], value)
-                             for label, value in values.items()})
-
-
-def older_value(value):
-    if isinstance(value, list):
-        return [[None if cell is None else number(cell) for cell in row] for row in value]
-    if value in (choice.value.title() for choice in InterpolationType):
-        return InterpolationType(value.lower())
-    try:
-        return number(value)
-    except ValueError:
-        return plain(value)
+    stored = {fields[label].key: field_value(fields[label], value) for label, value in values.items()}
+    for key, enum in getattr(cls, "ENUMS", {}).items():
+        if key in stored:
+            stored[key] = enum(stored[key])
+    return cls(type_name, **stored)
 
 
 def field_value(field, value):
     if field.kind == "table":
         return [[field_value(column, cell) for column, cell in zip(field.columns, row)] for row in value]
-    if value in (None, ""):
+    if value in (None, "") or field.optional and value == field.empty:
         return None
     if field.kind == "choice":
         return {label: option for option, label in field.options}[plain(value)]
@@ -440,22 +573,21 @@ def test_inputs_outputs_and_settings_are_named(type_name):
         ports["in", f"{prefix}{most}"] = ports["in", f"{prefix}1"]
     assert set(listed) == set(ports), f"{label}: inputs and outputs in the guide, and those that there are"
 
-    if issubclass(cls, FieldElement):
-        words = [field.label for field in cls.FIELDS]
-        words += [option for field in cls.FIELDS for _, option in field.options]
-        words += [column.label for field in cls.FIELDS for shown in shown_as(type_name, field.key)
-                  for column in shown.columns]
-    else:
-        words = LABELS[type_name]
+    words = [field.label for field in cls.FIELDS]
+    words += [option for field in cls.FIELDS if not field.key.endswith("_units") for _, option in field.options]
+    words += [column.label for field in cls.FIELDS for shown in shown_as(type_name, field.key)
+              for column in shown.columns]
+    words += [field.empty for field in cls.FIELDS if field.optional]
+    words += LABELS.get(type_name, [])
     missing = [word for word in dict.fromkeys(words) if not is_named(word, text)]
     assert not missing, f"{label}: the guide does not name the settings {missing}"
 
 
 @pytest.mark.parametrize("type_name", LABELS)
-def test_the_labels_of_the_first_elements_are_in_their_dialogs(qtbot, type_name):
-    dialog = entry(type_name).dialog(ELEMENT_TYPES[type_name]("Shown"), ModelGraph())
-    qtbot.addWidget(dialog)
-    shown = {shown.text().split("  ")[0] for kind in (QLabel, QCheckBox) for shown in dialog.findChildren(kind)}
+def test_the_labels_of_the_first_elements_are_in_the_panel(qtbot, type_name):
+    form = FieldForm(ELEMENT_TYPES[type_name]("Shown"), ModelGraph())
+    qtbot.addWidget(form)
+    shown = {shown.text() for kind in (QLabel, QCheckBox) for shown in form.findChildren(kind)}
     assert set(LABELS[type_name]) <= shown
 
 
@@ -763,14 +895,14 @@ def supply(change=lambda graph: None, seed=1):
 def add_losses(graph):
     """As the guide says: an Expression with this formula, linked to the Sum of all inflows."""
     settings = {label: plain(value) for label, value in table(WALK, "Setting", "Value")}
-    assert list(settings) == ["Name", "Formula", "Output Units"], f"'{WALK}', the settings of the losses"
-    losses   = Expression(settings["Name"], settings["Formula"], settings["Output Units"])
+    assert list(settings) == ["Name", "Formula", "Output units"], f"'{WALK}', the settings of the losses"
+    losses   = Expression(settings["Name"], settings["Formula"], settings["Output units"])
     editing.add(graph, losses)
     editing.link(graph, losses.id, "value", graph.get_element_by_name("Inflow").id, "in_4")
 
 
 def without_borehole(graph):
-    editing.set_formula(graph, graph.get_element_by_name("Borehole").id, "Pump * 0")
+    set_formula(graph, graph.get_element_by_name("Borehole").id, "Pump * 0")
 
 
 def test_the_numbers_of_the_walk():

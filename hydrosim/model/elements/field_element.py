@@ -53,7 +53,11 @@ class FieldElement(ElementBase):
 
     def parameters(self) -> dict:
         """All values by key. A copy: changing it does not change the element."""
-        return {f.key: f.stored(getattr(self, f.key)) for f in self.FIELDS}
+        return {f.key: self.parameter(f) for f in self.FIELDS}
+
+    def parameter(self, field: Field) -> object:
+        """The value of one field, as in parameters()."""
+        return field.stored(getattr(self, field.key))
 
     def set_parameters(self, values: Mapping) -> None:
         """
@@ -79,6 +83,31 @@ class FieldElement(ElementBase):
         rows  = table if isinstance(table, list) else []
         return [row[0] for row in rows
                 if isinstance(row, list) and row and isinstance(row[0], str) and row[0]]
+
+    def outlet_problems(self) -> list[str]:
+        """The first thing wrong with the names of the outlets, if there is one."""
+        if self.OUTLETS is None:
+            return []
+        label = next(f.label for f in self.FIELDS if f.key == self.OUTLETS)
+        ports = self._ports_beside_the_outlets()
+        rows: dict[str, int] = {}
+        for n, (name, *_) in enumerate(getattr(self, self.OUTLETS), 1):
+            # Formulas find an output in any spelling of its case
+            key = name.lower()
+            if key in ports:
+                clash = "Name is already used for another input or output"
+            elif key.endswith(DEMAND):
+                clash = f"Name must not end in {DEMAND}"
+            elif key in rows:
+                clash = f"Name is already used in row {rows[key]}, even if capital letters differ"
+            else:
+                clash = ""
+            problem = spelling_problem(name) or clash
+            if problem:
+                shown = f" ({name})" if name.strip() else ""
+                return [f"{label}, row {n}{shown}: {problem}"]
+            rows[key] = n
+        return []
 
     # ── Formulas ──────────────────────────────────────────────────────────────
 
@@ -147,7 +176,7 @@ class FieldElement(ElementBase):
     def validate(self) -> list[ValidationError]:
         problems = [f.problem(getattr(self, f.key))
                     for f in self.present_fields() if self.applies(f)]
-        problems = [p for p in problems if p] or self._outlet_problems() or self.check()
+        problems = [p for p in problems if p] or self.outlet_problems() or self.check()
         return [
             ValidationError(
                 code=ERR_INVALID_PARAMETER,
@@ -203,39 +232,6 @@ class FieldElement(ElementBase):
                     for c, (column, cell) in enumerate(zip(field.columns, cells)):
                         if column.kind == "formula" and isinstance(cell, str):
                             yield f"{field.row_name(n)}, {column.label}", row, c
-
-    def _rebuild_ports(self) -> None:
-        count = len(self.growing_inputs())
-        self._input_ports.clear()
-        self._output_ports.clear()
-        self._define_ports()
-        if count:
-            self.set_input_count(count)
-
-    def _outlet_problems(self) -> list[str]:
-        """The first thing wrong with the names of the outlets, if there is one."""
-        if self.OUTLETS is None:
-            return []
-        label = next(f.label for f in self.FIELDS if f.key == self.OUTLETS)
-        ports = self._ports_beside_the_outlets()
-        rows: dict[str, int] = {}
-        for n, (name, *_) in enumerate(getattr(self, self.OUTLETS), 1):
-            # Formulas find an output in any spelling of its case
-            key = name.lower()
-            if key in ports:
-                clash = "Name is already used for another input or output"
-            elif key.endswith(DEMAND):
-                clash = f"Name must not end in {DEMAND}"
-            elif key in rows:
-                clash = f"Name is already used in row {rows[key]}, even if capital letters differ"
-            else:
-                clash = ""
-            problem = spelling_problem(name) or clash
-            if problem:
-                shown = f" ({name})" if name.strip() else ""
-                return [f"{label}, row {n}{shown}: {problem}"]
-            rows[key] = n
-        return []
 
     def _ports_beside_the_outlets(self) -> set[str]:
         """The names, in small letters, of the inputs and outputs that are there without outlets."""

@@ -9,7 +9,7 @@ import pytest
 from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox, QPlainTextEdit
 
 import hydrosim
 from hydrosim.gui import icons
@@ -17,8 +17,8 @@ from hydrosim.model import editing
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
 from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, click_command, element, in_dialog, item, log_text, no_dialog, open_example, place, press,
-    run_state, state, text_field,
+    LEFT, assert_in_step, click_command, element, in_dialog, in_panel, item, log_text, no_dialog, open_example, place,
+    press, run_state, state, text_field,
 )
 from tests.test_gui.test_adding import key, open_box, rain_and_tank, seen, selected, show
 from tests.test_gui.test_undo import BLUE_MOUNTAINS, CTRL, HAWKESBURY, redo, results, run, starred, undo, view_place
@@ -358,9 +358,11 @@ def test_copies_do_not_lie_behind_the_list_of_problems(window):
 def beside_the_list(window, places):
     """
     A model with a card at each of these places, at 100 % in the smallest window, with the list of
-    problems open and all cards selected. The place (0, 0) is at the upper left of the view.
+    problems open and all cards selected. The place (0, 0) is at the upper left of the view. The
+    details panel is hidden, as the places are for a canvas as wide as the window.
     """
     window.resize(1024, 700)
+    window._act_details.trigger()
     QApplication.processEvents()
     show(window, *[Constant(f"C{n}", position=place) for n, place in enumerate(places)])
     window._act_check.trigger()
@@ -531,23 +533,26 @@ def test_the_keys_in_a_field_of_the_window_are_about_its_text(window, inner_clip
     assert field.text() == "resres" and window._copied == kept and state(window) == before
 
 
-def test_the_keys_in_a_dialog_are_about_its_text(window, inner_clipboard):
+def test_the_keys_in_the_panel_and_its_windows_are_about_their_text(window, inner_clipboard):
     open_example(window, HAWKESBURY)
     copy(window, "PET")
     kept, before = window._copied, state(window)
 
-    def act(dialog):
-        for field in (dialog._name_field, dialog._formula_edit):
-            read = getattr(field, "text", None) or field.toPlainText
-            text = read()
-            field.setFocus()
-            QTest.keyClick(field, Qt.Key.Key_A, CTRL)
-            QTest.keyClick(field, Qt.Key.Key_C, CTRL)
-            QTest.keyClick(field, Qt.Key.Key_End)
-            QTest.keyClick(field, Qt.Key.Key_V, CTRL)
-            assert read() == text + text
+    def double_the_text(field):
+        read = getattr(field, "text", None) or field.toPlainText
+        text = read()
+        field.setFocus()
+        QTest.keyClick(field, Qt.Key.Key_A, CTRL)
+        QTest.keyClick(field, Qt.Key.Key_C, CTRL)
+        QTest.keyClick(field, Qt.Key.Key_End)
+        QTest.keyClick(field, Qt.Key.Key_V, CTRL)
+        assert read() == text + text
 
-    in_dialog(lambda: window._open_property_dialog(element(window, "RunoffRate")), act)
+    with in_panel(window, "RunoffRate") as shown:
+        double_the_text(shown.name_box)
+        QTest.keyClick(shown.name_box, Qt.Key.Key_Escape)
+        in_dialog(lambda: shown.edit_formula("formula"),
+                  lambda dialog: (double_the_text(dialog.findChild(QPlainTextEdit)), dialog.reject()))
     assert window._copied == kept and state(window) == before
 
 

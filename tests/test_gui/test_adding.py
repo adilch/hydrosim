@@ -151,7 +151,7 @@ def by_the_box(window):
 
 
 @pytest.mark.parametrize("add", [by_a_click, by_a_drop, by_the_box])
-def test_a_new_element_is_selected_and_no_dialog_opens(window, qtbot, add):
+def test_a_new_element_is_selected_and_no_window_opens(window, qtbot, add):
     show(window, Constant("Rain", position=(-500.0, -200.0)))
     item(window, "Rain").setSelected(True)
     before = state(window)
@@ -160,7 +160,7 @@ def test_a_new_element_is_selected_and_no_dialog_opens(window, qtbot, add):
     new = item(window, "Pool_1")
     assert window._graph.element_count == 2 and window._scene.selectedItems() == [new]
     assert new.x() % 20 == new.y() % 20 == 0
-    assert QApplication.focusWidget() is window._canvas
+    assert QApplication.focusWidget() is window._details._values.name_box
     assert_in_step(window)
     after = state(window)
     undo(window, qtbot)
@@ -175,12 +175,13 @@ def test_a_drop_lands_on_the_grid(window):
     assert element(window, "Pool_1").position == (140.0, -40.0)
 
 
-def test_a_double_click_on_a_new_card_opens_its_dialog(window):
+def test_a_double_click_on_a_new_card_leads_into_the_panel(window):
     add_by_click(window, "Pool")
-    titles = []
-    in_dialog(lambda: double_click(window, place(window, item(window, "Pool_1"))),
-              lambda dialog: titles.append(dialog.windowTitle()))
-    assert len(titles) == 1 and "Pool_1" in titles[0]
+    window._canvas.setFocus()
+    with no_dialog():
+        double_click(window, place(window, item(window, "Pool_1")))
+    assert QApplication.focusWidget() is window._details._values.name_box
+    assert window._details._values.name_box.text() == "Pool_1"
     assert not window._add_box.isVisible()
 
 
@@ -218,11 +219,11 @@ def test_no_box_opens_on_a_link_or_a_dot(window, real_font):
     assert not window._add_box.isVisible()
     for name, side, beside in (("Rain", PortType.OUTPUT, 4), ("Tank", PortType.INPUT, -4)):
         at = place(window, item(window, name).dot(side), beside, 0)
-        if side is PortType.OUTPUT:
-            double_click(window, at)
-        else:       # it belongs to the card
-            in_dialog(lambda: double_click(window, at), lambda dialog: dialog.reject())
+        window._canvas.setFocus()
+        double_click(window, at)
         assert not window._add_box.isVisible()
+        # The left one belongs to the card
+        assert window._canvas.hasFocus() == (side is PortType.OUTPUT)
 
 
 @pytest.mark.parametrize("button", [Qt.MouseButton.RightButton, MIDDLE])
@@ -304,7 +305,7 @@ def test_a_click_in_the_list_adds_that_element(window):
     pool = box._list.item(3)
     QTest.mouseClick(box._list.viewport(), LEFT, pos=box._list.visualItemRect(pool).center())
     assert not box.isVisible() and element(window, "Pool_1").position == (140.0, -40.0)
-    assert QApplication.focusWidget() is window._canvas
+    assert QApplication.focusWidget() is window._details._values.name_box
 
 
 def test_every_element_can_be_added_from_the_box(window):
@@ -376,7 +377,7 @@ def test_the_box_stays_within_the_window_at_any_text(window):
     canvas = window._canvas.viewport()
     double_click(window, canvas.rect().bottomRight() - QPoint(2, 2))
     box, corner = window._add_box, window._add_box.pos()
-    assert corner.y() == window.height() - theme.ADD_BOX_H
+    assert corner.y() == canvas.mapTo(window, QPoint()).y() + canvas.height() - theme.ADD_BOX_H
     for text in ("", "res", "zzz", "stores", "W" * 80, "s", ""):
         box._field.setText(text)
         assert box.isVisible() and window.rect().contains(box.geometry()) and box.pos() == corner

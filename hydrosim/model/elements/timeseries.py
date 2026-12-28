@@ -8,7 +8,6 @@ import numpy as np
 from scipy.interpolate import interp1d
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_EMPTY_TIMESERIES,
     ERR_INVALID_PARAMETER,
@@ -20,15 +19,28 @@ from hydrosim.model.base import (
     TimeSeriesType,
     ValidationError,
 )
-from hydrosim.model.fields import is_finite
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, is_finite
 
 
-class TimeSeries(ElementBase):
+class TimeSeries(PlainElement):
     """
     Provides a time-varying scalar from a user-supplied table.
     Call prepare() once before the simulation loop; compute() uses the
     pre-built interpolator for O(log n) lookup each timestep.
+
+    data_type has no effect on a run. It is no field, and only kept for the file.
     """
+
+    FIELDS = (
+        Field("units", "Units", "text", "-"),
+        Field("interpolation", "Interpolation", "choice", "step",
+              options=(("linear", "Linear"), ("step", "Step"))),
+        Field("data", "Data", "table", (), columns=(
+            Field("time", "Time [days]", "number", 0.0, counts_on=True),
+            Field("value", "Value", "number", 0.0))),
+    )
+    ENUMS = {"interpolation": InterpolationType}
 
     def __init__(
         self,
@@ -60,16 +72,21 @@ class TimeSeries(ElementBase):
         self._add_output_port("value", self.units,
                               "Interpolated value at the current timestep")
 
+    def _forget_run(self) -> None:
+        self._prepared     = False
+        self._interpolator = None
+
     def validate(self) -> list[ValidationError]:
-        code, problem = ERR_INVALID_PARAMETER, self._row_problem()
-        if not self.data:
-            code, problem = ERR_EMPTY_TIMESERIES, "Time series must have at least one row"
+        code    = ERR_INVALID_PARAMETER if self.data else ERR_EMPTY_TIMESERIES
+        problem = self.table_problem("data", self.data)
         return [ValidationError(code, self.id, f"'{self.name}': {problem}")] if problem else []
 
-    def _row_problem(self) -> str:
+    def table_problem(self, key: str, rows: list) -> str:
         """The first row that cannot be used, or "". The rows are looked at one by one only if there is one."""
-        times  = [row[0] for row in self.data]
-        values = [row[1] for row in self.data]
+        if not rows:
+            return "Time series must have at least one row"
+        times  = [row[0] for row in rows]
+        values = [row[1] for row in rows]
         try:
             are_numbers = all(map(math.isfinite, times)) and all(map(math.isfinite, values))
         except OverflowError:       # see is_finite()

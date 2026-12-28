@@ -35,13 +35,13 @@ TABS = {
               ["Time History"], ["Tidy up"]],
     "Run": [["Settings"], ["Check", "Run", "Stop", "Clear results"], ["Debug"]],
     "Results": [["Charts", "Export chart", "Export all"]],
-    "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Log"]],
+    "View": [["Fit", "Zoom in", "Zoom out", "100 %"], ["Details"], ["Log"]],
 }
 KEYS = {
     "Ctrl+N": "New", "Ctrl+O": "Open", "Ctrl+S": "Save", "Ctrl+Shift+S": "Save as", "Ctrl+Q": "Exit",
     "Ctrl+Z": "Undo", "Ctrl+Y": "Redo", "Ctrl+Shift+Z": "Redo", "Ctrl+C": "Copy", "Ctrl+V": "Paste",
     "Ctrl+T": "Settings", "F5": "Run", "Escape": "Stop", "Ctrl+D": "Debug",
-    "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "Ctrl+L": "Log",
+    "Ctrl+Shift+F": "Fit", "Ctrl+=": "Zoom in", "Ctrl+-": "Zoom out", "Ctrl+0": "100 %", "F4": "Details", "Ctrl+L": "Log",
 }
 
 # Why commands are off
@@ -184,7 +184,7 @@ def test_no_key_is_given_twice(window):
 def test_delete_works_after_clicks_on_the_buttons(window, qtbot, key):
     """They leave the keyboard to the canvas."""
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     item(window, "PET").setSelected(True)
     click_command(window, window._act_undo)
     assert not window._history.can_undo
@@ -209,7 +209,7 @@ def test_the_canvas_has_the_keyboard(window, qtbot):
 
 def test_ctrl_z_in_a_text_field_undoes_the_typing_only(window, qtbot):
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     field = text_field(window)
     qtbot.keyClicks(field, "res")
     qtbot.keyClick(field, Qt.Key.Key_Z, CTRL)
@@ -282,7 +282,7 @@ def buttons_of(window, command):
 def test_a_key_pressed_twice_on_undo_deletes_nothing(window, qtbot, at):
     """Delete is the next button that is on."""
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     item(window, "PET").setSelected(True)
     buttons_of(window, window._act_undo)[at].setFocus()
     for _ in range(2):
@@ -349,7 +349,7 @@ def test_what_is_off_from_the_start_to_the_results(window, qtbot, held_run):
     finish(window, qtbot, held_run)
     assert off(window) == {**NOTHING_DONE, **UNSELECTED, **NO_RUN}
 
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     assert results(window) == "out of date"
     assert off(window) == {"Redo": NOTHING_DONE["Redo"], **UNSELECTED, **NO_RUN}
     press(window, qtbot, Qt.Key.Key_F5)

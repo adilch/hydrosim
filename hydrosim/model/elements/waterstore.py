@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import amount_errors, flow_units
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, amount_errors, flow_units
 from hydrosim.model.rounding import is_on, without_rounding
 
 
-class WaterStore(ElementBase):
+class WaterStore(PlainElement):
     """
     Integrates net flux (inflow - outflow) over time using forward Euler.
     This is a STATE VARIABLE — other elements read 'storage' at its value from
@@ -20,6 +20,13 @@ class WaterStore(ElementBase):
     """
 
     LEVEL_PORTS = frozenset({"storage"})
+
+    FIELDS = (
+        Field("units", "Units", "text", "m3"),
+        Field("initial_storage", "Initial storage", "number", 0.0),
+        Field("lower_bound", "Lower bound", "number", 0.0),
+        Field("upper_bound", "Upper bound", "number", None, optional=True),
+    )
 
     def __init__(
         self,

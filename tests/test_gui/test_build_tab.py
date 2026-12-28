@@ -109,7 +109,7 @@ def test_build_is_the_tab_at_the_start(window):
 
 def test_the_canvas_begins_at_the_left_edge(window):
     for canvas in (window._canvas, window._canvas.viewport()):
-        assert canvas.mapTo(window, QPoint()).x() == 0 and canvas.width() == window.width()
+        assert canvas.mapTo(window, QPoint()).x() == 0 and canvas.width() == window.width() - window._details.width()
 
 
 def test_every_element_has_its_button(wide):
@@ -180,9 +180,9 @@ def test_a_click_adds_the_element(wide, qtbot):
     assert state(wide) == after
 
 
-def test_ok_in_the_dialog_is_a_step_of_its_own(usual, qtbot):
+def test_a_value_in_the_panel_is_a_step_of_its_own(usual, qtbot):
     new = add_by_click(usual, "Constant")
-    edit(usual, new.name, lambda dialog: dialog._value_spin.setValue(7.0))
+    edit(usual, new.name, value=7.0)
     assert new.value == 7.0
     undo(usual, qtbot)
     assert element(usual, "Constant_1").value != 7.0
@@ -191,7 +191,7 @@ def test_ok_in_the_dialog_is_a_step_of_its_own(usual, qtbot):
 
 
 def test_the_new_element_alone_is_selected(usual, qtbot):
-    """And the canvas has the keyboard, wherever that was."""
+    """And its name has the keyboard, wherever that was."""
     open_example(usual, HAWKESBURY)
     for card in cards(usual):
         card.setSelected(True)
@@ -199,6 +199,8 @@ def test_the_new_element_alone_is_selected(usual, qtbot):
     text_field(usual)
     new, count = add_by_click(usual, "Pool"), usual._graph.element_count
     assert usual._scene.selectedItems() == [item(usual, new.name)]
+    assert QApplication.focusWidget() is usual._details._values.name_box
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert QApplication.focusWidget() is usual._canvas
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
     assert element(usual, new.name) is None and usual._graph.element_count == count - 1
@@ -283,6 +285,8 @@ def test_the_space_bar_adds_the_element(wide, qtbot):
     with no_dialog():
         qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
     assert [card.element.name for card in wide._scene.selectedItems()] == ["Reservoir_1"]
+    assert QApplication.focusWidget() is wide._details._values.name_box
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert QApplication.focusWidget() is wide._canvas
     qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Delete)
     assert wide._graph.element_count == 0
@@ -345,7 +349,7 @@ def test_a_click_in_the_menu_of_a_folded_group(narrow):
     assert card.element.name == "Switch_1" and card.isSelected()
     centre = outline(card).center()
     assert abs(centre.x() - middle.x()) <= 10 and abs(centre.y() - middle.y()) <= 10
-    assert QApplication.focusWidget() is narrow._canvas
+    assert QApplication.focusWidget() is narrow._details._values.name_box
 
 
 # ── A drag ────────────────────────────────────────────────────────────────────
@@ -414,7 +418,7 @@ def test_a_drop_puts_the_element_where_the_mouse_lets_go(wide, qtbot, drags, on_
     assert abs(new.x() - place.x()) <= 10 and abs(new.y() - place.y()) <= 10
     assert new.x() % 20 == new.y() % 20 == 0 and len(cards(wide)) == 1 + on_a_card
     assert wide._scene.selectedItems() == [new]
-    assert QApplication.focusWidget() is wide._canvas
+    assert QApplication.focusWidget() is wide._details._values.name_box
     assert_in_step(wide)
     undo(wide, qtbot)
     assert state(wide) == before and not wide._act_undo.isEnabled()

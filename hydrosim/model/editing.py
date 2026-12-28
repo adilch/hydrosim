@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from copy import copy as shallow_copy
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 
@@ -17,6 +18,8 @@ from hydrosim.engine.parser import MOST_CHARACTERS, ExpressionParser, spelling_p
 from hydrosim.model.base import BREAK_A_LOOP, Connection, ElementBase, ModelFileError, SimulationSettings
 from hydrosim.model.elements.expression import Expression
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, is_same
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 
@@ -61,7 +64,7 @@ def rename(graph: ModelGraph, element_id: str, new_name: str) -> list[str]:
     If they do not read the same, it is not linked to either. An open input counts as
     reading what it names.
 
-    Returns the links that were removed, worded as in refresh_links().
+    Returns the links that were removed, as "BlueReservoir.area → EvapLoss".
     Raises EditError, and changes nothing, for a bad name.
     """
     problem = name_problem(graph, new_name, element_id)
@@ -138,7 +141,10 @@ def add(graph: ModelGraph, element: ElementBase) -> None:
     if element.formulas():
         for name in element.input_ports:
             _link_input(graph, element, name)
-    refresh_links(graph, element.id)
+    for reader in _with_formulas(graph):
+        for name in reader.input_ports:
+            if named_output(graph, name)[0] is element:
+                _link_input(graph, reader, name)
 
 
 def delete(
@@ -205,7 +211,7 @@ def paste(
     """
     Add what copy() has written, each element this far from where its original was, and with its
     name if that is free, else with the next one. Returns the new ids, in the order of the copy,
-    and the links of formulas that could not be kept, worded as in refresh_links().
+    and the links of formulas that could not be kept, worded as in rename().
 
     A formula that names an element which was copied too names its copy then. All other names
     in it stay, and so does the spelling where the copy has the name of its original. An input
@@ -285,8 +291,8 @@ def set_parameters(
     graph: ModelGraph, element_id: str, values: Mapping, rows: Sequence[int | None] | None = None
 ) -> list[str]:
     """
-    Change values of a FieldElement, and its links with them, if it has other inputs or
-    outputs then.
+    Change values of an element of any kind, by the keys of its FIELDS, and its links with
+    them, if it has other inputs or outputs then.
 
     `rows` tells which outlet is which: for each row of the new table of outlets the number
     of the present row that it was, or None for one that was added. An outlet whose row is
@@ -299,9 +305,11 @@ def set_parameters(
     and an input that loses its link stays open. An open input is linked only if it named
     nothing before and names an output that is added now, not one with a new name.
 
-    If the element itself has formulas, its links follow them as in set_formula().
+    If the element itself has formulas, its links follow them: links of inputs that are gone
+    are removed, links still in use stay as they are, and new inputs are linked to the elements
+    they name. An input that was open stays open.
 
-    Returns the links that were removed, worded as in refresh_links(), but not those of names
+    Returns the links that were removed, worded as in rename(), but not those of names
     that are gone from its own formulas.
     Raises EditError if parameters_problem() finds one, and ValueError for `rows` that do not
     fit the tables. Nothing is changed then.
@@ -315,9 +323,9 @@ def set_parameters(
         rows = _rows_by_name(old_table, new_table)
     else:
         _check_rows(rows, old_table, new_table)
-    # Compared as text, or True would pass for 1
-    if (repr(changed.parameters()) == repr(element.parameters())
-            and list(rows) == list(range(len(old_table)))):
+    present = element.parameters()
+    if (list(rows) == list(range(len(old_table)))
+            and all(is_same(value, present[key]) for key, value in changed.parameters().items())):
         return []
 
     names   = _names_after(old_table, new_table, rows)
@@ -367,12 +375,41 @@ def set_parameters(
 
 def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> str:
     """
-    Why a FieldElement cannot get the values, without its name, or "" if it can. A formula is
+    Why an element cannot get the values, without its name, or "" if it can. A formula is
     named with its place: "Cases, row 2, If: …". One that would make a loop is no reason if
     the element has it already, in any place: it came from a file, or before what it names.
+
+    A value that changes must be right in itself. What the check of the element says beyond that
+    is no reason if it says the same words of the element as it is: values are set one at a
+    time, and a new Time Series gets its units before its table.
+
+    A choice or a check box is no dead end: what it brings into use and does not fit yet, such as a
+    table without rows, is no reason either. The element has that problem then. Only a value of the
+    wrong kind, which a damaged file can hold, is one: with it in use the model could not be opened.
+
+    A formula that changes must not name what does not exist, see unknown_names(). The formula of
+    an Expression has no place in the reason.
     """
     return _problem_after(
         graph, graph.get_element(element_id), _with_parameters(graph, element_id, values))
+
+
+def table_problem(graph: ModelGraph, element_id: str, key: str, rows: list) -> str:
+    """
+    Why a table of an element cannot be used with these rows, or "" if it can. Unlike in
+    parameters_problem(), a reason counts also if the element has it already, or has these very
+    rows. A formula that is left alone is still none, as it can name what was deleted since.
+    """
+    element, changed = graph.get_element(element_id), _with_parameters(graph, element_id, {key: rows})
+    problem = _problem_after(graph, element, changed)
+    if problem:
+        return problem
+    field = next(field for field in changed.present_fields() if field.key == key)
+    if isinstance(changed, PlainElement):
+        return field.problem(rows) or changed.table_problem(key, rows)
+    # What it says about a table begins with the label of the table
+    reasons = (error.message.removeprefix(f"'{element.name}': ") for error in changed.validate())
+    return _first(reason for reason in reasons if reason.startswith(field.label))
 
 
 # ── Formulas and links ────────────────────────────────────────────────────────
@@ -420,22 +457,6 @@ def unknown_names(graph: ModelGraph, formula: str) -> str:
     return ""
 
 
-def set_formula(graph: ModelGraph, element_id: str, formula: str) -> None:
-    """
-    Change the formula of an Expression, and its links with it: links of inputs
-    that are gone are removed, links still in use stay as they are, and new
-    inputs are linked to the elements they name. An input that was open stays open.
-    Raises EditError, and changes nothing, if formula_problem() finds one.
-    """
-    problem = formula_problem(graph, element_id, formula)
-    if problem:
-        raise EditError(problem)
-    expression = graph.get_element(element_id)
-    before     = _links_by_input(graph, expression)
-    expression.set_formula(formula)
-    _follow_formulas(graph, expression, before)
-
-
 def link(
     graph: ModelGraph, from_id: str, from_port: str, to_id: str, to_port: str
 ) -> Connection:
@@ -446,36 +467,6 @@ def link(
     except ValueError as exc:
         raise EditError(str(exc)) from exc
     return conn
-
-
-def refresh_links(
-    graph: ModelGraph, element_id: str, outputs_before: Iterable[str] = ()
-) -> list[str]:
-    """
-    Bring the links of an element in line after it was added or its outputs changed.
-    Links to inputs or outputs it no longer has are removed, and returned as
-    "BlueReservoir.area → EvapLoss". Then formulas with another unlinked input that
-    names an output that it did not have before are linked to it, except where that
-    would make a loop.
-    """
-    element = graph.get_element(element_id)
-    removed, left_open = [], set()
-    for conn in (*graph.get_connections_from(element_id),
-                 *graph.get_connections_to(element_id)):
-        source = graph.get_element(conn.from_element_id)
-        target = graph.get_element(conn.to_element_id)
-        if (conn.from_port_name not in source.output_ports
-                or conn.to_port_name not in target.input_ports):
-            left_open.add((target.id, conn.to_port_name))
-            removed.append(_remove_link(graph, conn))
-
-    for reader in _with_formulas(graph):
-        for name in reader.input_ports:
-            source, output = named_output(graph, name)
-            if (source is element and output not in outputs_before
-                    and (reader.id, name) not in left_open):
-                _link_input(graph, reader, name)
-    return removed
 
 
 # ── What a drop of one element on another can mean ────────────────────────────
@@ -537,7 +528,7 @@ def no_link_reason(graph: ModelGraph, from_id: str, to_id: str) -> str:
             return (f"The formulas of '{target.name}' use '{source.name}', "
                     "but another element is linked there already")
         return (f"The formulas of '{target.name}' do not use '{source.name}', "
-                f"so open '{target.name}' and write the name there")
+                f"so select '{target.name}' and write the name there")
     if not target.output_ports:
         return (f"'{target.name}' shows {len(target.growing_inputs())} series already, "
                 "and a chart can show no more")
@@ -671,28 +662,103 @@ def _remove_link(graph: ModelGraph, conn: Connection) -> str:
     return _describe_link(graph, conn)
 
 
-def _with_parameters(graph: ModelGraph, element_id: str, values: Mapping) -> FieldElement:
-    """A copy of an element, which is not in the model, with these values."""
-    changed = deepcopy(graph.get_element(element_id))
+def _with_parameters(
+    graph: ModelGraph, element_id: str, values: Mapping
+) -> FieldElement | PlainElement:
+    """
+    A copy of an element, which is not in the model, with these values. It is only to be looked at:
+    the tables that stay as they are belong to both.
+    """
+    element = graph.get_element(element_id)
+    # The present values of those given go, and a long table takes a while to copy
+    tables     = [field.key for field in element.FIELDS if field.kind == "table"]
+    not_copied = [getattr(element, key, None) for key in (*values, *tables)]
+    changed = deepcopy(element, {id(value): value for value in not_copied})
     changed.set_parameters(values)
     return changed
 
 
-def _problem_after(graph: ModelGraph, element: FieldElement, changed: FieldElement) -> str:
+def _problem_after(
+    graph: ModelGraph, element: FieldElement | PlainElement, changed: FieldElement | PlainElement
+) -> str:
     """Why an element cannot become like its changed copy, see parameters_problem()."""
-    errors = changed.validate()
-    if errors:
-        return errors[0].message.removeprefix(f"'{element.name}': ")
+    if isinstance(element, PlainElement):
+        return _problem_of_plain(graph, element, changed)
+    problem = _new_error(element, changed) or _hidden_problem(element, changed)
+    if problem:
+        return problem
     present = element.formulas()
     kept = _links_to_keep(_links_by_input(graph, element), changed.input_ports)
     for place, formula in changed.formulas_by_place():
-        problem = "" if formula in present else _formula_problem(graph, element.id, formula, kept)
+        problem = "" if formula in present else (
+            _formula_problem(graph, element.id, formula, kept) or unknown_names(graph, formula))
         if problem:
             return f"{place}: {problem}"
     return ""
 
 
-def _outlet_table(element: FieldElement) -> list:
+def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainElement) -> str:
+    """
+    The same for an older element. Its validate() can only check values of the right kind, and
+    lets some pass that no file may be refused for now, such as an elevation without a volume.
+    So the new values are looked at before and after it. A new table must also be right as a whole,
+    or one that is wrong in the same words as the old one would be taken.
+    """
+    def problem(field: Field, value: object) -> str:
+        if field.kind == "formula":
+            return formula_problem(graph, element.id, value) or unknown_names(graph, value)
+        return field.problem(value)
+
+    new = changed.new_values(element)
+    return (_first(field.wrong_kind(value) for field, value in new)
+            or _new_error(element, changed)
+            or _first(changed.table_problem(field.key, value) for field, value in new if field.kind == "table")
+            or _first(problem(field, value) for field, value in new))
+
+
+def _new_error(element: ElementBase, changed: ElementBase) -> str:
+    """
+    The first reason that validate() gives for the changed copy and not for the element as it
+    is, without the name, or "". What is wrong already is no reason to refuse other values. Nor
+    is what is wrong because of a new choice alone, with all other values as they are.
+    """
+    present = {error.message for error in element.validate()}
+    choices = {field.key: getattr(changed, field.key) for field in element.FIELDS
+               if field.kind in ("choice", "yes_no")
+               and not is_same(getattr(changed, field.key), getattr(element, field.key))}
+    if choices:
+        chosen = shallow_copy(element)
+        vars(chosen).update(choices)
+        present |= {error.message for error in chosen.validate()}
+    return _first(error.message.removeprefix(f"'{element.name}': ")
+                  for error in changed.validate() if error.message not in present)
+
+
+def _hidden_problem(element: FieldElement, changed: FieldElement) -> str:
+    """
+    What is wrong with a new value in itself, also where the element had a reason in the same
+    words before, or one that hides this one: validate() stops at the first thing in a table,
+    and looks at the names of outlets last. A table is one value, so all its cells must be right.
+    With a value of the wrong kind, or two outlets of one name, the model could not be opened
+    again. So one of the wrong kind is no less a reason if a new choice brings it into use. A limit
+    that only check() knows, such as that of a Lag, is not looked at here.
+    """
+    before, after = element.parameters(), changed.parameters()
+    problem = _first(field.problem(after[field.key])
+                     for field in filter(changed.applies, changed.present_fields())
+                     if repr(after[field.key]) != repr(before[field.key])) or _first(
+        field.wrong_kind(after[field.key])
+        for field in changed.present_fields() if changed.applies(field) and not element.applies(field))
+    if problem or changed.outlet_names() == element.outlet_names():
+        return problem
+    return _first(changed.outlet_problems())
+
+
+def _first(problems: Iterable[str]) -> str:
+    return next(filter(None, problems), "")
+
+
+def _outlet_table(element: FieldElement | PlainElement) -> list:
     """Its rows, which can be anything in a damaged table. [] for an element without outlets."""
     table = getattr(element, element.OUTLETS) if element.OUTLETS else []
     return table if isinstance(table, list) else []
@@ -788,8 +854,10 @@ def _follow_formulas(
     graph: ModelGraph, element: ElementBase, before: Mapping[str, Connection | None]
 ) -> None:
     """
-    Bring the links to an element in line after its formulas changed, see set_formula().
-    `before` is what _links_by_input() gave before.
+    Bring the links to an element in line after its formulas changed: links of inputs that are
+    gone are removed, links still in use stay as they are, and new inputs are linked to the
+    elements they name. An input that was open stays open. `before` is what _links_by_input()
+    gave before.
     """
     kept      = _links_to_keep(before, element.input_ports)
     kept_ids  = {conn.id for conn in kept.values()}

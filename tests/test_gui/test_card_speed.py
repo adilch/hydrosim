@@ -12,6 +12,7 @@ from hydrosim.model import editing, snapshot
 from hydrosim.model.elements import Constant, Expression, TimeHistoryResult, WaterStore
 from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level
+from tests.helpers import set_formula
 from tests.test_gui.conftest import _close_without_question, drag, edit, element, item, press, state
 from tests.test_gui.test_cards import drawn_texts
 from tests.test_gui.test_many_runs import many
@@ -79,10 +80,10 @@ def a_rename(window, qtbot):
 
 
 def a_value(window, qtbot):
-    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(1234.5))
+    edit(window, "Rain", value=1234.5)
     yield
     for start in (150.0, 0.0, 75.0):
-        edit(window, "Lake", lambda dialog: dialog._initial_spin.setValue(start))
+        edit(window, "Lake", initial_storage=start)
         yield
     element(window, "Lake").upper_bound = None      # its bar is empty then
     window._after_edit()
@@ -91,7 +92,7 @@ def a_value(window, qtbot):
 
 def a_formula(window, qtbot):
     for formula in ("Rain * 0.25 + 17", "Rain + Lake * 3.14159 - 2 * Rain + 100"):
-        editing.set_formula(window._graph, "loss", formula)
+        set_formula(window._graph, "loss", formula)
         window._after_edit()
         yield
 
@@ -142,15 +143,16 @@ def results(window, qtbot):
 
 
 def an_undo_and_a_redo(window, qtbot):
-    editing.set_formula(window._graph, "loss", "Rian * 2")      # gives a mark as well
+    set_formula(window._graph, "loss", "Rain * 2")
+    window._after_edit()
+    editing.delete(window._graph, [], [link.id for link in window._graph.get_connections_to("loss")])
     window._after_edit()
     window._check()
-    assert item(window, "Loss")._mark is Level.ERROR
+    assert item(window, "Loss")._mark is Level.ERROR        # its input is open
     yield
-    window._act_undo.trigger()
-    yield
-    window._act_redo.trigger()
-    yield
+    for command in (window._act_undo, window._act_undo, window._act_redo, window._act_redo):
+        command.trigger()
+        yield
 
 
 def an_undo_and_a_redo_of_a_name(window, qtbot):
@@ -165,7 +167,7 @@ def an_undo_and_a_redo_of_a_name(window, qtbot):
 
 
 def an_undo_and_a_redo_of_a_value(window, qtbot):
-    edit(window, "Rain", lambda dialog: dialog._value_spin.setValue(12.5))
+    edit(window, "Rain", value=12.5)
     yield
     window._act_undo.trigger()
     yield

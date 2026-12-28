@@ -21,9 +21,10 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.problems import Level, Problem, problems_of
 from hydrosim.model.serialiser import ModelSerialiser
 from hydrosim.model.validator import ModelValidator
+from tests.helpers import set_formula
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, click_command, edit, element, item, listed, log_text, move_mouse_to, offers_a_run,
-    open_example, place, press, problems_shown, repeat, run_state, step_shown, text_contrast,
+    LEFT, add_by_click, click_command, edit, element, item, leave_as_it_is, listed, log_text, move_mouse_to,
+    offers_a_run, open_example, place, press, problems_shown, repeat, run_state, step_shown, text_contrast,
 )
 from tests.test_gui.test_many_runs import lake_model, many, set_runs, start
 from tests.test_gui.test_undo import HAWKESBURY, redo, run, undo
@@ -193,7 +194,7 @@ def test_a_check_changes_nothing_else(window, qtbot):
     show(window, "warning", "error")
     window._canvas.zoom_in()
     item(window, "Use").setSelected(True)
-    edit(window, "Use", lambda dialog: dialog._value_spin.setValue(3))
+    edit(window, "Use", value=3)
     window._canvas.horizontalScrollBar().setValue(77)
 
     def all_of_it():
@@ -321,7 +322,7 @@ def outline(window, name):
 def assert_in_sight(window, name):
     """Nothing hides the card, nor the edge of the canvas."""
     canvas, panel = window._canvas.viewport(), window._problem_list
-    behind = QRect(canvas.mapFrom(window.centralWidget(), panel.pos()), panel.size())
+    behind = QRect(canvas.mapFrom(panel.parentWidget(), panel.pos()), panel.size())
     assert canvas.rect().contains(outline(window, name)) and not behind.intersects(outline(window, name))
 
 
@@ -357,8 +358,9 @@ def test_the_element_is_not_behind_the_list(window, name, zoom):
 
 
 def test_a_large_card_is_seen_whole_beside_the_list(window):
-    """In the smallest window, with the log open."""
+    """In the smallest window, with the log open. Beside the details panel too, there would be no room for it."""
     window.resize(1024, 700)
+    window._act_details.trigger()
     graph = crowd_of_problems(8)
     graph.get_element_by_name("Chart").description = ""
     window._start_model(graph, YEAR, saved=True)
@@ -455,7 +457,7 @@ def test_the_place_stays_if_the_text_of_the_chosen_problem_changes(window, qtbot
     window._start_model(crowd_of_problems(60), YEAR, saved=True)
     click_problems(window)
     click_row(window, named(30))
-    edit(window, "E30", lambda dialog: dialog._name_field.setText("Late"))
+    edit(window, "E30", name="Late")
     checked(qtbot, window)
     assert "'Late' has nothing linked" in rows(window).rows[rows(window).currentIndex().row()].text
 
@@ -632,8 +634,10 @@ def test_check_opens_the_list_and_never_closes_it(window, qtbot):
 def test_the_list_with_the_keyboard_alone(window, qtbot):
     """From the canvas to the problems, through the list, to an element, and back."""
     window._start_model(crowd_of_problems(5), YEAR, saved=True)
-    key(qtbot, Qt.Key.Key_Tab)
-    assert QApplication.focusWidget() is window._bottom_line._problems
+    details = [window._details._description, window._details._settings]
+    for part in (*details, window._bottom_line._problems):
+        key(qtbot, Qt.Key.Key_Tab)
+        assert QApplication.focusWidget() is part
     key(qtbot, Qt.Key.Key_Space)
     shown = rows(window)
     assert QApplication.focusWidget() is shown and shown.currentIndex().row() == 0
@@ -645,13 +649,15 @@ def test_the_list_with_the_keyboard_alone(window, qtbot):
     key(qtbot, Qt.Key.Key_Up)
     key(qtbot, Qt.Key.Key_Enter)
     assert window._scene.selectedItems() == [item(window, "E1")]
+    window._scene.clearSelection()
     key(qtbot, Qt.Key.Key_End)
     assert shown.currentIndex().row() == 4
     key(qtbot, Qt.Key.Key_Tab)
     assert QApplication.focusWidget() is window._problem_list._close
-    key(qtbot, Qt.Key.Key_Tab)
-    assert QApplication.focusWidget() is window._bottom_line._problems
-    for _ in range(2):
+    for part in (*details, window._bottom_line._problems):
+        key(qtbot, Qt.Key.Key_Tab)
+        assert QApplication.focusWidget() is part
+    for _ in range(4):
         key(qtbot, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
     assert QApplication.focusWidget() is shown
     key(qtbot, Qt.Key.Key_Escape)
@@ -752,7 +758,7 @@ def test_the_state_from_the_start_to_old_results(window, qtbot, held_run):
     assert run_state(window) == "Ready" and not offers_a_run(window)
     path = open_example(window, HAWKESBURY)
     assert run_state(window) == "Model loaded"
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.4))
+    edit(window, "RunoffCoeff", value=0.4)
     assert run_state(window) == "Ready" and not offers_a_run(window)
 
     press(window, qtbot, Qt.Key.Key_F5)
@@ -767,7 +773,7 @@ def test_the_state_from_the_start_to_old_results(window, qtbot, held_run):
 
     window._act_save.trigger()
     assert run_state(window) == "Saved" and not offers_a_run(window)
-    edit(window, "RunoffCoeff", lambda dialog: dialog._value_spin.setValue(0.5))
+    edit(window, "RunoffCoeff", value=0.5)
     assert run_state(window) == "Results out of date" and offers_a_run(window)
     window._act_save.trigger()
     assert run_state(window) == "Saved, results out of date" and offers_a_run(window)
@@ -782,11 +788,11 @@ def test_the_state_from_the_start_to_old_results(window, qtbot, held_run):
 
 
 def test_the_file_state_ends_with_an_edit_only(window, qtbot):
-    """OK in a dialog without a change is none."""
+    """Enter in a box of the panel without a change is none."""
     open_example(window, HAWKESBURY)
-    edit(window, "RunoffCoeff", lambda dialog: None)
+    leave_as_it_is(window, "RunoffCoeff")
     assert run_state(window) == "Model loaded"
-    edit(window, "RunoffCoeff", lambda dialog: dialog._name_field.setText("Coeff"))
+    edit(window, "RunoffCoeff", name="Coeff")
     assert run_state(window) == "Ready"
 
 
@@ -922,7 +928,7 @@ def test_the_warnings_of_a_run_are_seen(window, qtbot):
     assert lines_of_the_run(window) == [("warning", f"{line}.") for line in warnings]
 
     # They count while the results are those of the model, and stay in the list
-    edit(window, "Use", lambda dialog: dialog._value_spin.setValue(0.7))
+    edit(window, "Use", value=0.7)
     checked(qtbot, window)
     counted = "No problems" if not count else f"{count} problem{'s' if count > 1 else ''}"
     assert problems_shown(window) == counted and lines_of_the_run(window) == [("warning", f"{line}.") for line in warnings]
@@ -982,7 +988,7 @@ def test_the_warnings_of_a_run_go(window, qtbot, home, ending):
     click_problems(window)
     assert lines_of_the_run(window)
     if ending == "next run":
-        editing.set_formula(window._graph, "loss", "Rain * 2")
+        set_formula(window._graph, "loss", "Rain * 2")
         element(window, "Lake").upper_bound = 1e9
         window._after_edit()
         run(window, qtbot)

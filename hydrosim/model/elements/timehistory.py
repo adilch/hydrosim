@@ -2,22 +2,31 @@
 from __future__ import annotations
 
 from hydrosim.model.base import (
-    ElementBase,
     ElementCategory,
     ERR_INVALID_PARAMETER,
     SimState,
     ValidationError,
 )
-from hydrosim.model.fields import number_text
+from hydrosim.model.elements.plain_element import PlainElement
+from hydrosim.model.fields import Field, number_text
 
 
-class TimeHistoryResult(ElementBase):
+class TimeHistoryResult(PlainElement):
     """
     Terminal/sink element. Collects connected outputs during simulation.
     compute() is a no-op — the ResultsStore handles data recording.
     """
 
     GROWING_INPUT = ("series_", 8)
+
+    FIELDS = (
+        Field("title", "Chart title", "text", ""),
+        Field("y_axis_label", "Y-axis label", "text", ""),
+        Field("y_axis_units", "Y-axis units", "text", "-"),
+        Field("show_grid", "Show grid lines", "yes_no", True),
+        Field("y_min", "Y-axis minimum", "number", None, optional=True, empty="Automatic"),
+        Field("y_max", "Y-axis maximum", "number", None, optional=True, empty="Automatic"),
+    )
 
     def __init__(
         self,

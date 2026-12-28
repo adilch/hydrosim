@@ -42,8 +42,8 @@ CAT_COLOURS = {
     "result":     CAT_RESULT,
 }
 
-# Behind the icon, in a dialog and on a card
-DIALOG_ICON_BG = {
+# Behind the icon, on a card and in the details panel
+ICON_BG = {
     "input":      "#E8F5EE",
     "stock":      "#E3F0FA",
     "expression": "#EFEAF8",
@@ -61,10 +61,9 @@ TEXT_SELECTION   = "#BFD9ED"   # behind selected letters
 
 # ── Good, wrong, and to be careful with ────────────────────────────────────────
 OK_GREEN    = "#43A047"
-OK_DARK     = "#2F7D33"      # text on OK_TINT, and behind the white text of Run
+OK_DARK     = "#2F7D33"      # text on white, and behind the white text of Run
 OK_DARK_HOVER   = "#286B2C"
 OK_DARK_PRESSED = "#215A25"
-OK_TINT     = "#E8F5E9"
 ERR_RED     = "#E53935"
 ERR_DARK    = "#B3261E"      # text on ERR_TINT
 ERR_TINT    = "#FEF2F2"
@@ -81,8 +80,6 @@ SYNTAX_ELEM = "#4CAF82"
 SYNTAX_OP   = "#8A93A0"
 SYNTAX_NUM  = "#7B68C8"
 SYNTAX_FN   = "#00897B"
-CHIP_BG     = "#F2F8F4"      # a name that can be put into a formula
-CHIP_BORDER = "#D9EBE0"
 
 # ── Charts ─────────────────────────────────────────────────────────────────────
 SERIES_COLOURS = (
@@ -177,6 +174,21 @@ ADD_BOX_H    = 340  # at most, a longer list scrolls
 ADD_BOX_ICON = 18
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
 
+# ── The panel at the right of the canvas ───────────────────────────────────────
+DETAILS_W         = 280  # at first
+DETAILS_W_MIN     = 260
+DETAILS_W_MAX     = 420
+DETAILS_MARGIN    = 14   # around what it shows
+DETAILS_GAP       = 12   # between two parts of it
+DETAILS_LABEL_GAP = 3    # between a value and its label
+DETAILS_TILE      = 30   # the square with the icon of an element
+DETAILS_TILE_R    = 7
+DETAILS_ICON      = 18
+DETAILS_LINK_H    = 22   # a row with a link, and its button
+DETAILS_LINK_ICON = 14
+DETAILS_LINK_GAP  = 6    # between two parts of the row
+DETAILS_TEXT_ROWS = 4    # of the description of the model, at most. A longer one scrolls
+
 # ── Zoom ───────────────────────────────────────────────────────────────────────
 ZOOM_MIN         = 0.4
 ZOOM_MAX         = 2.0
@@ -188,9 +200,11 @@ FORM_FIELD_GAP   = 10   # between two fields
 FORM_LABEL_GAP   = 3    # between a value and its label or help
 FORM_TABLE_ROW_H = 24
 FORM_TABLE_ROWS  = 12   # a longer table scrolls
-
-# ── Storage indicator (WaterStore dialog) ──────────────────────────────────────
-STORAGE_FILL_TOP     = "#4AA3DA"   # the light end of the fill, which goes on to CAT_STOCK
+FORMULA_ROWS     = (2, 6)       # of the box of a formula, at least and at most. A longer one scrolls
+FORMULA_WINDOW   = (640, 360)   # the window with the same box
+BOX_W_MIN        = 80   # of a number, a choice or a table, however long what it shows is
+TABLE_WINDOW_W      = 480   # the window of a table, at first
+TABLE_WINDOW_W_WIDE = 640   # if it has formulas
 
 
 def font(pixels: int, bold: bool = False, mono: bool = False) -> QFont:
