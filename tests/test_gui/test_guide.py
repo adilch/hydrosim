@@ -316,6 +316,8 @@ def test_the_guide_explains_the_start_page(window):
         assert word in names and f"*{word}*" in text, word
     for heading in ("Recent", "Examples"):
         assert any(label.text() == heading for label in page.findChildren(QLabel)) and f"*{heading}*" in text
+    window._act_check.trigger()
+    assert not page.isVisible() and "or when you open the list of problems" in text
     usage = words(section("Usage", README))
     assert "HydroSim starts with a page" in usage and "At the first start" not in usage
     assert not words_of_a_programmer(text.partition("**The start page**")[2].partition("**The bottom line**")[0].replace(

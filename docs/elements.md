@@ -44,7 +44,7 @@ HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you
 
 ![The start page with two recent models and unsaved changes](guide_start.png)
 
-The page goes as soon as there is a model to work on. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
+The page goes as soon as there is a model to work on, or when you open the list of problems. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
 
 **The search** opens with Ctrl+K or Ctrl+F, or with **Home > Find**: Find an element by its name, or a command by its word. A box comes up below the tabs. Type a part of a name or a word, and the list below it shows what has it:
 

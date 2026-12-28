@@ -22,8 +22,8 @@ from hydrosim.model.graph import ModelGraph
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
-    _close_without_question, add_by_click, click_in, in_dialog, in_window, make_active, move_mouse_to, offered,
-    on_the_page, text_contrast,
+    _close_without_question, add_by_click, click_command, click_in, in_dialog, in_window, make_active, move_mouse_to,
+    offered, on_the_page, text_contrast,
 )
 from tests.test_gui.test_look import font_sizes
 from tests.test_gui.test_ribbon import click, tooltip
@@ -249,6 +249,33 @@ def test_the_page_goes_in_other_ways_too(window, boxes, home, way):
     else:
         window._act_new.trigger()
     assert_on_the_canvas(window)
+
+
+@pytest.mark.parametrize("way", ["Run > Check", "the number of problems", "the search"])
+def test_the_list_of_problems_leaves_the_page(window, boxes, way):
+    """The list lies on the canvas, so the page would hide it. No model was begun, and the autosave stays."""
+    path = keep("Dam")
+    open_page(window)
+    if way == "Run > Check":
+        click_command(window, window._act_check)
+    elif way == "the search":
+        window._act_find.trigger()
+        QTest.keyClicks(window._search_box._field, "check")
+        assert window._search_box._list.currentItem().text() == "Check"
+        QTest.keyClick(window._search_box._field, Qt.Key.Key_Return)
+    else:
+        click(window._bottom_line._problems)
+    list_ = window._problem_list
+    assert not page_of(window).isVisible() and list_.isVisible()
+    assert list_.isAncestorOf(window.childAt(list_.mapTo(window, list_.rect().center())))
+    assert QApplication.focusWidget() is list_._list        # as without the page
+    assert names(window) == set() and not window._modified and not window._act_undo.isEnabled()
+    assert path.exists() and autosaves.kept() == [path] and boxes.shown == []
+    following = MainWindow()
+    following.show()
+    open_page(following)
+    assert offered(following).startswith("Unsaved changes to 'Dam'")
+    _close_without_question(following)
 
 
 def test_open_opens_a_model(window, boxes, home):

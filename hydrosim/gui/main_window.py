@@ -761,8 +761,9 @@ class MainWindow(QMainWindow):
         self._problem_list.show_problems(self._problems, of_the_runs)
 
     def _on_check(self) -> None:
-        """Open the list, also if there is nothing wrong."""
+        """Open the list, also if there is nothing wrong. The start page would hide it."""
         self._check()
+        self._leave_start_page()    # first, as nothing below the page can take the keyboard
         self._problem_list.open()
 
     def _on_problems_clicked(self) -> None:
@@ -1487,7 +1488,8 @@ class MainWindow(QMainWindow):
     def show_start_page(self) -> None:
         """
         Cover the canvas and the details panel with the page that offers models, until there is one to
-        work on. They take no mouse and no keys then. To call at the start, before the window is shown.
+        work on or the list of problems opens. They take no mouse and no keys then. To call at the
+        start, before the window is shown.
         """
         self._middle.setEnabled(False)
         recent = self._recent_files(self._load_prefs())[:5]
