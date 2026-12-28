@@ -302,6 +302,25 @@ def test_the_text_does_not_tell_of_the_large_cards(path):
     assert not found
 
 
+# ── The start page ────────────────────────────────────────────────────────────
+
+def test_the_guide_explains_the_start_page(window):
+    """All its words are there as they are on the page, and what it shows is in the README too."""
+    text = words(section("The window"))
+    assert "**The start page** comes first" in text and "![The start page" in text
+    window.show_start_page()
+    page  = window._start_page
+    names = [button.accessibleName() for button in page.findChildren(QPushButton)]
+    for word in {"New model", "Open a model", "Restore", "Delete"}:
+        assert word in names and f"*{word}*" in text, word
+    for heading in ("Recent", "Examples"):
+        assert any(label.text() == heading for label in page.findChildren(QLabel)) and f"*{heading}*" in text
+    usage = words(section("Usage", README))
+    assert "HydroSim starts with a page" in usage and "At the first start" not in usage
+    assert not words_of_a_programmer(text.partition("**The start page**")[2].partition("**The bottom line**")[0].replace(
+        "guide_start.png", "").replace("HydroSim", ""))
+
+
 # ── The details panel ─────────────────────────────────────────────────────────
 
 PANEL = "The details panel"
@@ -450,7 +469,7 @@ def test_the_new_texts_have_no_words_of_a_programmer():
 # ── The pictures ──────────────────────────────────────────────────────────────
 
 # Of the whole window, 1440 x 860, with two pixels for one
-OF_THE_WINDOW = ["screenshot", "guide_canvas", "guide_problems", "guide_details"]
+OF_THE_WINDOW = ["screenshot", "guide_start", "guide_canvas", "guide_problems", "guide_details"]
 OF_A_CHART    = ["guide_chart"]
 
 

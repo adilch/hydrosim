@@ -829,6 +829,30 @@ RemoveButton {
 RemoveButton:hover { background: @SURFACE_ACTIVE@; }
 RemoveButton:focus { border-color: @SEL_BLUE@; }
 
+/* ── The page at the start ───────────────────────────────────────────────── */
+StartPage { background: @PANEL_BG@; }
+StartPage QScrollArea, QWidget#start_content { background: transparent; }
+StartPage QLabel[quiet="true"] { color: @TEXT_SECONDARY@; }
+QFrame#start_offer {
+    background: @SEL_TINT@;
+    border: 1px solid @TEXT_SELECTION@;
+    border-radius: 6px;
+}
+PageButton {
+    border-color: @BORDER_STRONG@;
+    padding: 4px 14px;
+}
+PageRow {                           /* its layout leaves the room around the texts */
+    background: transparent;
+    border-color: transparent;
+    padding: 0;
+}
+PageRow:hover, PageRow:pressed {    /* no darker, or the grey letters are too pale on it */
+    background: @SURFACE_QUIET@;
+    border-color: @BORDER_STRONG@;
+}
+PageButton:focus, PageButton:pressed { border-color: @SEL_BLUE@; }
+
 /* ── The box that adds an element ────────────────────────────────────────── */
 AddBox {
     background: @PANEL_BG@;

@@ -4,22 +4,20 @@ Contains the tabs with the commands and the elements, the canvas, the log and th
 """
 from __future__ import annotations
 
-import re
 import traceback
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QDateTime, QEvent, QLocale, QObject, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (
-    QDockWidget, QFileDialog, QMainWindow, QMenu, QMessageBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QDockWidget, QFileDialog, QGridLayout, QMainWindow, QMenu, QMessageBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import steps_between_snapshots
-from hydrosim.gui import catalogue, examples
+from hydrosim.gui import autosaves, catalogue, examples
 from hydrosim.gui.add_box import AddBox
 from hydrosim.gui.bottom_line import BottomLine, RunState, time_text
 from hydrosim.gui.canvas.element_item import card_size, on_grid
@@ -31,6 +29,7 @@ from hydrosim.gui.problem_list import ProblemList
 from hydrosim.gui.ribbon import Group, Ribbon
 from hydrosim.gui.run_record import NEW_ONES_ARE_READY, NEW_ONES_WAIT, RunRecord
 from hydrosim.gui.simulation_thread import SimulationThread
+from hydrosim.gui.start_page import StartPage
 from hydrosim.model import editing, layout, snapshot
 from hydrosim.model.base import SimulationSettings
 from hydrosim.model.elements import ELEMENT_TYPES, TimeSeries
@@ -128,6 +127,7 @@ class MainWindow(QMainWindow):
       Ribbon      (88px: the tabs, and the buttons of the current one, which can be hidden)
       Canvas      (flex), and over it the ProblemList, while the user wants to see it, and the AddBox.
                   At its right the DetailsPanel (280px, which the user can change or hide)
+      StartPage   (over the canvas and the panel, from the start until there is a model to work on)
       BottomLine  (28px)
       _SimLogDock (only when the user opens it, or switches debug mode on)
 
@@ -193,7 +193,12 @@ class MainWindow(QMainWindow):
         self._problem_list = ProblemList(self._canvas)
         self._details = DetailsPanel(self._act_copy, self._act_delete, self._act_sim_settings)
         self._middle  = self._build_middle()
-        root.addWidget(self._middle, stretch=1)
+        self._start_page = StartPage(self._act_new, self._act_open)
+        self._start_page.hide()
+        one_on_the_other = QGridLayout()
+        one_on_the_other.addWidget(self._middle, 0, 0)
+        one_on_the_other.addWidget(self._start_page, 0, 0)
+        root.addLayout(one_on_the_other, stretch=1)
 
         self._bottom_line = BottomLine()
         root.addWidget(self._bottom_line)
@@ -464,8 +469,15 @@ class MainWindow(QMainWindow):
         self._act_toggle_log.triggered.connect(self._log_dock.setVisible)
         self._log_dock.visibilityChanged.connect(self._on_log_visibility_changed)
         for part in (self._ribbon, self._problem_list, self._details, self._bottom_line, self._add_box):
-            part.keyboard_left.connect(self._canvas.setFocus)
+            part.keyboard_left.connect(self._take_keyboard)
         self._add_box.chosen.connect(lambda type_name: self._add_at(type_name, self._add_place))
+
+        self._start_page.new_requested.connect(self._act_new.trigger)
+        self._start_page.open_requested.connect(self._act_open.trigger)
+        self._start_page.recent_requested.connect(self._on_open_recent)
+        self._start_page.example_requested.connect(self._on_open_example)
+        self._start_page.restore_requested.connect(self._load_file)
+        self._start_page.delete_requested.connect(self._on_delete_autosave)
 
         self._act_about.triggered.connect(self._on_about)
 
@@ -625,6 +637,7 @@ class MainWindow(QMainWindow):
         self.set_simulation_running(False)
         self._on_clear_results()
         self._check()
+        self._leave_start_page()
         self._canvas.setFocus()     # so that its keys work at once, such as Delete
 
     def _on_undo(self) -> None:
@@ -813,7 +826,7 @@ class MainWindow(QMainWindow):
         if not chosen:
             return False
         path = Path(chosen)
-        if self._is_in_autosave_folder(path):
+        if autosaves.is_in_folder(path):
             self._error("Cannot Save Here", (
                 "HydroSim keeps its automatic backups in this folder and deletes them "
                 "when they are no longer needed. Choose another folder."))
@@ -867,6 +880,7 @@ class MainWindow(QMainWindow):
         self._metadata    = metadata
         self._saved_state = self._history.current
         self._remove_autosave()
+        self._leave_start_page()
         self._show_model_state()
         self._say("Saved")
         self._add_recent_file(path)     # last, as it can have to tell something
@@ -890,13 +904,13 @@ class MainWindow(QMainWindow):
             return
 
         example, description = examples.example_name(path), _description_in(metadata)
-        if self._is_autosave(path):
+        if autosaves.is_one(path):
             path = path.resolve()   # as in _autosave_file
             if metadata.get("name") == path.name:
                 metadata = {}   # of a model that was never saved, see _autosave
             self._start_model(
                 graph, settings, saved=False, metadata=metadata, autosave_file=path,
-                name=self._name_in_autosave(path), description=description)
+                name=autosaves.name_in(path), description=description)
         elif example:
             self._start_model(graph, settings, saved=not repairs, name=example, description=description)
         else:
@@ -1154,6 +1168,7 @@ class MainWindow(QMainWindow):
         if self._history.record(snapshot.take(self._graph, self._sim_settings, self._description)):
             self._record.say_no_more()
             self._check_timer.start()
+            self._leave_start_page()
         self._pointer_message.vanish()
         self._show_commands()       # at once, as the drawing could fail
         self._scene.sync(self._graph)
@@ -1419,7 +1434,7 @@ class MainWindow(QMainWindow):
         if not self._modified or self._graph.element_count == 0:
             return None
         from hydrosim.model.serialiser import ModelSerialiser
-        path = self._autosave_file or self._new_autosave_file()
+        path = self._autosave_file or autosaves.new_file(self._get_model_name())
         # A model that was never saved gets its name and time of creation when it is.
         # Until then it has the name of the autosave, by which _load_file knows it.
         state = self._history.current
@@ -1431,86 +1446,60 @@ class MainWindow(QMainWindow):
         self._autosave_file = path
         return True
 
-    @staticmethod
-    def _autosave_folder() -> Path:
-        return (Path.home() / ".hydrosim" / "autosave").resolve()
-
-    def _is_in_autosave_folder(self, path: Path) -> bool:
-        return path.resolve().parent == self._autosave_folder()
-
-    def _new_autosave_file(self) -> Path:
-        """
-        A file for the autosaves of this model alone: another of the same name can be
-        open in another window, or have an autosave left from a crash.
-        """
-        unique = uuid.uuid4().hex[:8]
-        return self._autosave_folder() / f"{self._get_model_name()}_autosave_{unique}.hydrosim"
-
-    @staticmethod
-    def _name_in_autosave(path: Path) -> str:
-        """The name of the model that an autosave file was made for."""
-        # Files of earlier versions end in _autosave
-        return re.sub(r"_autosave(_[0-9a-f]{8})?$", "", path.stem)
-
-    def _is_autosave(self, path: Path) -> bool:
-        path = path.resolve()
-        return (self._is_in_autosave_folder(path)
-                and self._name_in_autosave(path) != path.stem)
-
     def _remove_autosave(self) -> None:
         """The model on screen was saved or is given up, so its autosave has no use."""
         if self._autosave_file is not None:
-            self._delete_autosave(self._autosave_file)
+            autosaves.delete(self._autosave_file)
             self._autosave_file = None
 
-    @staticmethod
-    def _delete_autosave(path: Path) -> None:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass   # in use by another program: it is offered again at the next start
+    # ── The start page ────────────────────────────────────────────────────────
 
-    def check_autosave_recovery(self) -> bool:
+    def show_start_page(self) -> None:
         """
-        Called at startup. Offers to restore the newest autosave, and deletes it if
-        the user does not want it. Returns False if there is none.
-        Cancel, which is also Escape and closing the question, leaves it for the next
-        start. Without that button Escape would be No.
+        Cover the canvas and the details panel with the page that offers models, until there is one to
+        work on. They take no mouse and no keys then. To call at the start, before the window is shown.
         """
-        saves = [path for path in self._autosave_folder().glob("*.hydrosim")
-                 if self._is_autosave(path)]
-        if not saves:
-            return False
-        path = max(saves, key=lambda save: save.stat().st_mtime)
-        when = self._time_of_saving(path)
+        self._middle.setEnabled(False)
+        recent = self._recent_files(self._load_prefs())[:5]
+        self._start_page.show_page([Path(path) for path in recent], next(iter(autosaves.kept()), None))
 
-        reply = QMessageBox.question(
+    def _leave_start_page(self) -> None:
+        if not self._start_page.isHidden():
+            self._middle.setEnabled(True)
+            self._canvas.setFocus()     # first, or another part would get the keyboard from the page
+            self._start_page.hide()
+
+    def _take_keyboard(self) -> None:
+        """A part of the window has no use for the keyboard any more."""
+        if self._start_page.isHidden():
+            self._canvas.setFocus()
+        else:
+            self._start_page.take_keyboard()
+
+    def _on_delete_autosave(self, path: Path) -> None:
+        """User does not want it. The page then shows the next one, if there is one."""
+        if self._confirm_delete(path):
+            autosaves.delete(path)
+            self.show_start_page()
+
+    def _confirm_delete(self, autosave: Path) -> bool:
+        Button = QMessageBox.StandardButton
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            "Delete Unsaved Changes",
+            f"Delete the unsaved changes to '{autosaves.name_in(autosave)}'? They cannot be brought back.",
+            Button.Discard | Button.Cancel,
             self,
-            "Auto-save Found",
-            f"HydroSim found an auto-saved version of '{self._name_in_autosave(path)}'"
-            + (f"\nfrom {when}" if when else "") + ".\n\nRestore it?\n"
-            "If you choose No, the auto-saved version is deleted.",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
         )
-        if reply == QMessageBox.StandardButton.Yes:
-            self._load_file(path)
-        elif reply == QMessageBox.StandardButton.No:
-            self._delete_autosave(path)
-        return True
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.button(Button.Discard).setText("Delete")
+        box.setDefaultButton(Button.Cancel)
+        box.setEscapeButton(Button.Cancel)
+        reply = box.exec()
+        box.deleteLater()
+        return reply == Button.Discard
 
-    @staticmethod
-    def _time_of_saving(path: Path) -> str:
-        """As '24 December 2026, 04:41' in local time, or '' if the file does not tell."""
-        import json
-        try:
-            text = json.loads(path.read_text(encoding="utf-8"))["metadata"]["modified"]
-            time = QDateTime.fromString(text, Qt.DateFormat.ISODateWithMs).toLocalTime()
-        except Exception:
-            return ""
-        return QLocale.c().toString(time, "d MMMM yyyy, HH:mm")   # in English
+    # ── Unsaved changes ───────────────────────────────────────────────────────
 
     def _confirm_discard_changes(self, before: str = "continuing") -> bool:
         """

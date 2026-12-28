@@ -445,7 +445,7 @@ def test_save_is_always_on(window, qtbot, boxes, home):
     """Without a change too: it writes the file again, and says so."""
     path = home / "mine.hydrosim"
     assert window._act_save.isEnabled()
-    window._on_open_example(examples.FIRST)
+    window._on_open_example(next(iter(examples.EXAMPLES)))
     assert not window._modified and window._act_save.isEnabled()
     boxes.replies = [path]
     click_command(window, window._act_save)
@@ -631,9 +631,9 @@ def test_nonsense_about_the_row_in_the_preferences(look, window, home, next_wind
     assert next_window()._ribbon.row_shown
 
 
-def test_nothing_is_written_before_the_first_question(home, next_window):
-    """A first start is known by the missing file."""
-    next_window()
+def test_a_start_writes_nothing(home, next_window):
+    """Nor does the start page."""
+    next_window().show_start_page()
     assert not (home / ".hydrosim").exists()
 
 

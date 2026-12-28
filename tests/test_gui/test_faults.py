@@ -13,10 +13,11 @@ from hydrosim.gui.simulation_thread import SimulationThread
 from hydrosim.model.elements import Constant
 from hydrosim.model.serialiser import ModelSerialiser
 from tests.test_gui.conftest import (
-    click_command, element, listed, log_text, open_example, press, repaint, run_alone, run_state,
+    click_command, element, listed, log_text, on_the_page, open_example, press, repaint, run_alone,
+    run_state,
 )
 from tests.test_gui.test_files import (
-    OK, YES, add, autosaves, elements_in, fail_to_replace, names, next_start,
+    OK, add, autosaves, elements_in, fail_to_replace, names, next_start,
 )
 from tests.test_gui.test_undo import HAWKESBURY
 
@@ -61,8 +62,8 @@ def test_the_work_is_offered_at_the_next_start(window, boxes, seen_by_tests, nex
     log = window._log_dock._text.toPlainText()
     assert "in fail" in log and "LookupError: no such thing" in log
 
-    boxes.replies = [YES]
     restored = next_start()   # the window before was never closed
+    on_the_page(restored, "Restore").click()
     assert "Rain" in names(restored) and restored._graph.element_count == 12
 
 

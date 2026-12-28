@@ -174,6 +174,23 @@ ADD_BOX_H    = 340  # at most, a longer list scrolls
 ADD_BOX_ICON = 18
 ADD_BOX_GAP  = 6    # around the field and the list, and between them
 
+# ── The page at the start ──────────────────────────────────────────────────────
+START_W            = 968   # of what is on it, at most
+START_NARROW       = 760   # below this width of the page, one column stands below the other
+START_MARGIN       = 28    # around all of it
+START_COLUMN_GAP   = 24
+START_PART_GAP     = 20    # between two parts of a column
+START_ROW_PAD_H    = 10    # between the edge of a row and what is in it
+START_ROW_PAD_V    = 6
+START_ROW_GAP      = 10    # between the icon, the texts and the keys
+START_LEAST        = 48    # the least width of a text that is shortened
+START_ICON         = 20
+START_LOGO         = 44
+START_TITLE_SIZE   = 24    # of the letters
+START_HEADING_SIZE = 14
+START_NAME_SIZE    = 13
+START_LINE_SIZE    = 12    # below a name
+
 # ── The panel at the right of the canvas ───────────────────────────────────────
 DETAILS_W         = 280  # at first
 DETAILS_W_MIN     = 260

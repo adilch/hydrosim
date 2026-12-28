@@ -4,7 +4,7 @@ A HydroSim model is made of elements and of links between them. This guide says 
 
 The guide is written for people who know water. You need no programming. If you know GoldSim, each section names the element that does the same there.
 
-- [The window](#the-window): tabs, bottom line, list of problems
+- [The window](#the-window): start page, tabs, bottom line, list of problems
 - [Building a model](#building-a-model): cards, adding, linking, selecting, copying, tidying up
 - [The details panel](#the-details-panel): setting values, tables, links of an element
 - [The basics](#the-basics): time steps, levels, times, units, links, loops
@@ -33,6 +33,18 @@ The model lies on the canvas: a card for each element and a line for each link. 
 *Save*, *Undo*, *Redo* and the green *Run* stay at the top right on every tab. Rest the mouse on a button to read what it does or, if it is grey, why it is off.
 
 How to put elements on the canvas and link them is in [Building a model](#building-a-model). How to set their values is in [The details panel](#the-details-panel).
+
+**The start page** comes first when you start HydroSim. It lies over the canvas and the details panel, and offers what you can begin with:
+
+- *New model* starts with an empty model, and *Open a model* asks for a file. They do the same as **Home > New** and **Home > Open**.
+- *Recent* lists up to five models that you had open last, the newest at the top. Below each name stands its folder. Rest the mouse on it to read the whole path.
+- *Examples* are the models that come with HydroSim. Each opens as a new model.
+
+HydroSim keeps a copy of unsaved changes every 5 minutes. If it ended before you could save them, they are offered at the top of the page: *Restore* opens the model with them, and you save it under a name of your own. *Delete* asks first, and then removes the copy for good. If you do neither, the copy is offered again at the next start.
+
+![The start page with two recent models and unsaved changes](guide_start.png)
+
+The page goes as soon as there is a model to work on. You can also begin at once with an element of the **Build** tab. To see the examples and the recent models later, use **Home > Examples** and **Home > Recent**.
 
 **The bottom line** says how things stand: the name of the model, the number of problems, how far a run is or how it ended, the timestep, and the zoom. If you change something after a run that the results depend on, it says *Results out of date*, and *Run* stands beside it.
 

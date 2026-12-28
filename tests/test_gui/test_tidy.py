@@ -11,7 +11,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 import hydrosim
-from hydrosim.gui import catalogue, examples, icons
+from hydrosim.gui import autosaves, catalogue, examples, icons
 from hydrosim.gui.canvas.element_item import card_size
 from hydrosim.gui.main_window import MainWindow
 from hydrosim.gui.styles import theme
@@ -344,7 +344,7 @@ def test_any_other_file_opens_as_it_is(window, places):
 def test_an_autosave_and_an_example_are_tidied_too(window, monkeypatch):
     """An autosave still counts as not saved, and an example as saved."""
     path = saved("Heap", *[(0.0, 0.0)] * 3)
-    folder = window._autosave_folder()
+    folder = autosaves.folder()
     folder.mkdir(parents=True, exist_ok=True)
     autosave = path.replace(folder / "Heap_autosave_0123abcd.hydrosim")
     window._load_file(autosave)
@@ -353,8 +353,9 @@ def test_an_autosave_and_an_example_are_tidied_too(window, monkeypatch):
 
     window._saved_state = window._history.current
     path = saved("Heap", *[(0.0, 0.0)] * 3)
-    monkeypatch.setitem(examples.EXAMPLES, examples.FIRST, path.resolve())
-    window._on_open_example(examples.FIRST)
+    name = next(iter(examples.EXAMPLES))
+    monkeypatch.setitem(examples.EXAMPLES, name, path.resolve())
+    window._on_open_example(name)
     assert positions(window) == wanted(window) and len(set(positions(window).values())) == 3
     assert not starred(window) and not window._act_undo.isEnabled()
 
