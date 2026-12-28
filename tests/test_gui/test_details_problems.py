@@ -269,6 +269,128 @@ def test_the_keyboard_stays_in_the_box(real_font, window, qtbot, comes):
     assert high.text() == "12354" and element(window, "Flood").high == 2
 
 
+@pytest.fixture
+def low(small):  # noqa: F811
+    """A window in which the values of a Random Value are several times as high as the panel."""
+    small.setMinimumHeight(0)
+    small.resize(theme.APP_MIN_WIDTH, 420)
+    QApplication.processEvents()
+    return small
+
+
+def in_view(window, part) -> tuple[int, int]:
+    """How far the upper edge of a part is below that of the view, and the lower edge above that of the view."""
+    view = window._details._scroll.viewport()
+    above = part.mapTo(view, QPoint()).y()
+    return above, view.height() - above - part.height()
+
+
+def scroll_by(window, distance) -> None:
+    bar = window._details._scroll.verticalScrollBar()
+    to  = bar.value() + distance
+    assert 0 < to < bar.maximum()
+    bar.setValue(to)
+
+
+def bring_a_fault(window, name="Flood") -> None:
+    """By another way than its box, which would refuse the value. It is found by the next check."""
+    element(window, name).likely = 9.0
+    window._after_edit()
+    assert window._check_timer.isActive()
+
+
+def type_in(box) -> None:
+    """Type something that is not finished, with the cursor before its last letter."""
+    box.setFocus()
+    box.selectAll()
+    QTest.keyClicks(box, "1234")
+    QTest.keyClick(box, Qt.Key.Key_Left)
+
+
+def assert_typed(window, box) -> None:
+    assert window.focusWidget() is box and box.hasFocus()
+    assert (box.text(), box.lineEdit().cursorPosition()) == ("1234", 3)
+
+
+def test_the_box_that_is_typed_in_stays_in_sight_when_the_part_comes(low, qtbot):
+    window = low
+    show(window, faulty(high=1.0))
+    checked(qtbot, window)
+    select(window, ("Flood",))
+    bring_a_fault(window)
+    high = box(window, "high")
+    type_in(high)
+    QApplication.processEvents()
+    scroll_by(window, -in_view(window, high)[1])
+    assert in_view(window, high)[1] == 0 and told(window) == []
+
+    checked(qtbot, window)
+    for _ in range(2):      # at once, and when all is laid out
+        assert told(window) == [FAULT] and in_view(window, high)[1] == 0 < in_view(window, high)[0]
+        assert_typed(window, high)
+        QApplication.processEvents()
+
+
+def test_it_stays_in_sight_when_the_part_goes(low, qtbot):
+    window = low
+    show(window, faulty())
+    checked(qtbot, window)
+    select(window, ("Flood",))
+    high = box(window, "high")
+    fill(high, "2")
+    type_in(high)
+    QApplication.processEvents()
+    scroll_by(window, in_view(window, high)[0])
+    assert in_view(window, high)[0] == 0 and told(window) == [FAULT]
+
+    checked(qtbot, window)
+    for _ in range(2):
+        assert told(window) == [] and in_view(window, high)[0] == 0 < in_view(window, high)[1]
+        assert_typed(window, high)
+        QApplication.processEvents()
+
+
+def test_the_page_does_not_move_when_the_box_is_still_in_sight(low, qtbot):
+    window = low
+    show(window, faulty(high=1.0))
+    checked(qtbot, window)
+    select(window, ("Flood",))
+    bring_a_fault(window)
+    name, bar = values(window).name_box, window._details._scroll.verticalScrollBar()
+    name.setFocus()
+    QApplication.processEvents()
+    before = in_view(window, name)[0]
+    assert bar.value() == 0 < bar.maximum()
+
+    checked(qtbot, window)
+    QApplication.processEvents()
+    (row,) = shown_rows(window)
+    assert bar.value() == 0 and min(in_view(window, row)) >= 0
+    assert name.hasFocus() and in_view(window, name)[0] > before and min(in_view(window, name)) >= 0
+
+
+@pytest.mark.parametrize("keyboard", ["on the canvas", "in a box out of sight"])
+def test_the_page_does_not_move_without_a_box_that_has_the_keyboard(low, qtbot, keyboard):
+    """Nor for one that the user has scrolled away from."""
+    window = low
+    show(window, faulty(high=1.0))
+    checked(qtbot, window)
+    select(window, ("Flood",))
+    bring_a_fault(window)
+    holder = window._canvas if keyboard == "on the canvas" else values(window).name_box
+    holder.setFocus()
+    QApplication.processEvents()
+    high, bar = box(window, "high"), window._details._scroll.verticalScrollBar()
+    scroll_by(window, -in_view(window, high)[1])
+    before = bar.value()
+    assert in_view(window, values(window).name_box)[0] < 0
+
+    checked(qtbot, window)
+    QApplication.processEvents()
+    assert told(window) == [FAULT] and bar.value() == before
+    assert window.focusWidget() is holder and in_view(window, high)[1] < 0
+
+
 def test_it_takes_no_keyboard(window, qtbot):
     with_a_fault(window, qtbot)
     (row,) = shown_rows(window)

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from itertools import pairwise
 
-from PyQt6.QtCore import QEvent, QLocale, Qt, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QLocale, QPoint, Qt, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget,
@@ -470,9 +470,23 @@ class DetailsPanel(LeavesKeyboard):
         """
         Show those of what is selected, now and after the selection changes. To call with all that
         count now, after show_model(): an element has the name in them that it has in the panel.
+        The box that has the keyboard stays in sight, if it was.
         """
+        box = self._field_with_keyboard()
+        was_in_sight = box is not None and self._out_of_sight(box) == 0
         self._problems = rows_by_element(problems, self._graph)
         self._show_own_problems(self._values.element if self._values else None)
+        if was_in_sight:
+            bar = self._scroll.verticalScrollBar()
+            bar.setValue(bar.value() + self._out_of_sight(box))
+
+    def _out_of_sight(self, box: QWidget) -> int:
+        """How far the page has to scroll until all of a box can be seen, upwards if below 0."""
+        QCoreApplication.sendEvent(self._scroll, QEvent(QEvent.Type.LayoutRequest))    # else the page has its old height
+        view  = self._scroll.viewport()
+        above = box.mapTo(view, QPoint()).y()
+        below = above + box.height() - view.height()
+        return above if above < 0 else max(0, min(above, below))
 
     def _show_own_problems(self, element: ElementBase | None) -> None:
         """Those of the element that is shown, and on the page of the model those of no element."""
