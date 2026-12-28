@@ -202,9 +202,9 @@ The log never opens by itself, except when Debug is switched on, which writes to
 
 ### 6. Start page, search, look
 
-**Start page.** With no model open, the canvas area shows New, Open, recent files and the three example models. It replaces the first-launch question. If there is an autosave to restore, the page offers it at the top, in place of today's pop-up. Examples open as unsaved copies, so saving cannot overwrite the originals. The two larger examples move into the installed package. The simple example gets proper positions.
+**Start page.** When HydroSim starts, a page over the canvas and the details panel shows New, Open, recent files and the four example models. It replaces the first-launch question. If there is an autosave to restore, the page offers it at the top, in place of today's pop-up. Examples open as unsaved copies, so saving cannot overwrite the originals. The two larger examples move into the installed package. The simple example gets proper positions.
 
-**Search** (Ctrl+K) finds elements by name and commands by word. Choosing an element selects and centres it.
+**Search** (Ctrl+K or Ctrl+F) finds elements by name and commands by word, and also the kinds of element to add, the examples and the recent files. Choosing an element selects and centres it.
 
 **Icons.** Outline icons drawn for HydroSim, one for each command and each element, all in one style. They are not from the Lucide set that EasyFOAM uses, so no licence text comes with them. EasyFOAM's code is not copied: it is under the GPL and HydroSim is under the MIT licence. Its ideas are followed in newly written code. Drawn icons are kept in memory; before stage 2 the file was read again on every repaint.
 
@@ -279,6 +279,23 @@ For the plans of the next stages. None gives a wrong result or loses work.
 - **Tests and code:** "FigureCanvasQTAgg has been deleted" is still printed without a failure. Two speed tests allow more time than the constraint says and print their times. A third, which holds the time of an edit of a long series against the time of keeping the undo state, measures both without Python's garbage collector: with it, it failed once on Python 3.12 in a run of all tests. An edit of such a series still makes about 180,000 small objects, which set the collector off; the tests before decide what its turn costs, which the docstring of that test says less exactly. A refused value is checked twice, "which values changed" is worked out in two places, and the table window decides "Preview" and sorting by the class of the element. A few names have no user left: the rule `QPushButton[primary="true"]` and eight functions. The commit `0993d61` has a failing test of its own that the next one puts right. Once, and offscreen only, a table window crashed that closed while its hidden list of names was the active window; it could not be made to happen again in four ways.
 - **By hand, not tried yet:** a drag of the panel's edge with the mouse in the hand, and the app on a screen at 150 %.
 
+## Found while stage 5 was built
+
+For the plans of the next stages. None gives a wrong result or loses work.
+
+Done from the list above: the panel now says what is wrong with its element, and the state of the run has a class of its own (`run_record.py`).
+
+- **Stage 6 (dark theme):** `docs/make_pictures.py` takes the six pictures of the guide and has to take them in the new colours too. The rows of the search, and the row of the start page that offers a kept copy, have colours of their own in `theme.py`. The test `test_the_rows_can_be_read` holds the rows of the search to a contrast of 4.5 and needs the dark values.
+- **Screens that are not at 100 %:** the tests run at 100 %, where a text is a whole number of pixels wide. On a screen at 125 % it is not, and a text that was given its rounded width was cut: "Ho…" for "Home" in the search. That place is put right (`_width_of` in `search_box.py`). 184 other shortened texts were looked at on such a screen and none was cut where it had room, but new code that measures a text and then shortens it to that width has to round up.
+- **Start page:** it does not come back in the same window, and there is no command for it. F4 and the zoom act under it. A kept copy that belongs to another HydroSim window which is still running is offered like any other, as the pop-up did. A file given on the command line is not opened today; if one ever is, that start must not show the page.
+- **Words:** README and guide say that the page offers "the copy that it kept", where "that HydroSim kept" is meant, and one older sentence of the README says that *Restore* "brings the unsaved changes back", though the copy can be up to 5 minutes old. `test_guide.py` holds the present words.
+- **Version:** `pyproject.toml` has the version by hand beside `hydrosim.__version__`, and no test holds the two together.
+- **Package:** no test would notice if a built package left out `hydrosim/resources/examples/*.hydrosim`. None was built here.
+- **Panel:** an element without links that has a fault shows a warning in the panel, while the bottom line says "No problems" and its card has no mark. For up to 300 ms after a rename the sentence can keep the old name. `_out_of_sight()` reads like a question but also lays the page out. No test covers the scroll bar that comes only because the sentences come.
+- **Tests:** in `test_run_record.py` no test shows that `begin_run()` forgets what was said last; a test of the bottom line notices it. The test that a "&" in a file name is shown as it is only proves that two texts are drawn differently.
+- **Long files:** `main_window.py` has 1,600 lines. `field_form.py` (856) and `editing.py` (923) are still not split.
+- **By hand, not tried yet:** a screen at 150 %, a screen reader, and the app on macOS or Linux.
+
 ## Constraints
 
 - PyQt6 and the current dependencies. Python 3.11 to 3.14.
@@ -293,7 +310,7 @@ For the plans of the next stages. None gives a wrong result or loses work.
 - Every problem in the table above gets a test that fails before the fix.
 - `editing.py` is tested without a window: rename, formula and link changes, delete, copy and paste, undo and redo. Random sequences of edits must always leave a model that saves, reopens unchanged and can be undone to the start.
 - The interface gets its first tests, with `pytest-qt` (already a development dependency): build, link, run and undo a small model using clicks and keys.
-- All three example models give the same results before and after every stage.
+- All example models (four since stage 5) give the same results before and after every stage.
 - After every stage the real window is opened with the Hawkesbury model and compared with the picture.
 
 ## Left to the builder
