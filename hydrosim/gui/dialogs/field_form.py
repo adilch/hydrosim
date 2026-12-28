@@ -562,6 +562,7 @@ class TableEditor(QWidget):
 
         # Row, column and old value of the cell that is being typed in
         self._before: tuple[int, int, object] | None = None
+        self._typed_in: list[QTableWidgetItem] = []     # the cells that show a value as it was typed
 
         delegate.typed.connect(self._on_cell_typed)
         delegate.closed.connect(self._on_cell_closed)
@@ -611,16 +612,25 @@ class TableEditor(QWidget):
         return [*cells, *[None] * columns][:columns]
 
     def _show_rows(self, current: int = -1) -> None:
+        """Build the table anew, which takes a while for a long one."""
         self._before = None
+        self._typed_in.clear()
         with QSignalBlocker(self._table):
             self._table.setRowCount(0)
             self._table.setRowCount(len(self._rows))
             if self._field.row_labels:
                 self._table.setVerticalHeaderLabels(self._field.row_labels)
-            for r, row in enumerate(self._rows):
-                for c, (column, cell) in enumerate(zip(self._field.columns, row)):
-                    kind = _FormulaItem if column.kind == "formula" else QTableWidgetItem
-                    self._table.setItem(r, c, kind(_as_text(column, cell)))
+            for r in range(len(self._rows)):
+                self._make_cells(r)
+        self._go_to(current)
+
+    def _make_cells(self, r: int) -> None:
+        for c, (column, cell) in enumerate(zip(self._field.columns, self._rows[r])):
+            kind = _FormulaItem if column.kind == "formula" else QTableWidgetItem
+            self._table.setItem(r, c, kind(_as_text(column, cell)))
+
+    def _go_to(self, current: int) -> None:
+        """Choose a row after the number of rows has changed, or none for -1."""
         self._table.updateGeometry()
         if current >= 0:
             self._table.doItemsLayout()     # or it could not scroll to a row that is new
@@ -638,6 +648,7 @@ class TableEditor(QWidget):
             self._store(self._rows)
 
     def _on_cell_changed(self, item: QTableWidgetItem) -> None:
+        self._typed_in.append(item)
         self._set_cell(item.row(), item.column(),
                        _from_text(self._field.columns[item.column()], item.text()))
 
@@ -654,16 +665,38 @@ class TableEditor(QWidget):
             if self._table.item(row, column).text() == _as_text(self._field.columns[column], value):
                 self._set_cell(row, column, value)
 
+    def _finish_cells(self) -> None:
+        """
+        Close the cell that is open, and leave the table as _show_rows() does: no cell is chosen, and
+        those that were typed in show their values as they are written, 5.0 as "5".
+        """
+        self._before = None
+        with QSignalBlocker(self._table):
+            finished = [*self._typed_in, self._table.currentItem()]
+            self._table.setCurrentCell(-1, -1)
+            for item in filter(None, finished):
+                column = self._field.columns[item.column()]
+                item.setText(_as_text(column, self._rows[item.row()][item.column()]))
+        self._typed_in.clear()
+
     def _add_row(self) -> None:
+        self._finish_cells()
+        row = len(self._rows)
         self._rows.append(self._field.new_row(self._rows))
         self._old_rows.append(None)
-        self._show_rows(current=len(self._rows) - 1)
+        with QSignalBlocker(self._table):
+            self._table.insertRow(row)
+            self._make_cells(row)
+        self._go_to(row)
         self._store(self._rows)
 
     def _remove_row(self) -> None:
         row = self._table.currentRow()
+        self._finish_cells()
         del self._rows[row], self._old_rows[row]
-        self._show_rows(current=min(row, len(self._rows) - 1))
+        with QSignalBlocker(self._table):
+            self._table.removeRow(row)
+        self._go_to(min(row, len(self._rows) - 1))
         self._store(self._rows)
 
     def _import_csv(self) -> None:

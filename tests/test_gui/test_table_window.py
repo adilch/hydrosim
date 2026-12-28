@@ -1024,3 +1024,112 @@ def test_a_series_of_100_000_rows(window, edits):  # noqa: F811
     assert element(window, "Rain").data[7] == [7 / 24, 5] and edits == [([], "")]
     print({what: f"{1000 * one:.0f} ms" for what, one in taken.items()})
     assert max(taken["open"], taken["OK"]) < 3, taken       # about one second, on a machine with nothing else to do
+
+
+def look_of(dialog) -> dict:
+    """All that a table shows."""
+    table = grid(dialog)
+    items = [[table.item(r, c) for c in range(table.columnCount())] for r in range(table.rowCount())]
+    model = table.model()
+    return {
+        "texts":    [[item.text() for item in row] for row in items],
+        "kinds":    [[type(item) for item in row] for row in items],
+        "tooltips": [[item.toolTip() for item in row] for row in items],
+        "labels":   [model.headerData(r, Qt.Orientation.Vertical) for r in range(table.rowCount())],
+        "current":  (table.currentRow(), table.currentColumn()),
+        "selected": [(index.row(), index.column()) for index in table.selectedIndexes()],
+        "scrolled": (table.verticalScrollBar().value(), table.verticalScrollBar().maximum()),
+        "open":     table.state(),
+        "heights":  (table.horizontalHeader().height(), table.rowHeight(0)),
+        "remove":   button(dialog, "Remove row").isEnabled(),
+        "clear":    button(dialog, "Clear all").isEnabled(),
+    }
+
+
+def assert_as_built_anew(dialog, current) -> None:
+    """The table is the same as if every cell was made again from the rows, with this row chosen."""
+    QApplication.processEvents()
+    shown, editor = look_of(dialog), dialog._editor
+    assert editor._before is None and len(editor.old_rows()) == len(editor.rows())
+    assert shown["current"] == ((current, 0) if current >= 0 else (-1, -1))
+    editor._show_rows(current=current)
+    QApplication.processEvents()
+    assert shown == look_of(dialog)
+
+
+LONG_TABLES = {
+    "TimeSeries": lambda n: TimeSeries("Elm", data=[[r, r / 2] for r in range(n)]),
+    "Reservoir":  lambda n: Reservoir("Elm", bathymetry=[[r, r * 2.5] if r % 2 else [r, r * 2.5, r] for r in range(n)]),
+    "Selector":   lambda n: Selector("Elm", cases=[[f"t > {n - r}", f"{r} + 1"] for r in range(n)]),
+}
+
+
+@pytest.mark.parametrize("make", LONG_TABLES.values(), ids=LONG_TABLES)
+@pytest.mark.parametrize("count", [0, 1, 12, 40])
+def test_a_row_is_added_as_if_the_table_was_built_anew(table_window, make, count):
+    dialog = table_window(make(count))
+    for n in range(count, count + 2):
+        before = [list(row) for row in dialog._editor.rows()]
+        QTest.mouseClick(button(dialog, "Add row"), LEFT)
+        assert dialog._editor.rows()[:-1] == before and dialog._editor.old_rows()[-1] is None
+        table = grid(dialog)
+        assert table.viewport().rect().contains(table.visualItemRect(table.item(n, 0)))
+        assert_as_built_anew(dialog, n)
+
+
+@pytest.mark.parametrize("make", LONG_TABLES.values(), ids=LONG_TABLES)
+@pytest.mark.parametrize("count, row", [(1, 0), (2, 1), (13, 0), (40, 0), (40, 20), (40, 39)])
+def test_a_row_is_removed_as_if_the_table_was_built_anew(table_window, make, count, row):
+    dialog = table_window(make(count))
+    old    = [list(cells) for cells in dialog._editor.rows()]
+    grid(dialog).setCurrentCell(row, 1)
+    QTest.mouseClick(button(dialog, "Remove row"), LEFT)
+    assert dialog._editor.rows() == old[:row] + old[row + 1:]
+    assert dialog._editor.old_rows() == [n for n in range(count) if n != row]
+    assert_as_built_anew(dialog, min(row, count - 2))
+
+
+@pytest.mark.parametrize("word", ["Add row", "Remove row"])
+@pytest.mark.parametrize("by_mouse", [True, False])
+@pytest.mark.parametrize("at", [0, 1])
+def test_a_cell_that_is_typed_in_is_closed_by_a_row(table_window, word, by_mouse, at):
+    """Its value counts, and each cell that was typed in is written as its value is: 5.0 as "5"."""
+    dialog = table_window(TimeSeries("Rain", data=[[0, 1], [1, 2], [2, 3]]))
+    typed(dialog, 2, 1, "7.50")
+    typed(dialog, at, 1, "5.0", end_with=None)
+    changed = []
+    grid(dialog).itemChanged.connect(changed.append)
+    if by_mouse:
+        QTest.mouseClick(button(dialog, word), LEFT)        # which takes the keyboard, and so ends the cell
+    else:
+        button(dialog, word).click()
+    assert len(changed) == by_mouse
+    rows = [[0, 1], [1, 2], [2, 7.5]]
+    rows[at][1] = 5
+    if word == "Add row":
+        rows.append([3, 0])
+    else:
+        del rows[at]
+    assert dialog._editor.rows() == rows
+    assert cells(dialog) == [[f"{cell:g}" for cell in row] for row in rows]
+    assert_as_built_anew(dialog, 3 if word == "Add row" else at)
+
+
+def test_a_row_is_added_and_removed_fast_in_a_long_table(table_window):
+    """Next to building the table anew, timed here side by side. (The check of all rows after it is not counted.)"""
+    dialog = table_window(TimeSeries("Rain", data=[[n / 24, 1.0] for n in range(100_000)]))
+    editor = dialog._editor
+    editor._store = lambda rows: None
+
+    def best_of_three(act) -> float:
+        taken = []
+        for _ in range(3):
+            start = time.perf_counter()
+            act()
+            taken.append(time.perf_counter() - start)
+        return min(taken)
+
+    built = best_of_three(lambda: editor._show_rows(current=50_000))
+    taken = {word: best_of_three(button(dialog, word).click) for word in ("Remove row", "Add row")}
+    assert len(editor.rows()) == grid(dialog).rowCount() == 100_000
+    assert max(taken.values()) < built / 5, (built, taken)
