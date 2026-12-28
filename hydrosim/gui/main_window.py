@@ -803,13 +803,18 @@ class MainWindow(QMainWindow):
     def _on_found(self, found: search.Found) -> None:
         """User chose something in the search: do what its button does, or its entry in a list."""
         act = {
-            "element": self._on_element_requested,
+            "element": self._on_element_found,
             "command": Command.trigger,
             "add":     self._on_add_requested,
             "example": self._on_open_example,
             "recent":  self._on_open_recent,
         }[found.kind]
         act(found.target)
+
+    def _on_element_found(self, element_id: str) -> None:
+        """Show it, and let the keys be about it. If it is gone, the keyboard stays where it is."""
+        if self._on_element_requested(element_id):
+            self._canvas.setFocus()
 
     # ── File operations ───────────────────────────────────────────────────────
 
@@ -1180,9 +1185,9 @@ class MainWindow(QMainWindow):
         self._description = description
         self._after_edit()
 
-    def _on_element_requested(self, element_id: str) -> None:
-        """User clicked the name of an element in the panel: show it."""
-        self._canvas.show_element(element_id, self._behind_the_list())
+    def _on_element_requested(self, element_id: str) -> bool:
+        """User clicked the name of an element in the panel, or chose it in the search: show it. False if it is gone."""
+        return self._canvas.show_element(element_id, self._behind_the_list())
 
     def _on_link_removal_requested(self, link_id: str) -> None:
         """User clicked the button of a link in the panel. It is a command like Delete, for this link alone."""

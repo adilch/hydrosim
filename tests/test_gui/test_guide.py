@@ -29,7 +29,6 @@ from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.examples import ABOUT, EXAMPLES
-from hydrosim.gui.search import found
 from hydrosim.gui.styles import theme
 from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
@@ -332,7 +331,10 @@ def test_the_guide_explains_the_search(window):
     assert "**Home > Find**" in text and "Ctrl+K or Ctrl+F" in text
     assert window._act_find.tip in text
     window._act_find.trigger()
-    assert any(row.text == "Add Reservoir" for row in found("res", window._graph, [], [])) and "*Add Reservoir*" in text
+    box = window._search_box
+    box._field.setText("res")
+    rows = [box._list.item(n).text() for n in range(box._list.count())]
+    assert box.isVisible() and "Add Reservoir" in rows and "*Add Reservoir*" in text
     for said in ("grey", "Enter", "Escape", "examples", "recent"):
         assert said in text, said
     assert not words_of_a_programmer(text)

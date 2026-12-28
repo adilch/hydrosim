@@ -1,6 +1,7 @@
 """The box that finds elements and commands: what it finds, how it is shown, and what a choice does."""
 import gc
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from hydrosim.model.elements import Constant, Expression, Reservoir, WaterStore
 from hydrosim.model.graph import ModelGraph
 from tests.helpers import words_of_a_programmer
 from tests.test_gui.conftest import (
-    LEFT, assert_in_step, click_command, element, item, make_active, open_example, press, state,
+    LEFT, assert_in_step, click_command, element, item, make_active, move_mouse_to, open_example, press, state,
     text_contrast,
 )
 from tests.test_gui.test_adding import open_box, show, turn_wheel
@@ -223,6 +224,12 @@ def top_button(window) -> QToolButton:
                 if button.defaultAction() is window._act_find)
 
 
+def holder_of(window, where):
+    """The part of the window that can have the keyboard there."""
+    return {"canvas": window._canvas, "name": field(window, "name"), "problems": window._problem_list._list,
+            "tab": window._ribbon._tabs}[where]
+
+
 def gone(window) -> bool:
     return not window._search_box.isVisible()
 
@@ -356,6 +363,23 @@ def test_choosing_an_element_selects_and_centres_it(window):
     assert canvas.viewport().rect().contains(card) and not card.intersects(window._behind_the_list())
 
 
+@pytest.mark.parametrize("where", ["canvas", "name", "problems", "tab"])
+def test_an_element_that_was_found_takes_the_keys(window, where):
+    """Wherever the keyboard was before, so that Delete is about the element."""
+    basin(window)
+    select(window, ("Lake",))
+    window._act_check.trigger()
+    holder_of(window, where).setFocus()
+    open_search(window, "rain")
+    assert current_row(window).kind == "element"
+    chosen = current_row(window).text
+    key(ENTER)
+    assert window._scene.selectedItems() == [item(window, chosen)]
+    assert QApplication.focusWidget() is window._canvas
+    key(Qt.Key.Key_Delete)
+    assert element(window, chosen) is None and element(window, "Lake") is not None
+
+
 def test_choosing_a_command_does_it(window, qtbot):
     show(window, Constant("Rain", position=(300.0, 40.0)), WaterStore("Tank", position=(0.0, 300.0)))
     before, undos = state(window), steps(window)
@@ -467,8 +491,7 @@ def test_escape_gives_the_keyboard_back(window, where):
     basin(window)
     select(window, ("Lake",))
     window._act_check.trigger()
-    holder = {"canvas": window._canvas, "name": field(window, "name"), "problems": window._problem_list._list,
-              "tab": window._ribbon._tabs}[where]
+    holder = holder_of(window, where)
     holder.setFocus()
     before = state(window)
     open_search(window, "zoom")
@@ -704,10 +727,13 @@ def test_an_element_that_is_gone_breaks_nothing(window, boxes):
     assert box.isVisible() and element(window, "Pool_1") is None
     assert "Pool_1" not in shown(window) and current_row(window).text == "Add Pool"
     assert not current_row(window).off
-    # Even if it had been chosen just before
+    # Even if it had been chosen just before. The keyboard stays where it is then
+    key(ESCAPE)
+    window._ribbon._tabs.setFocus()
     before = state(window)
     box.chosen.emit(pool)
     assert window._scene.selectedItems() == [] and state(window) == before and boxes.shown == []
+    assert QApplication.focusWidget() is window._ribbon._tabs
     assert_in_step(window)
 
 
@@ -765,15 +791,21 @@ def test_the_rows_can_be_read(real_font, window):
     show(window, Constant("Rain"), Reservoir(LONG.replace(" ", "_")), Expression("Runoff", "Rain * 2"))
     box  = open_search(window)
     list_, view = box._list, box._list.viewport()
+
+    def parts(room):
+        """Where a row has its name, without the icon, and where its note."""
+        name, note = QRect(room), QRect(room)
+        name.setLeft(room.left() + theme.ADD_BOX_ICON + 14)
+        name.setRight(room.center().x())
+        note.setLeft(room.right() - 60)
+        return name, note
+
     for current in (0, 1):
         list_.setCurrentRow(current)
         for n in range(3):
             room = list_.visualItemRect(list_.item(n))
             assert room.height() >= 20
-            name, note = QRect(room), QRect(room)
-            name.setLeft(room.left() + theme.ADD_BOX_ICON + 14)
-            name.setRight(room.center().x())
-            note.setLeft(room.right() - 60)
+            name, note = parts(room)
             assert text_contrast(view, name) >= 4.5 and text_contrast(view, note) >= 4.5, (current, n)
     # The note is quieter than the name, and the kind has its own colour
     drawn = colours(view.grab(list_.visualItemRect(list_.item(2))))
@@ -784,6 +816,17 @@ def test_the_rows_can_be_read(real_font, window):
     box._field.setText("paste")
     drawn = colours(view.grab(list_.visualItemRect(list_.item(0))))
     assert drawn[theme.TEXT_SECONDARY.lower()] and not drawn[theme.TEXT_PRIMARY.lower()]
+    # Under the mouse the background is darker, also below a row that is off, which is all in the quiet colour
+    for typed, n, current in (("paste", 0, -1), ("", 1, 0), ("", 1, 1)):
+        box._field.setText(typed)
+        list_.setCurrentRow(current)
+        room   = list_.visualItemRect(list_.item(n))
+        before = view.grab(room).toImage()
+        move_mouse_to(view, room.center())
+        assert view.grab(room).toImage() != before, "it does not show that the mouse is on it"
+        name, note = parts(room)
+        assert text_contrast(view, name) >= 4.5 and text_contrast(view, note) >= 4.5, (typed, n, current)
+        move_mouse_to(box._field)
 
 
 def test_a_long_name_leaves_room_for_the_kind(real_font, window):
@@ -812,3 +855,11 @@ def test_each_row_has_the_icon_of_what_it_is(real_font, window, home):
     assert drawn("command", "Fit") == window._act_zoom_fit.icon().pixmap(18, 18).toImage()
     assert drawn("example", "Simple water balance") == window._act_examples.icon().pixmap(18, 18).toImage()
     assert drawn("recent", "Weir.hydrosim") == window._act_recent.icon().pixmap(18, 18).toImage()
+
+
+def test_the_icon_of_an_element_does_not_depend_on_its_note(window):
+    show(window, Reservoir("Lake"))
+    box, (lake, *_) = window._search_box, found("lake", window._graph, [], [])
+    box.open_with(lambda text: [replace(lake, note="A lake or a dam")])
+    icon = row_of(window, "element", "Lake").icon().pixmap(theme.ADD_BOX_ICON, theme.ADD_BOX_ICON)
+    assert icon.toImage() == catalogue.entry("Reservoir").pixmap(theme.ADD_BOX_ICON).toImage()

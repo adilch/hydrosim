@@ -14,7 +14,6 @@ from hydrosim.gui.search import Found
 from hydrosim.gui.styles import theme
 
 _FOUND = Qt.ItemDataRole.UserRole
-_BY_LABEL = {entry.label: entry for entry in catalogue.ENTRIES}
 
 
 class SearchBox(PickBox):
@@ -91,7 +90,7 @@ def _icon(found: Found) -> QIcon:
     if found.kind == "command":
         return found.target.icon()
     if found.kind == "element":
-        return QIcon(_BY_LABEL[found.note].pixmap(theme.ADD_BOX_ICON))
+        return QIcon(catalogue.entry(found.type_name).pixmap(theme.ADD_BOX_ICON))
     if found.kind == "add":
         return QIcon(catalogue.entry(found.target).pixmap(theme.ADD_BOX_ICON))
     return icons.icon({"example": "examples", "recent": "recent"}[found.kind])
@@ -124,8 +123,9 @@ class _Row(QStyledItemDelegate):
         icon.paint(painter, sign, mode=QIcon.Mode.Disabled if found.off else QIcon.Mode.Normal)
         room.setLeft(sign.right() + 1 + theme.SEARCH_PAD)
 
-        current = QStyle.StateFlag.State_Selected in option.state
-        quiet   = theme.TEXT_SECONDARY_ACTIVE if current else theme.TEXT_SECONDARY
+        # The current row and the one under the mouse have a darker background
+        marked = option.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver)
+        quiet  = theme.TEXT_SECONDARY_ACTIVE if marked else theme.TEXT_SECONDARY
         text_font, note_font = theme.font(13), theme.font(12)
         note   = found.off or found.note
         needed = QFontMetrics(text_font).horizontalAdvance(found.text)

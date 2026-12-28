@@ -9,6 +9,7 @@ from hydrosim.gui import catalogue, examples
 from hydrosim.gui.add_box import matching
 from hydrosim.gui.commands import Command
 from hydrosim.gui.ribbon import Group
+from hydrosim.model.base import ElementBase
 from hydrosim.model.graph import ModelGraph
 
 
@@ -20,6 +21,7 @@ class Found:
     note:   str         # what it is or where it stands, in a word or two
     target: object      # the id of the element, the Command, the type name, the name of the example or the Path
     off:    str = ""    # what to say instead of the note while it cannot be chosen, else empty
+    type_name: str = "" # of an element, for its icon
 
 
 def commands_of(tabs: Mapping[str, Sequence[Group]], find: Command) -> list[tuple[Command, str]]:
@@ -49,8 +51,7 @@ def found(text: str, graph: ModelGraph, commands: Sequence[tuple[Command, str]],
     kinds = matching(text)
     kinds += [entry for entry in catalogue.ENTRIES if entry not in kinds and has(_adding(entry))]
     parts = (
-        [Found("element", element.name, catalogue.entry(type(element).__name__).label, element_id)
-         for element_id, element in graph.elements.items() if has(element.name)],
+        [_element(element_id, element) for element_id, element in graph.elements.items() if has(element.name)],
         [Found("command", command.text(), tab, command, _why_off(command, tab))
          for command, tab in commands if has(command.text()) or has(command.tip)],
         [Found("add", _adding(entry), "Build", entry.type_name) for entry in kinds],
@@ -59,6 +60,11 @@ def found(text: str, graph: ModelGraph, commands: Sequence[tuple[Command, str]],
     )
     return [row for part in parts
             for row in sorted(part, key=lambda row: not row.text.casefold().startswith(wanted))]
+
+
+def _element(element_id: str, element: ElementBase) -> Found:
+    kind = catalogue.entry(type(element).__name__)
+    return Found("element", element.name, kind.label, element_id, type_name=kind.type_name)
 
 
 def _adding(entry: catalogue.Entry) -> str:
