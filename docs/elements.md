@@ -113,7 +113,7 @@ If nothing is selected, the panel shows the model: its name, its description, th
 
 **View > Details** or F4 hides the panel and shows it again. Drag its left edge to make it wider or narrower.
 
-**Set a value.** Click in a box and type. Press Enter or go on to another box, and the model has the value. There is no *OK* for this. A choice from a list counts at once, and so does a tick. Some limits can be left out: tick *No limit* beside the box. To set a limit again, take the tick away and type the number.
+**Set a value.** Click in a box and type. Press Enter or leave the box, and the model has the value. A click on the canvas or on another card leaves the box too. There is no *OK* for this. A choice from a list counts at once, and so does a tick. Some limits can be left out: tick *No limit* beside the box. To set a limit again, take the tick away and type the number.
 
 Each change is one step for Ctrl+Z.
 
@@ -128,7 +128,7 @@ Each change is one step for Ctrl+Z.
 - Press *OK*, or Ctrl+Enter from anywhere in the window, and the model has the whole table. That is one step for Ctrl+Z. As long as something in the table is not allowed, *OK* is off and the reason stands in the window in red.
 - *Cancel* or Escape closes the window and leaves the table as it was. While you type in a cell, Escape only takes back what you typed there.
 
-**Formulas** have a box that helps with the names. It can be opened in a larger window. See [Expression](#expression).
+**The formula of an Expression** has a box that helps with the names and can be opened in a larger window. See [Expression](#expression). In a [Selector](#selector), a list offers the names while you type.
 
 **Links.** *Coming in* lists the links that lead to the element, and *Going out* those that lead away from it. On the left stands the input or output of this element, on the right the other element. Click the name of the other element to select it and show it on the canvas. The button beside it removes the link. A formula keeps its text then, so correct it too if it used the link.
 
@@ -1097,7 +1097,7 @@ In GoldSim: Selector.
 | in | `<Element>` | any | one input for each name in the formulas |
 | out | `value` | Units | the value of the case that was chosen |
 
-**Rule.** The *Cases* have an *If* and a *Then* in each row. From the top, the first row whose condition is true gives the value. If none is true, *Otherwise* does. Both columns take formulas. Only the chosen one is worked out.
+**Rule.** The *Cases* have an *If* and a *Then* in each row. From the top, the first row whose condition is true gives the value. If none is true, *Otherwise* does. Both columns take formulas. Only the chosen one is worked out. While you type a name in *If*, *Then* or *Otherwise*, a list offers those that begin like it.
 
 **What to know.** A condition in which something is [divided by 0](#division-by-0) counts as not true, and after the run the list of problems names its row. The order of the rows matters. Put the narrow condition above the wide one. With a single limit, the value can jump to and fro from step to step. If that is not wanted, use a [Switch](#switch).
 

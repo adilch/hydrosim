@@ -24,6 +24,7 @@ from hydrosim.gui.canvas.element_item import _fullness, second_line
 from hydrosim.gui.catalogue import ENTRIES, GROUPS, entry
 from hydrosim.gui.dialogs.field_form import FieldForm
 from hydrosim.gui.dialogs.formula_box import FormulaBox
+from hydrosim.gui.dialogs.formula_text import FormulaLine
 from hydrosim.gui.dialogs.number_table import _read_csv
 from hydrosim.gui.dialogs.table_window import TableWindow
 from hydrosim.gui.examples import EXAMPLES
@@ -32,7 +33,7 @@ from hydrosim.model import distributions, editing
 from hydrosim.model.base import InterpolationType
 from hydrosim.model.elements import (
     ELEMENT_TYPES, Allocator, Constant, Expression, LookupTable, Pool, RandomValue, Reservoir, Routing, Schedule,
-    Sum, Switch, TimeHistoryResult, TimeSeries, WaterStore,
+    Selector, Sum, Switch, TimeHistoryResult, TimeSeries, WaterStore,
 )
 from hydrosim.model.elements.field_element import DEMAND, FieldElement
 from hydrosim.model.fields import sentences
@@ -307,7 +308,7 @@ PANEL = "The details panel"
 
 @pytest.mark.parametrize("said", [
     "**View > Details** or F4 hides the panel and shows it again.",
-    "Press Enter or go on to another box, and the model has the value.",
+    "Press Enter or leave the box, and the model has the value.",
     "There is no *OK* for this.",
     "A choice from a list counts at once, and so does a tick.",
     "is marked **red**, and the reason stands below it. The model keeps the value that it had.",
@@ -318,6 +319,10 @@ PANEL = "The details panel"
 def test_the_guide_says_how_values_are_set(said):
     """What the panel does then is checked in test_details_values.py, _typing.py and _links.py."""
     assert said in words(section(PANEL))
+
+
+def test_the_readme_says_that_leaving_a_box_sets_its_value():
+    assert "Enter sets a value in the details panel, and so does leaving the box." in section("Where Things Are Now", README)
 
 
 def test_the_readme_says_what_escape_and_ctrl_enter_do():
@@ -349,6 +354,21 @@ def test_the_buttons_of_a_formula_are_explained(qtbot):
     found = [button.text() for button in form.findChild(FormulaBox).buttons]
     assert "Larger" in found and not [word for word in found if not is_named(word, section("Expression"))]
     assert "Enter, Ctrl+Enter or *OK* sets the formula there" in section("Expression")
+
+
+def test_only_the_formula_of_an_expression_has_these_buttons(qtbot):
+    """A Selector has formulas too, with a list of names while they are typed and nothing more."""
+    form = FieldForm(Selector("Shown"), ModelGraph())
+    qtbot.addWidget(form)
+    assert form.findChild(FormulaBox) is None and form.findChild(FormulaLine)
+    general = only(re.findall(r"^\*\*[^*]*[Ff]ormula.*", section(PANEL), re.MULTILINE), "a paragraph about formulas")
+    assert general.startswith("**The formula of an Expression** has a box")
+    about = [part for part in re.split(r"(?<=\.) ", general) if "Selector" in part]
+    assert about == ["In a [Selector](#selector), a list offers the names while you type."]
+    own = section("Selector")
+    assert "While you type a name in *If*, *Then* or *Otherwise*, a list offers those that begin like it." in own
+    for text in (*about, own):
+        assert not [word for word in ("larger window", "Larger", "Insert name", "Test") if word in text]
 
 
 @pytest.mark.parametrize("cls, key, option", [

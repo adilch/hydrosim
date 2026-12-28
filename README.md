@@ -131,7 +131,7 @@ For those who know the earlier window with menus:
 | The list of elements on the left | The **Build** tab. The search field is gone |
 | The number of elements in the bottom line | Gone |
 | The settings that opened with a new element, or with a double click on a card | The details panel, which shows the element that is selected. **View > Details** hides it and shows it |
-| OK and Cancel in the settings of an element | Gone. Enter sets a value in the details panel, and so does going on to another box. Escape puts back the old one |
+| OK and Cancel in the settings of an element | Gone. Enter sets a value in the details panel, and so does leaving the box. Escape puts back the old one |
 | The table in the settings of a Time Series or a Reservoir, with Import CSV | *Edit table* in the details panel opens the table in a window, with *Import CSV*. A double click on a Time Series opens it too |
 | Preview Curves in the settings of a Reservoir | *Preview* in the window of the table |
 | Unbounded in the settings of a store | *No limit* beside the box |
