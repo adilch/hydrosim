@@ -313,7 +313,10 @@ class _KeysOfTable(CellDelegate):
 # ── The curves of a reservoir ─────────────────────────────────────────────────
 
 class CurvePreviewDialog(QDialog):
-    """Non-modal Matplotlib preview of the E-V (and E-A) bathymetry curves."""
+    """
+    The curves that the table of a reservoir gives, volume by elevation and, if it has areas, area by
+    elevation, in a window that is open until it is closed: nothing else can be done meanwhile.
+    """
 
     def __init__(self, bathymetry: list[list], volume_units: str, parent=None):
         super().__init__(parent)
