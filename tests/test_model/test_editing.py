@@ -1,4 +1,5 @@
 """Changes to a model (hydrosim.model.editing)."""
+import copy
 import json
 
 import pytest
@@ -7,7 +8,7 @@ from hydrosim.engine.parser import MOST_CHARACTERS
 from hydrosim.engine.runner import SimulationRunner
 from hydrosim.model import editing, snapshot
 from hydrosim.model.base import BREAK_A_LOOP, Connection, SimulationSettings
-from hydrosim.model.elements import ELEMENT_TYPES
+from hydrosim.model.elements import ELEMENT_TYPES, LookupTable, RandomValue, Routing, Schedule, Switch
 from hydrosim.model.elements.constant    import Constant
 from hydrosim.model.elements.expression  import Expression
 from hydrosim.model.elements.lag         import Lag
@@ -572,6 +573,64 @@ def test_set_parameters_refuses(values, message):
     ports = dict(lag.all_ports)
     assert refused(g, editing.set_parameters, lag.id, values) == message
     assert lag.all_ports == ports
+
+
+def reasons(of):
+    """What the check of an element says, without its name."""
+    return [error.message.removeprefix(f"'{of.name}': ") for error in of.validate()]
+
+
+NO_VALUES, NO_SHARES = "Values must have at least one row", "Shares must have at least one row"
+NOT_BETWEEN, TOO_LONG = "Most likely must be from Low to High", "Lasts (days) must not be more than Every (days)"
+
+
+@pytest.mark.parametrize("of, choice, problem, right", [
+    (RandomValue("New"), {"distribution": "table"}, NO_VALUES, {"values": [[3, 1]]}),
+    (Routing("New"), {"method": "unit_hydrograph"}, NO_SHARES, {"shares": [[1]]}),
+    (RandomValue("New", high=0.3), {"distribution": "triangular"}, NOT_BETWEEN, {"likely": 0.2}),
+    (RandomValue("New", chance=5), {"distribution": "yes_no"}, "Chance of yes must be from 0 to 1", {"chance": 0.5}),
+    (RandomValue("New", mean=0), {"distribution": "gamma"}, "Mean must be above 0 for a gamma distribution", {"mean": 1}),
+    (Routing("New", days=0), {"method": "muskingum"}, "Travel time (days) must be above 0 for Muskingum", {"days": 2}),
+    (LookupTable("New", points=[[1, 1]], between="previous", outside="extend"), {"between": "line"},
+     "Points must have at least two rows to continue the line", {"points": [[1, 1], [2, 2]]}),
+    (Schedule("New", lasts=10), {"repeats": True}, TOO_LONG, {"every": 30}),
+    (Switch("New", on_at=80, off_at=40), {"turns_on": "below"},
+     "Off at (40) must not be lower than On at (80)", {"off_at": 90}),
+    (Splitter("New", outlets=[["Town", 2]], mode="amount"), {"mode": "share"},
+     "Outlets: The shares add up to 2, and must not be more than 1", {"outlets": [["Town", 1]]}),
+], ids=lambda value: value.__class__.__name__ if hasattr(value, "FIELDS") else "")
+def test_a_choice_is_taken_with_what_it_brings(of, choice, problem, right):
+    """What does not fit yet is a problem of the element then, and goes when it is put right."""
+    of = copy.deepcopy(of)
+    g, _ = model(X="Rain")
+    g.add_element(of)
+    assert reasons(of) == [] and editing.parameters_problem(g, of.id, choice) == ""
+    assert editing.set_parameters(g, of.id, choice) == []
+    assert of.parameters().items() >= choice.items() and reasons(of) == [problem]
+    assert reopened(g)[0] == json.loads(json.dumps(state(g)[0]))       # it can be saved, and undone
+    assert editing.set_parameters(g, of.id, right) == [] and reasons(of) == []
+
+
+@pytest.mark.parametrize("given, values, message", [
+    ({"high": 1}, {"high": -1}, "Low must not be above High"),      # no choice
+    ({}, {"distribution": "dice"}, "Distribution must be one of: Uniform"),
+    ({}, {"distribution": None}, "Distribution must be one of: Uniform"),
+    # Beside a choice, a value that is itself changed still has to be right with the others
+    ({}, {"distribution": "triangular", "high": -1}, "Low must not be above High"),
+    ({}, {"distribution": "yes_no", "chance": 5}, "Chance of yes must be from 0 to 1"),
+    ({"values": [[1, 1]]}, {"distribution": "table", "values": []}, NO_VALUES),
+    ({"values": [[1, 1]]}, {"distribution": "table", "values": [[1, 0]]}, "Values: At least one weight must be above 0"),
+    # With one of these in use the model could not be opened again, and undo opens it
+    ({"chance": "often"}, {"distribution": "yes_no"}, "Chance of yes must be a number"),
+    ({"values": [[1, "x"]]}, {"distribution": "table"}, "Values, row 1: Weight must be a number"),
+    # After the choice, what is typed is checked as ever
+    ({"distribution": "table"}, {"values": [[1, 0]]}, "Values: At least one weight must be above 0"),
+])
+def test_a_choice_lets_nothing_else_through(given, values, message):
+    g, _ = model(X="Rain")
+    die = RandomValue("Die", **given)
+    g.add_element(die)
+    assert refused(g, editing.set_parameters, die.id, values).startswith(f"'Die': {message}")
 
 
 def test_set_parameters_refuses_an_unknown_key():

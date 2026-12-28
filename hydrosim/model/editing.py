@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from copy import copy as shallow_copy
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 
@@ -376,6 +377,10 @@ def parameters_problem(graph: ModelGraph, element_id: str, values: Mapping) -> s
     A value that changes must be right in itself. What the check of the element says beyond that
     is no reason if it says the same words of the element as it is: values are set one at a
     time, and a new Time Series gets its units before its table.
+
+    A choice or a check box is no dead end: what it brings into use and does not fit yet, such as a
+    table without rows, is no reason either. The element has that problem then. Only a value of the
+    wrong kind, which a damaged file can hold, is one: with it in use the model could not be opened.
 
     A formula that changes must not name what does not exist, see unknown_names(). The formula of
     an Expression has no place in the reason.
@@ -751,9 +756,17 @@ def _problem_of_plain(graph: ModelGraph, element: PlainElement, changed: PlainEl
 def _new_error(element: ElementBase, changed: ElementBase) -> str:
     """
     The first reason that validate() gives for the changed copy and not for the element as it
-    is, without the name, or "". What is wrong already is no reason to refuse other values.
+    is, without the name, or "". What is wrong already is no reason to refuse other values. Nor
+    is what is wrong because of a new choice alone, with all other values as they are.
     """
     present = {error.message for error in element.validate()}
+    choices = {field.key: getattr(changed, field.key) for field in element.FIELDS
+               if field.kind in ("choice", "yes_no")
+               and not is_same(getattr(changed, field.key), getattr(element, field.key))}
+    if choices:
+        chosen = shallow_copy(element)
+        vars(chosen).update(choices)
+        present |= {error.message for error in chosen.validate()}
     return _first(error.message.removeprefix(f"'{element.name}': ")
                   for error in changed.validate() if error.message not in present)
 
@@ -764,12 +777,15 @@ def _hidden_problem(element: FieldElement, changed: FieldElement) -> str:
     words before, or one that hides this one: validate() stops at the first thing in a table,
     and looks at the names of outlets last. A table is one value, so all its cells must be right.
     With a value of the wrong kind, or two outlets of one name, the model could not be opened
-    again. A limit that only check() knows, such as that of a Lag, is not looked at here.
+    again. So one of the wrong kind is no less a reason if a new choice brings it into use. A limit
+    that only check() knows, such as that of a Lag, is not looked at here.
     """
     before, after = element.parameters(), changed.parameters()
     problem = _first(field.problem(after[field.key])
                      for field in filter(changed.applies, changed.present_fields())
-                     if repr(after[field.key]) != repr(before[field.key]))
+                     if repr(after[field.key]) != repr(before[field.key])) or _first(
+        field.wrong_kind(after[field.key])
+        for field in changed.present_fields() if changed.applies(field) and not element.applies(field))
     if problem or changed.outlet_names() == element.outlet_names():
         return problem
     return _first(changed.outlet_problems())

@@ -397,17 +397,16 @@ def test_an_open_input_stays_open_when_another_formula_changes(window):
 
 
 def test_the_levels_of_a_switch(window):
-    """One value after the other: a choice for which the levels are the wrong way round is refused."""
+    """One value after the other: the choice is taken, and then the level that does not fit it is put right."""
     pump = Switch("Pump", on_at=80, off_at=40)
     show(window, pump)
     select(window, ("Pump",))
-    below = editor_of(window, "turns_on")
-    below.setCurrentIndex(1)
-    assert reason(window, "turns_on") == "Off at (40) must not be lower than On at (80)" and pump.off_at == 40
-    below.setCurrentIndex(0)
-    assert reason(window, "turns_on") == ""
-    fill(editor_of(window, "off_at"), "80")
-    below.setCurrentIndex(1)
+    wrong = "Off at (40) must not be lower than On at (80)"
+    assert editing.parameters_problem(window._graph, pump.id, {"off_at": 90})     # not before the choice
+    editor_of(window, "turns_on").setCurrentIndex(1)
+    assert reason(window, "turns_on") == "" and [one.message for one in pump.validate()] == [f"'Pump': {wrong}"]
+    fill(editor_of(window, "off_at"), "50")
+    assert reason(window, "off_at") == wrong.replace("40", "50") and pump.off_at == 40
     fill(editor_of(window, "off_at"), "90")
-    assert reason(window, "turns_on") == reason(window, "off_at") == ""
+    assert reason(window, "off_at") == "" and pump.validate() == []
     assert pump.parameters() == {"turns_on": "below", "on_at": 80, "off_at": 90, "on_at_start": False}

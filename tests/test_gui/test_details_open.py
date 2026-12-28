@@ -1,4 +1,5 @@
 """How a double click leads into the details panel, and where the keyboard is after an element was added."""
+import copy
 import importlib
 import inspect
 import pkgutil
@@ -15,10 +16,12 @@ from hydrosim.gui.dialogs.sim_settings_dialog import SimulationSettingsDialog
 from hydrosim.gui.dialogs.table_window import CurvePreviewDialog, TableWindow
 from hydrosim.model import editing
 from hydrosim.model.elements import (
-    ELEMENT_TYPES, Constant, Expression, LookupTable, Reservoir, TimeHistoryResult, TimeSeries, WaterStore,
+    ELEMENT_TYPES, Constant, Expression, LookupTable, RandomValue, Reservoir, Routing, Splitter, TimeHistoryResult,
+    TimeSeries, WaterStore,
 )
 from tests.test_gui.conftest import (
-    LEFT, add_by_click, assert_in_step, drag, element, in_dialog, item, no_dialog, place, state, text_field,
+    LEFT, add_by_click, assert_in_step, click_in, drag, element, in_dialog, item, no_dialog, place, problems_shown,
+    state, text_field,
 )
 from tests.test_gui.test_adding import double_click, key, mouse, move, open_box, seen, selected
 from tests.test_gui.test_cards import show
@@ -26,6 +29,8 @@ from tests.test_gui.test_copy_paste import inner_clipboard  # noqa: F401 (a fixt
 from tests.test_gui.test_details_panel import pages, select
 from tests.test_gui.test_details_typing import steps
 from tests.test_gui.test_details_values import box, editor, fill, reason, values
+from tests.test_gui.test_marks import marks
+from tests.test_gui.test_table_window import grid, in_table
 from tests.test_gui.test_undo import results, run
 
 ENTER, ESCAPE, DELETE = Qt.Key.Key_Return, Qt.Key.Key_Escape, Qt.Key.Key_Delete
@@ -349,6 +354,66 @@ def test_a_right_double_click_opens_nothing(window):
         QTest.mouseDClick(viewport, RIGHT, pos=at)
         QTest.mouseRelease(viewport, RIGHT, pos=at)
     assert selected(window) == (set(), 0) and pages(window) == ["model"]
+
+
+# ── A choice and what it brings ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("of, choice, table, problem", [
+    (RandomValue("New"), ("distribution", "Table of values"), "values", "Values must have at least one row"),
+    (Routing("New"), ("method", "Unit hydrograph"), "shares", "Shares must have at least one row"),
+], ids=["RandomValue", "Routing"])
+def test_a_table_behind_a_choice_can_be_reached(window, of, choice, table, problem):
+    """The choice is a step, with the mark of a new Splitter. The table that puts it right is another one."""
+    show(window, Constant("Rain"), copy.deepcopy(of), Splitter("Parts"), TimeHistoryResult("Chart"))
+    new, parts, rain = (element(window, name) for name in ("New", "Parts", "Rain"))
+    for reader in (new, parts):         # without a link they would only have a note
+        if "inflow" in reader.input_ports:
+            editing.link(window._graph, rain.id, "value", reader.id, "inflow")
+    editing.link(window._graph, new.id, next(iter(new.output_ports)), element(window, "Chart").id, "series_1")
+    window._after_edit()
+    select(window, ("New",))
+    before, count = state(window), steps(window)
+    window._check()
+    assert list(marks(window)) == ["Parts"]
+    problems_before = problems_shown(window)
+    key, label = choice
+    assert not editor(window, table).isVisible()
+    editor(window, key).setCurrentIndex(editor(window, key).findText(label))
+    assert steps(window) == count + 1 and reason(window, key) == "" and editor(window, table).button.isVisible()
+    assert [error.message for error in element(window, "New").validate()] == [f"'New': {problem}"]
+    window._check()
+    assert marks(window)["New"] == marks(window)["Parts"] and problems_shown(window) != problems_before
+    assert_in_step(window)
+
+    def add_a_row(dialog):
+        click_in(dialog, "Add row")
+        for column in range(grid(dialog).columnCount()):
+            grid(dialog).item(0, column).setText("1")
+        click_in(dialog, "OK")
+
+    in_table(window, add_a_row, key=table)
+    assert steps(window) == count + 2 and element(window, "New").validate() == []
+    window._check()
+    assert list(marks(window)) == ["Parts"] and problems_shown(window) == problems_before
+    assert_in_step(window)
+    window._act_undo.trigger()
+    window._act_undo.trigger()
+    assert state(window) == before and not editor(window, table).isVisible()
+
+
+def test_a_wrong_value_behind_a_choice_can_be_put_right(window):
+    """It comes from a file that was changed by hand."""
+    show(window, RandomValue("Fails", chance=5))
+    select(window, ("Fails",))
+    distribution = editor(window, "distribution")
+    distribution.setCurrentIndex(distribution.findText("Yes or no"))
+    of = element(window, "Fails")
+    assert of.distribution == "yes_no" and of.chance == 5 and box(window, "chance").text() == "5"
+    fill(box(window, "chance"), "2")
+    assert reason(window, "chance") == "Chance of yes must be from 0 to 1" and of.chance == 5
+    fill(box(window, "chance"), "0.2")
+    assert of.chance == 0.2 and of.validate() == [] and reason(window, "chance") == ""
+    assert_in_step(window)
 
 
 # ── No dialogs ────────────────────────────────────────────────────────────────
