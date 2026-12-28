@@ -309,6 +309,7 @@ PANEL = "The details panel"
 @pytest.mark.parametrize("said", [
     "**View > Details** or F4 hides the panel and shows it again.",
     "Press Enter or leave the box, and the model has the value.",
+    "A click on the canvas or on another card leaves the box too.",
     "There is no *OK* for this.",
     "A choice from a list counts at once, and so does a tick.",
     "is marked **red**, and the reason stands below it. The model keeps the value that it had.",
