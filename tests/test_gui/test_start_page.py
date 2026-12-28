@@ -363,6 +363,51 @@ def test_cancel_keeps_it(window, monkeypatch, way):
     assert_on_the_page(window)
 
 
+def held_open(monkeypatch, path: Path) -> None:
+    """Another program has this file open, so Windows does not delete it."""
+    unlink = Path.unlink
+
+    def refuse(self, *args, **options):
+        if self == path:
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        unlink(self, *args, **options)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+
+@pytest.mark.parametrize("before", ["Restore", "Delete", SIMPLE])
+def test_an_autosave_that_cannot_be_deleted_says_so_and_stays_offered(window, boxes, monkeypatch, before):
+    """The keyboard stays where it was before the question, also if that is another row."""
+    keep("Creek", age=60, unique="00000001")
+    path = keep("Dam")
+    held_open(monkeypatch, path)
+    open_page(window)
+    sentence = offered(window)
+    on_the_page(window, before).setFocus()
+    boxes.replies = [DELETE, OK]
+    click(on_the_page(window, "Delete"))
+    assert boxes.shown[1:] == [("Could Not Delete", (
+        "The unsaved changes to 'Dam' could not be deleted. Another program may have the file open."))]
+    assert path.exists() and offered(window) == sentence and "'Dam'" in sentence
+    assert focused() == before
+    assert_on_the_page(window)
+    click(on_the_page(window, "Restore"))
+    assert names(window) == {"Rain"} and window._modified
+    assert_on_the_canvas(window)
+
+
+def test_an_autosave_of_the_window_that_cannot_be_deleted_is_passed_over(window, boxes, home, monkeypatch):
+    """After a save it is of no use any more. A message about it would only disturb."""
+    add_by_click(window, "Constant")
+    window._autosave()
+    path = window._autosave_file
+    held_open(monkeypatch, path)
+    boxes.replies = [home / "mine.hydrosim"]
+    window._act_save.trigger()
+    assert path.exists() and window.windowTitle() == "HydroSim — mine"
+    assert len(boxes.shown) == 1        # where to save
+
+
 @pytest.mark.parametrize("leave", ["new", "example", "close"])
 def test_leaving_the_page_keeps_it_for_the_next_start(window, boxes, qtbot, leave):
     path = keep("Dam")
@@ -400,6 +445,14 @@ def test_the_autosaves_that_are_kept(home):
     write_model(autosaves.folder() / "mine.hydrosim", "Rain")
     (autosaves.folder() / "D_autosave_0123abcd.txt").write_text("")
     assert autosaves.kept() == [paths[1], paths[0], paths[2]]
+
+
+def test_delete_answers_whether_the_autosave_is_gone(home, monkeypatch):
+    free, held = keep("Creek"), keep("Dam")
+    held_open(monkeypatch, held)
+    assert autosaves.delete(free) is True and autosaves.delete(held) is False
+    assert autosaves.kept() == [held]
+    assert autosaves.delete(free) is True       # another window was first
 
 
 # ── A change of the empty model ───────────────────────────────────────────────
@@ -580,25 +633,47 @@ def assert_nothing_is_cut(page: StartPage) -> None:
             assert hasattr(label, "shown") or label.width() >= label.sizeHint().width(), label.text()
 
 
-@pytest.mark.parametrize("width, columns", [(1024, 2), (760, 2), (759, 1), (420, 1)])
-def test_the_narrow_window_has_one_column(real_font, window, home, qtbot, width, columns):
-    """The page is narrower than the window if the log stands at its side."""
-    keep("Hawkesbury_Water_Balance_with_a_name_that_is_longer_than_anybody_needs_it_2020")
-    remember(home, *(f"C:\\{'folder of the models ' * 8}\\{n} {LONG_NAME}" for n in range(5)))
-    window.resize(300, 300)
-    page = open_page(window)
-    assert (window.width(), window.height()) == (1024, 700)
-    page.setFixedWidth(width)
-    qtbot.wait(20)
-    assert page.width() == width
+def columns(window: MainWindow) -> int:
+    """How many there are, with the examples at the right of the rest or below it."""
+    page = page_of(window)
     left, right = (on_the_page(window, name).mapTo(page, QPoint()) for name in ("New model", SIMPLE))
-    assert (right.x() > left.x() and right.y() == left.y()) if columns == 2 else (
-        right.x() == left.x() and right.y() > left.y())
-    assert_nothing_is_cut(page)
-    # The last one can be reached
+    if right.x() > left.x():
+        assert right.y() == left.y()
+        return 2
+    assert right.x() == left.x() and right.y() > left.y()
+    return 1
+
+
+def assert_the_last_row_can_be_reached(page: StartPage) -> None:
     last = buttons(page)[-1]
     last.setFocus()
     assert page.rect().contains(last.mapTo(page, last.rect().bottomRight()))
+
+
+@pytest.fixture
+def full_page(real_font, window, home) -> StartPage:
+    """In the smallest window, with all that it can have, and with long names."""
+    keep("Hawkesbury_Water_Balance_with_a_name_that_is_longer_than_anybody_needs_it_2020")
+    remember(home, *(f"C:\\{'folder of the models ' * 8}\\{n} {LONG_NAME}" for n in range(5)))
+    window.resize(300, 300)
+    return open_page(window)
+
+
+def test_the_smallest_window_cuts_nothing(full_page, window):
+    assert (window.width(), window.height()) == (1024, 700) and full_page.width() == 1024
+    assert columns(window) == 2
+    assert_nothing_is_cut(full_page)
+    assert_the_last_row_can_be_reached(full_page)
+
+
+@pytest.mark.parametrize("width, expected", [(760, 2), (759, 1), (420, 1)])
+def test_a_page_below_760_px_has_one_column(full_page, window, qtbot, width, expected):
+    """The page is narrower than the window if the log stands at its side."""
+    full_page.setFixedWidth(width)
+    qtbot.wait(20)
+    assert full_page.width() == width and columns(window) == expected
+    assert_nothing_is_cut(full_page)
+    assert_the_last_row_can_be_reached(full_page)
 
 
 def test_the_text_of_the_page_can_be_read(real_font, window, home):

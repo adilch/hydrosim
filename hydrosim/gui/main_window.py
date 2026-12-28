@@ -1478,9 +1478,14 @@ class MainWindow(QMainWindow):
 
     def _on_delete_autosave(self, path: Path) -> None:
         """User does not want it. The page then shows the next one, if there is one."""
-        if self._confirm_delete(path):
-            autosaves.delete(path)
+        if not self._confirm_delete(path):
+            return
+        if autosaves.delete(path):
             self.show_start_page()
+        else:
+            self._error("Could Not Delete", (
+                f"The unsaved changes to '{autosaves.name_in(path)}' could not be deleted. "
+                "Another program may have the file open."))
 
     def _confirm_delete(self, autosave: Path) -> bool:
         Button = QMessageBox.StandardButton

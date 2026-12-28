@@ -59,8 +59,10 @@ def new_file(model_name: str) -> Path:
     return folder() / f"{model_name}_autosave_{unique}.hydrosim"
 
 
-def delete(path: Path) -> None:
+def delete(path: Path) -> bool:
+    """Returns False if it is still there, as another program uses it. The next start offers it again."""
     try:
         path.unlink(missing_ok=True)
     except OSError:
-        pass   # in use by another program: it is offered again at the next start
+        return False
+    return True
